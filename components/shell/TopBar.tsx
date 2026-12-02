@@ -68,7 +68,8 @@ function loadTopbarIconOrder(): TopbarIconId[] {
   try {
     const raw = localStorage.getItem(TOPBAR_ICON_ORDER_KEY);
     const saved: unknown = raw ? JSON.parse(raw) : null;
-    // The journal moved to the right rail; its old top-bar slot becomes Settings.
+    // The journal and the console moved to the right rail; their old top-bar
+    // slots are dropped. The journal's becomes Settings, as before.
     const migrated = Array.isArray(saved) ? saved.map((v) => (v === "journal" ? "settings" : v)) : [];
     const order = migrated.filter(isTopbarIconId);
     const merged = [

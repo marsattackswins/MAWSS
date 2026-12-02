@@ -59,9 +59,8 @@ testnet-verification-report.md
 /MAWS/
 screenshots/
 
-# No /vendor/ rule: the LuxAlgo trade-journal source under vendor/trade-journal
-# (MIT) is committed. Its own .gitignore keeps node_modules, .next, its trade
-# database and env files out.
+# The Trade Journal is part of this app now (app/(journal), journal/); its
+# database lives under .maws/journal, which the .maws rule above already covers.
 
 # agent/cloud attachment staging
 /.cloud-attachments/

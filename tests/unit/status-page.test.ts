@@ -79,7 +79,7 @@ describe("status page", () => {
 
   describe("health endpoints", () => {
     test("/api/health requires an operator session", async () => {
-      const { GET: healthGet } = await import("@/app/api/health/route");
+      const { GET: healthGet } = await import("@/app/(maws)/api/health/route");
       const res = await healthGet(request("/api/health"));
       expect(res.status).toBe(401);
       const body = (await res.json()) as { error: { code: string } };
@@ -87,13 +87,13 @@ describe("status page", () => {
     });
 
     test("/api/health/broker requires an operator session", async () => {
-      const { GET: brokerHealthGet } = await import("@/app/api/health/broker/route");
+      const { GET: brokerHealthGet } = await import("@/app/(maws)/api/health/broker/route");
       const res = await brokerHealthGet(request("/api/health/broker"));
       expect(res.status).toBe(401);
     });
 
     test("/api/health returns health status when authenticated", async () => {
-      const { GET: healthGet } = await import("@/app/api/health/route");
+      const { GET: healthGet } = await import("@/app/(maws)/api/health/route");
       const res = await healthGet(request("/api/health", operatorCookie()));
       expect(res.status).toBe(200);
 
@@ -108,7 +108,7 @@ describe("status page", () => {
     });
 
     test("/api/health/broker returns broker status when authenticated", async () => {
-      const { GET: brokerHealthGet } = await import("@/app/api/health/broker/route");
+      const { GET: brokerHealthGet } = await import("@/app/(maws)/api/health/broker/route");
       const res = await brokerHealthGet(request("/api/health/broker", operatorCookie()));
       expect(res.status).toBe(200);
 
@@ -122,7 +122,7 @@ describe("status page", () => {
 
   describe("status page rendering", () => {
     test("status page entry exists and redirects to the Operations Console", async () => {
-      const { default: StatusRedirect } = await import("@/app/status/page");
+      const { default: StatusRedirect } = await import("@/app/(maws)/status/page");
       // The standalone status page was merged into the Operations Console.
       // The /status route remains as an authorized redirect to /admin.
       expect(typeof StatusRedirect).toBe("function");

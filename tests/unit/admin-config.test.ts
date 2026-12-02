@@ -144,7 +144,7 @@ describe("/api/admin/config", () => {
 
   describe("response shape", () => {
     test("returns config object with expected structure", async () => {
-      const { GET } = await import("@/app/api/admin/config/route");
+      const { GET } = await import("@/app/(maws)/api/admin/config/route");
 
       const req = new Request("http://localhost:3000/api/admin/config", {
         method: "GET",
@@ -164,7 +164,7 @@ describe("/api/admin/config", () => {
     });
 
     test("returns descriptions for all config fields", async () => {
-      const { GET } = await import("@/app/api/admin/config/route");
+      const { GET } = await import("@/app/(maws)/api/admin/config/route");
 
       const req = new Request("http://localhost:3000/api/admin/config", {
         method: "GET",
@@ -187,7 +187,7 @@ describe("/api/admin/config", () => {
     });
 
     test("returns host information", async () => {
-      const { GET } = await import("@/app/api/admin/config/route");
+      const { GET } = await import("@/app/(maws)/api/admin/config/route");
 
       const req = new Request("http://localhost:3000/api/admin/config", {
         method: "GET",
@@ -207,7 +207,7 @@ describe("/api/admin/config", () => {
 
   describe("secret redaction", () => {
     test("redacts binanceApiKey", async () => {
-      const { GET } = await import("@/app/api/admin/config/route");
+      const { GET } = await import("@/app/(maws)/api/admin/config/route");
 
       const req = new Request("http://localhost:3000/api/admin/config", {
         method: "GET",
@@ -224,7 +224,7 @@ describe("/api/admin/config", () => {
     });
 
     test("profile metadata contains no credential fields", async () => {
-      const { GET } = await import("@/app/api/admin/config/route");
+      const { GET } = await import("@/app/(maws)/api/admin/config/route");
 
       const req = new Request("http://localhost:3000/api/admin/config", {
         method: "GET",
@@ -248,7 +248,7 @@ describe("/api/admin/config", () => {
     });
 
     test("redacts binanceApiSecret", async () => {
-      const { GET } = await import("@/app/api/admin/config/route");
+      const { GET } = await import("@/app/(maws)/api/admin/config/route");
 
       const req = new Request("http://localhost:3000/api/admin/config", {
         method: "GET",
@@ -265,7 +265,7 @@ describe("/api/admin/config", () => {
     });
 
     test("redacts healthToken", async () => {
-      const { GET } = await import("@/app/api/admin/config/route");
+      const { GET } = await import("@/app/(maws)/api/admin/config/route");
 
       const req = new Request("http://localhost:3000/api/admin/config", {
         method: "GET",
@@ -282,7 +282,7 @@ describe("/api/admin/config", () => {
     });
 
     test("redacts backupKey (Buffer)", async () => {
-      const { GET } = await import("@/app/api/admin/config/route");
+      const { GET } = await import("@/app/(maws)/api/admin/config/route");
 
       const req = new Request("http://localhost:3000/api/admin/config", {
         method: "GET",
@@ -299,7 +299,7 @@ describe("/api/admin/config", () => {
     });
 
     test("redacts alertWebhookUrl (contains 'webhook' which matches pattern)", async () => {
-      const { GET } = await import("@/app/api/admin/config/route");
+      const { GET } = await import("@/app/(maws)/api/admin/config/route");
 
       const req = new Request("http://localhost:3000/api/admin/config", {
         method: "GET",
@@ -319,7 +319,7 @@ describe("/api/admin/config", () => {
     });
 
     test("does not redact non-sensitive fields", async () => {
-      const { GET } = await import("@/app/api/admin/config/route");
+      const { GET } = await import("@/app/(maws)/api/admin/config/route");
 
       const req = new Request("http://localhost:3000/api/admin/config", {
         method: "GET",
@@ -348,7 +348,7 @@ describe("/api/admin/config", () => {
       const sessionMock: any = jest.requireMock("@/lib/server/auth/session");
       sessionMock.getSession.mockReturnValueOnce(null);
 
-      const { GET } = await import("@/app/api/admin/config/route");
+      const { GET } = await import("@/app/(maws)/api/admin/config/route");
 
       const req = new Request("http://localhost:3000/api/admin/config", {
         method: "GET",
@@ -364,7 +364,7 @@ describe("/api/admin/config", () => {
       const tokenMock: any = jest.requireMock("@/lib/server/auth/token");
       tokenMock.compareSecretTokens = () => true;
 
-      const { GET } = await import("@/app/api/admin/config/route");
+      const { GET } = await import("@/app/(maws)/api/admin/config/route");
 
       const req = new Request("http://localhost:3000/api/admin/config", {
         method: "GET",

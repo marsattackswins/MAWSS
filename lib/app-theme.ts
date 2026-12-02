@@ -8,6 +8,7 @@ import {
   type VelaTheme,
 } from "@/lib/charting";
 import { resolveAppTokens } from "@/lib/theme-contrast";
+import { MAWS_APP_THEME_KEY } from "@/lib/maws/brand";
 import type { ChartSettings, IndicatorInstance, IndicatorSettingsMap } from "@/types";
 
 export type AppSettings = {
@@ -111,6 +112,14 @@ export function applyAppTheme(settings: AppSettings) {
   // elevated card color they already share with their dialogs.
   const themeName = velaThemeNameFromAppSettings(s);
   root.dataset.theme = themeName;
+  // The journal is also served as a standalone page (/journal). Persist the
+  // palette name so its layout can apply the same skin before first paint
+  // instead of falling back to the journal's own default theme.
+  try {
+    localStorage.setItem(MAWS_APP_THEME_KEY, themeName);
+  } catch {
+    // Storage can be unavailable (private mode); the theme still applies live.
+  }
   const menuColor = themeName === "gruvbox" ? s.backgroundColor : s.elevatedColor;
   root.style.setProperty("--app-menu", menuColor);
   // Attention tone: amber on the dark palettes, a darker one on white so event

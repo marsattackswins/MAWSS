@@ -30,7 +30,7 @@ export const SHORTCUT_DEFS: {
   group: string;
 }[] = [
   { id: "openSearch", label: "Symbol search", group: "Navigation" },
-  { id: "toggleJournal", label: "Toggle journal", group: "Navigation" },
+  { id: "toggleJournal", label: "Open journal", group: "Navigation" },
   { id: "fitChart", label: "Fit chart / reset scale", group: "Chart" },
   { id: "openChartSettings", label: "Chart settings", group: "Chart" },
   { id: "cursorTool", label: "Select cursor tool", group: "Drawings" },

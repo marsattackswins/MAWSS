@@ -9,17 +9,17 @@ import {
   isLoopbackBinding,
 } from "@/lib/server/auth/local-dev";
 import { isChartPageAuthorized, isOperatorPageAuthorized } from "@/lib/server/auth/page-guard";
-import { GET as tickerGet } from "@/app/api/binance/ticker/route";
-import { GET as klinesGet } from "@/app/api/binance/klines/route";
-import { GET as symbolsGet } from "@/app/api/binance/symbols/route";
-import { GET as logoGet } from "@/app/api/logo/route";
-import { GET as finnhubGet } from "@/app/api/news/finnhub/route";
-import { GET as xoomarGet } from "@/app/api/calendar/xoomar/route";
-import { GET as liveStateGet } from "@/app/api/live/state/route";
-import { GET as liveProfileGet } from "@/app/api/live/profile/route";
-import { POST as profileSwitchPost } from "@/app/api/live/profile/switch/route";
-import { POST as ordersPost } from "@/app/api/live/orders/route";
-import { GET as adminConfigGet } from "@/app/api/admin/config/route";
+import { GET as tickerGet } from "@/app/(maws)/api/binance/ticker/route";
+import { GET as klinesGet } from "@/app/(maws)/api/binance/klines/route";
+import { GET as symbolsGet } from "@/app/(maws)/api/binance/symbols/route";
+import { GET as logoGet } from "@/app/(maws)/api/logo/route";
+import { GET as finnhubGet } from "@/app/(maws)/api/news/finnhub/route";
+import { GET as xoomarGet } from "@/app/(maws)/api/calendar/xoomar/route";
+import { GET as liveStateGet } from "@/app/(maws)/api/live/state/route";
+import { GET as liveProfileGet } from "@/app/(maws)/api/live/profile/route";
+import { POST as profileSwitchPost } from "@/app/(maws)/api/live/profile/switch/route";
+import { POST as ordersPost } from "@/app/(maws)/api/live/orders/route";
+import { GET as adminConfigGet } from "@/app/(maws)/api/admin/config/route";
 import { proxy } from "@/proxy";
 
 /**
@@ -243,12 +243,18 @@ describe("the proxy gate", () => {
     expect(call("/journal/some/page").status).toBe(200);
   });
 
-  test("keeps every account, admin, status and journal path behind the login", () => {
+  test("serves every page in local-dev mode and mints an operator session for it", () => {
+    enterLocalDev();
+    for (const pathname of ["/admin", "/status", "/journalx"]) {
+      const response = call(pathname);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("set-cookie")).toContain("maws.session=");
+    }
+  });
+
+  test("keeps account APIs behind the session cookie", () => {
     enterLocalDev();
     for (const pathname of [
-      "/admin",
-      "/status",
-      "/journalx",
       "/api/admin/config",
       "/api/live/profile",
       "/api/live/profiles",
@@ -284,10 +290,18 @@ describe("page guards", () => {
     expect(isChartPageAuthorized(foreignHost)).toBe(false);
   });
 
-  test("operator pages require a session even in local-dev mode", () => {
+  test("operator pages are login-free on the local-dev loopback origin", () => {
     enterLocalDev();
     const headers = { get: (name: string) => (name.toLowerCase() === "host" ? "localhost:3000" : null) };
-    expect(isOperatorPageAuthorized(null)).toBe(false);
+    // `npm run dev` never asks for a password: the launcher + exact loopback
+    // Host is enough, for every page including the console.
+    expect(isOperatorPageAuthorized(null, "localhost:3000")).toBe(true);
+    expect(isOperatorPageAuthorized(null, "127.0.0.1:3000")).toBe(true);
     expect(isChartPageAuthorized(headers)).toBe(true);
+    // A foreign Host, a missing Host, or a production runtime keeps the login.
+    expect(isOperatorPageAuthorized(null, "evil.example")).toBe(false);
+    expect(isOperatorPageAuthorized(null)).toBe(false);
+    setNodeEnv("production");
+    expect(isOperatorPageAuthorized(null, "localhost:3000")).toBe(false);
   });
 });

@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "@jest/globals";
 
-import { GET as getFreezes, POST as postFreezes } from "@/app/api/live/freezes/route";
+import { GET as getFreezes, POST as postFreezes } from "@/app/(maws)/api/live/freezes/route";
 import { createSession, sessionCookieName } from "@/lib/server/auth/session";
 import { freshEnv, makeCfg } from "./helpers";
 import { getDb } from "@/lib/server/db/connection";

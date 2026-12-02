@@ -9,7 +9,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach } from "@jest/globals";
-import { POST as ordersPost } from "@/app/api/live/orders/route";
+import { POST as ordersPost } from "@/app/(maws)/api/live/orders/route";
 import { createSession, getSession, sessionCookieName } from "@/lib/server/auth/session";
 import { secureCookieContext } from "@/lib/server/http/guards";
 import { getBinanceRestBreaker, initializeCircuitBreakers } from "@/lib/server/resilience/breakers";

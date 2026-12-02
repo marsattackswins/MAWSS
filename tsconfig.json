@@ -25,6 +25,9 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@journal/*": [
+        "./journal/*"
       ]
     }
   },
@@ -45,7 +48,6 @@
     ".next-perf-dev/dev/types/**/*.ts"
   ],
   "exclude": [
-    "node_modules",
-    "vendor"
+    "node_modules"
   ]
 }

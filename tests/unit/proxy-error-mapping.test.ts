@@ -1,8 +1,8 @@
 import { describe, test, expect, jest, beforeEach, afterEach } from "@jest/globals";
-import { GET as klinesGET } from "@/app/api/binance/klines/route";
-import { GET as tickerGET } from "@/app/api/binance/ticker/route";
-import { GET as symbolsGET } from "@/app/api/binance/symbols/route";
-import { GET as xoomarGET } from "@/app/api/calendar/xoomar/route";
+import { GET as klinesGET } from "@/app/(maws)/api/binance/klines/route";
+import { GET as tickerGET } from "@/app/(maws)/api/binance/ticker/route";
+import { GET as symbolsGET } from "@/app/(maws)/api/binance/symbols/route";
+import { GET as xoomarGET } from "@/app/(maws)/api/calendar/xoomar/route";
 import type { NextRequest } from "next/server";
 import { serverConfig } from "@/lib/server/env/config";
 import { createSession, sessionCookieName } from "@/lib/server/auth/session";

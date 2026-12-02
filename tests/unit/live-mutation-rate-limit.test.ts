@@ -222,7 +222,7 @@ describe("live mutation rate limiting", () => {
       });
 
       // Import and invoke the route handler directly
-      const { POST: submitOrderPost } = await import("@/app/api/live/orders/route");
+      const { POST: submitOrderPost } = await import("@/app/(maws)/api/live/orders/route");
       const res = await submitOrderPost(req);
 
       expect(res.status).toBe(429);
@@ -265,7 +265,7 @@ describe("live mutation rate limiting", () => {
         }),
       });
 
-      const { POST: cancelOrderPost } = await import("@/app/api/live/orders/cancel/route");
+      const { POST: cancelOrderPost } = await import("@/app/(maws)/api/live/orders/cancel/route");
       const res = await cancelOrderPost(req);
 
       expect(res.status).toBe(429);
@@ -302,7 +302,7 @@ describe("live mutation rate limiting", () => {
         body: JSON.stringify({ symbol }),
       });
 
-      const { POST: closePositionPost } = await import("@/app/api/live/positions/close/route");
+      const { POST: closePositionPost } = await import("@/app/(maws)/api/live/positions/close/route");
       const res = await closePositionPost(req);
 
       expect(res.status).toBe(429);
@@ -343,7 +343,7 @@ describe("live mutation rate limiting", () => {
         }),
       });
 
-      const { POST: protectPositionPost } = await import("@/app/api/live/protect/route");
+      const { POST: protectPositionPost } = await import("@/app/(maws)/api/live/protect/route");
       const res = await protectPositionPost(req);
 
       expect(res.status).toBe(429);

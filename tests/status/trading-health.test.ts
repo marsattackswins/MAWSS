@@ -1,6 +1,6 @@
 import { describe, expect, test, beforeEach } from "@jest/globals";
 import { aggregateTradingHealth, circuitHealthLevel, mapStreamStatus, type TradingStreamInput } from "@/lib/server/health/trading";
-import { GET } from "@/app/api/status/trading-health/route";
+import { GET } from "@/app/(maws)/api/status/trading-health/route";
 import { freshEnv, makeCfg } from "../live-tests/helpers";
 import { resetServerConfigForTests } from "@/lib/server/env/config";
 import { createIntent, updateIntent } from "@/lib/server/binance/intents";

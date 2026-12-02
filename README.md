@@ -74,32 +74,21 @@ The browser stores workspace preferences in origin-scoped local storage. Server-
 
 ### Trade journal (`/journal`)
 
-`/journal` is a second, separately built Next app: the LuxAlgo Trade Journal (MIT),
-whose source is committed under `vendor/trade-journal` from upstream commit
-`834e7b6` and proxied same-origin to `http://127.0.0.1:3400` (see `next.config.ts`).
-Only its source is committed — its `node_modules`, `.next` build output and trade
-database stay out of Git. The committed copy is upstream plus this integration's own
-changes (the `/journal` base path, the MAWS mark, and the upstream prop-firm pages
-removed), so it is not byte-identical to upstream `834e7b6`.
+`/journal` is the LuxAlgo Trade Journal (MIT), built into this app. Its pages live
+under `app/(journal)/journal` and its supporting code under `journal/`, so
+`/journal`, `/journal/trades` and `/journal/api/...` are ordinary routes of this
+Next app. One `npm run build` produces one app, and `npm run dev` / `npm start`
+serve the journal on the same port 3000 as the chart — no second server, no proxy,
+no separate install or build step.
 
-`npm run dev` makes it runnable automatically the first time: it installs the
-journal's workspace dependencies with pnpm and runs its production build once (a few
-minutes on a fresh machine). The work lives in `scripts/journal-setup.mjs` and can
-also be run on its own:
+The code comes from upstream commit `834e7b6` plus this integration's own changes
+(the `/journal` mount point, the MAWS mark, and the upstream prop-firm pages
+removed), so it is not byte-identical to upstream. `journal/LICENSE` carries the
+upstream MIT licence.
 
-```bash
-npm run journal:setup
-```
-
-Setup needs network access and Node.js 22 or newer (the journal's own engine
-requirement); Git is not needed. pnpm is used when it is installed; otherwise the
-setup falls back to `npx pnpm@11.0.8`. After setup, the dev launcher and the
-supervisor keep the sidecar running for their own lifetime and restart it if it dies.
-
-The journal needs no environment variables — its `.env.example` lists the optional ones
-(password, broker-credential encryption key, AI keys, data directory). To use a journal
-that runs somewhere else instead of the local sidecar, set `MAWS_JOURNAL_UPSTREAM`; no
-local copy is started then.
+The journal keeps its own SQLite database at `.maws/journal`, separate from MAWS's
+`.maws/maws.db`; set `JOURNAL_DATA_DIR` to put it elsewhere. `JOURNAL_SECRET`
+seeds the key used to encrypt broker credentials. Nothing else is required.
 
 ## Configure a server-managed Binance runtime
 

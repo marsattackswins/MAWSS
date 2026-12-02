@@ -1,9 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { MawsLogo } from "@/components/brand/MawsLogo";
 import { getChart } from "@/lib/chart-registry";
 import { MAWS_FULL_NAME } from "@/lib/maws/brand";
+import { MAWS_JOURNAL_URL } from "@/lib/maws/journal";
 import { velaThemeNameFromAppSettings } from "@/lib/app-theme";
 import { useAppStore } from "@/lib/store";
 import { BookOpen, Keyboard, Settings } from "lucide-react";
@@ -14,7 +16,6 @@ export function MawsProductMenu() {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const activePaneId = useAppStore((s) => s.activePaneId);
-  const setJournalOverlayOpen = useAppStore((s) => s.setJournalOverlayOpen);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const isWhiteTheme = useAppStore((s) => ["light", "classic"].includes(velaThemeNameFromAppSettings(s.appSettings)));
 
@@ -53,17 +54,14 @@ export function MawsProductMenu() {
       {menuOpen && (
         <div className="menu min-w-[210px]" data-dropdown-open>
           <div className="menu-row py-2">
-            <button
-              type="button"
+            <Link
+              href={MAWS_JOURNAL_URL}
               className="flex w-full items-center gap-2 whitespace-nowrap text-left"
-              onClick={() => {
-                setMenuOpen(false);
-                setJournalOverlayOpen(true);
-              }}
+              onClick={() => setMenuOpen(false)}
             >
               <BookOpen size={14} className="w-[14px] shrink-0 text-(--app-muted)" />
               <span>Trading Journal</span>
-            </button>
+            </Link>
           </div>
 
           <div className="menu-row border-t border-(--app-border) py-2">

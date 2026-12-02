@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, type ComponentType } from "react";
+import { useRouter } from "next/navigation";
 import { JournalIcon } from "@/components/brand/JournalIcon";
 import { useAppStore } from "@/lib/store";
 import {
@@ -10,7 +11,7 @@ import {
   shiftDockId,
 } from "@/lib/slices/ui-slice";
 import type { DockId } from "@/types";
-import { Bell, CalendarDays, Code2, Layers, List } from "lucide-react";
+import { Bell, CalendarDays, Code2, Layers, List, ShieldCheck } from "lucide-react";
 
 type DockItem = { id: DockId; label: string; icon: ComponentType<{ size?: number; className?: string }> };
 
@@ -21,9 +22,11 @@ const ITEMS: DockItem[] = [
   { id: "scripts", label: "Pine scripts", icon: Code2 },
   { id: "alerts", label: "Alerts", icon: Bell },
   { id: "journal", label: "Journal", icon: JournalIcon },
+  { id: "admin", label: "Admin console", icon: ShieldCheck },
 ];
 
 export function RightDock() {
+  const router = useRouter();
   const dock = useAppStore((s) => s.rightDock);
   const setRightDock = useAppStore((s) => s.setRightDock);
   const rightOpen = useAppStore((s) => s.rightOpen);
@@ -81,19 +84,26 @@ export function RightDock() {
     >
       {items.map((item) => {
         const Icon = item.icon;
+        // The console is a full page with its own layout, not a docked body: its
+        // rail icon navigates there instead of opening a panel here.
+        const isNavigation = item.id === "admin";
         // Highlighted only while its panel body is actually showing; a stowed panel leaves
         // the rail unlit so the click that brings it back reads as "open this".
-        const active = rightOpen && rightPanelOpen && dock === item.id;
+        const active = !isNavigation && rightOpen && rightPanelOpen && dock === item.id;
         const dragging = dragId === item.id;
         return (
           <button
             key={item.id}
             type="button"
             draggable
-            title={`${item.label} — drag to reorder`}
+            title={isNavigation ? `${item.label} — open full page` : `${item.label} — drag to reorder`}
             aria-label={item.label}
             onClick={() => {
               if (draggedRef.current) return;
+              if (isNavigation) {
+                router.push("/admin");
+                return;
+              }
               // A rail icon folds only ITS OWN panel body — the rail itself always stays.
               // Folding the whole right side (panel + rail) belongs to the top-bar arrow.
               if (active) setRightPanelOpen(false);

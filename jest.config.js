@@ -44,6 +44,6 @@ module.exports = {
     '^@/(.*)$': '<rootDir>/$1',
     '^server-only$': '<rootDir>/__mocks__/server-only.js',
   },
-  testPathIgnorePatterns: ['/node_modules/', '/.next/', '/tests/integration/', '/lib/charting/', '/vendor/'],
+  testPathIgnorePatterns: ['/node_modules/', '/.next/', '/tests/integration/', '/lib/charting/', '/journal/', '/app/(journal)/'],
   setupFiles: ['<rootDir>/tests/jest.setup.ts'],
 };

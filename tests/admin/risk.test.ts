@@ -2,7 +2,7 @@ import { describe, expect, test, beforeEach } from "@jest/globals";
 import { NextRequest } from "next/server";
 import { aggregateRiskCockpit, liquidationDistancePct, liquidationStatus, utilizationStatus } from "@/lib/server/risk/cockpit";
 import { resetServerConfigForTests } from "@/lib/server/env/config";
-import { GET } from "@/app/api/admin/risk/route";
+import { GET } from "@/app/(maws)/api/admin/risk/route";
 import { createSession, sessionCookieName } from "@/lib/server/auth/session";
 import { secureCookieContext } from "@/lib/server/http/guards";
 import { freshEnv, makeCfg } from "../live-tests/helpers";

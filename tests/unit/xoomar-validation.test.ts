@@ -1,5 +1,5 @@
 import { describe, test, expect, jest, beforeEach, afterEach } from "@jest/globals";
-import { GET } from "@/app/api/calendar/xoomar/route";
+import { GET } from "@/app/(maws)/api/calendar/xoomar/route";
 import type { NextRequest } from "next/server";
 import { parseCalendarDate } from "@/lib/server/validation/calendar";
 import { serverConfig } from "@/lib/server/env/config";

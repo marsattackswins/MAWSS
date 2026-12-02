@@ -4,11 +4,11 @@ import { resolveOperatorSession } from "@/lib/server/auth/session-guard";
 import { createSession, revokeSession, sessionCookieName, SESSION_TTL_MS } from "@/lib/server/auth/session";
 import { secureCookieContext } from "@/lib/server/http/guards";
 import { freshEnv, makeCfg } from "./helpers";
-import { GET as finnhubGet } from "@/app/api/news/finnhub/route";
-import { GET as xoomarGet } from "@/app/api/calendar/xoomar/route";
-import { GET as klinesGet } from "@/app/api/binance/klines/route";
-import { GET as tickerGet } from "@/app/api/binance/ticker/route";
-import { GET as symbolsGet } from "@/app/api/binance/symbols/route";
+import { GET as finnhubGet } from "@/app/(maws)/api/news/finnhub/route";
+import { GET as xoomarGet } from "@/app/(maws)/api/calendar/xoomar/route";
+import { GET as klinesGet } from "@/app/(maws)/api/binance/klines/route";
+import { GET as tickerGet } from "@/app/(maws)/api/binance/ticker/route";
+import { GET as symbolsGet } from "@/app/(maws)/api/binance/symbols/route";
 
 describe("session resolution primitive", () => {
   beforeEach(() => {

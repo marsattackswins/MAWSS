@@ -17,18 +17,6 @@ const nextConfig: NextConfig = {
   logging: {
     incomingRequests: false,
   },
-  // Same-origin proxy for the vendored LuxAlgo Trade Journal (vendor/trade-journal,
-  // committed source whose dependencies `npm run journal:setup` installs; the dev
-  // launcher also does that automatically on a fresh clone). It is built and served
-  // on port 3400, basePath "/journal". Keeping it under the MAWS origin makes it an
-  // internal page — same-origin iframe in the JournalOverlay, no cross-port issues.
-  async rewrites() {
-    const journalUpstream = process.env.MAWS_JOURNAL_UPSTREAM ?? "http://127.0.0.1:3400";
-    return [
-      { source: "/journal", destination: `${journalUpstream}/journal` },
-      { source: "/journal/:path*", destination: `${journalUpstream}/journal/:path*` },
-    ];
-  },
   // Hide the floating Next.js dev-tools badge (bottom-left, overlaps the
   // chart corner). Dev-only; production builds never show it.
   devIndicators: false,

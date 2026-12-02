@@ -13,7 +13,7 @@ async function loadModule() {
 }
 
 async function loadRoute() {
-  return import("@/app/api/admin/power/route");
+  return import("@/app/(maws)/api/admin/power/route");
 }
 
 function makeGetRequest(headers: Record<string, string> = {}): Request {

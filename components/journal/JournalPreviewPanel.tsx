@@ -1,15 +1,16 @@
 "use client";
 
 import { formatSignedUsd } from "@/lib/trading/format";
-import { useAppStore } from "@/lib/store";
+import { MAWS_JOURNAL_URL } from "@/lib/maws/journal";
+import { useRouter } from "next/navigation";
 import { Maximize2, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // ── Journal preview ─────────────────────────────────────────────────────────
 // A docked glance at the vendored Trade Journal: headline metrics, today's
 // realized P&L and the latest trades, read from the journal's same-origin API
-// (/journal/api/trades). The expand action opens the full journal overlay;
-// closing the overlay refreshes the preview so edits made there land here.
+// (/journal/api/trades). The expand action opens the journal page itself; the
+// preview refetches on mount when you come back to the chart.
 
 type PreviewTrade = {
   key: string;
@@ -141,8 +142,7 @@ function TradeRow({ trade, onOpen }: { trade: PreviewTrade; onOpen: () => void }
 }
 
 export function JournalPreviewPanel() {
-  const setJournalOverlayOpen = useAppStore((s) => s.setJournalOverlayOpen);
-  const overlayOpen = useAppStore((s) => s.journalOverlayOpen);
+  const router = useRouter();
   const [state, setState] = useState<LoadState>("loading");
   const [data, setData] = useState<PreviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -181,17 +181,7 @@ export function JournalPreviewPanel() {
     return () => abortRef.current?.abort();
   }, [load]);
 
-  // Trades edited in the full suite should be here when it closes.
-  const hadOverlayRef = useRef(false);
-  useEffect(() => {
-    if (overlayOpen) hadOverlayRef.current = true;
-    else if (hadOverlayRef.current) {
-      hadOverlayRef.current = false;
-      void load();
-    }
-  }, [overlayOpen, load]);
-
-  const openFull = useCallback(() => setJournalOverlayOpen(true), [setJournalOverlayOpen]);
+  const openFull = useCallback(() => router.push(MAWS_JOURNAL_URL), [router]);
 
   return (
     <div className="flex h-full min-h-0 flex-col" style={{ color: "var(--app-text)" }}>

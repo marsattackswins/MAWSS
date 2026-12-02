@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, jest, test } from "@jest/globals";
 
-import { GET, SSE_HEARTBEAT_MS, SSE_MAX_PENDING_EVENTS } from "@/app/api/live/events/route";
+import { GET, SSE_HEARTBEAT_MS, SSE_MAX_PENDING_EVENTS } from "@/app/(maws)/api/live/events/route";
 import { publishLive, sseBus } from "@/lib/server/binance/sse";
 import { createSession, revokeSession, sessionCookieName } from "@/lib/server/auth/session";
 import { freshEnv, makeCfg } from "./helpers";

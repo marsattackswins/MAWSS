@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "@jest/globals";
 
-import { GET as getProfiles } from "@/app/api/live/profiles/route";
-import { GET as getProfile } from "@/app/api/live/profile/route";
-import { POST as switchProfile } from "@/app/api/live/profile/switch/route";
+import { GET as getProfiles } from "@/app/(maws)/api/live/profiles/route";
+import { GET as getProfile } from "@/app/(maws)/api/live/profile/route";
+import { POST as switchProfile } from "@/app/(maws)/api/live/profile/switch/route";
 import { createSession, sessionCookieName } from "@/lib/server/auth/session";
 import {
   ProfileCoordinatorError,

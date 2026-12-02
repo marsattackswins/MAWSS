@@ -3,9 +3,9 @@
  *
  * `npm run dev` binds Next to loopback and sets MAWS_LOCAL_DEV=1 plus the bind
  * address it used. Only when all three hold — marker, non-production runtime,
- * loopback bind — does the app serve the chart shell and the public-data
- * proxies to an anonymous request. Account and admin surfaces never use this
- * helper; they require an operator session in every mode.
+ * loopback bind — does the app serve pages to an anonymous request and hand
+ * that browser a real operator session, so development asks for no password.
+ * Production builds never match this mode and keep the operator login.
  *
  * The Host header must be exactly localhost:3000 or 127.0.0.1:3000. That is a
  * DNS-rebinding defence: a page served from another origin that resolves to
@@ -44,6 +44,17 @@ export function localDevHostAllowed(hostHeader: string | null): boolean {
 }
 
 /**
+ * A request from the local development launcher: marker set, non-production
+ * runtime, loopback bind, and the exact Host the browser uses. This is what
+ * makes `npm run dev` credential-free; production builds never match it.
+ */
+export function isLocalDevAnonymousRequest(req: {
+  headers: { get(name: string): string | null };
+}): boolean {
+  return localDevEnabled() && localDevHostAllowed(req.headers.get("host"));
+}
+
+/**
  * Anonymous read access to the chart shell and public market data. The only
  * sanctioned bypass in the app: enabled by the launcher, loopback-only, and
  * bound to the exact Host the browser uses.
@@ -51,7 +62,7 @@ export function localDevHostAllowed(hostHeader: string | null): boolean {
 export function canReadPublicDataWithoutSession(req: {
   headers: { get(name: string): string | null };
 }): boolean {
-  return localDevEnabled() && localDevHostAllowed(req.headers.get("host"));
+  return isLocalDevAnonymousRequest(req);
 }
 
 /**

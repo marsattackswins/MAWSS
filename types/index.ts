@@ -452,7 +452,8 @@ export type DockId =
   | "calendar" // News & Calendar (combined)
   | "objects"
   | "scripts" // Pine script editor (Vela scripting engine)
-  | "journal"; // Trade Journal preview (expand opens the full suite)
+  | "journal" // Trade Journal preview (expand opens the full suite)
+  | "admin"; // Operations Console preview (expand opens /admin)
 
 export type PriceAlert = {
   id: string;

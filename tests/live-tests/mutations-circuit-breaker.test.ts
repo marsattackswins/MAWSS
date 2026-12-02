@@ -16,10 +16,10 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach } from "@jest/globals";
-import { POST as cancelPost } from "@/app/api/live/orders/cancel/route";
-import { POST as closePost } from "@/app/api/live/positions/close/route";
-import { POST as protectPost } from "@/app/api/live/protect/route";
-import { POST as flattenPost } from "@/app/api/live/emergency/flatten/route";
+import { POST as cancelPost } from "@/app/(maws)/api/live/orders/cancel/route";
+import { POST as closePost } from "@/app/(maws)/api/live/positions/close/route";
+import { POST as protectPost } from "@/app/(maws)/api/live/protect/route";
+import { POST as flattenPost } from "@/app/(maws)/api/live/emergency/flatten/route";
 import { createSession, getSession, sessionCookieName } from "@/lib/server/auth/session";
 import { secureCookieContext } from "@/lib/server/http/guards";
 import { getBinanceRestBreaker, initializeCircuitBreakers } from "@/lib/server/resilience/breakers";

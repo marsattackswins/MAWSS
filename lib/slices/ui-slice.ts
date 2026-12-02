@@ -40,6 +40,7 @@ export const RIGHT_DOCK_IDS: DockId[] = [
   "scripts",
   "alerts",
   "journal",
+  "admin",
 ];
 
 /**
@@ -385,6 +386,11 @@ export function normalizeUiRehydrate(state: Store): void {
   }
   if ((state.rightDock as string) === "news") {
     state.rightDock = "calendar";
+  }
+  // The console shortcut opens its own page; a workspace saved while it had a
+  // docked body must not restore an empty panel.
+  if ((state.rightDock as string) === "admin") {
+    state.rightDock = "journal";
   }
   // The rail never folds anymore: any persisted "whole side hidden" from an older
   // build is healed so the body/arrow state can't be born inconsistent.

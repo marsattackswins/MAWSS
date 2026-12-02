@@ -31,9 +31,11 @@ const eslintConfig = defineConfig([
     // Absorbed charting engine (LuxAlgo vela, Apache-2.0) — keeps its own
     // conventions and vitest suite; the app's lint rules don't apply.
     "lib/charting/**",
-    // Committed third-party Trade Journal app (MIT) with its own config and
-    // pnpm workspace; linted by its own toolchain, not this one.
-    "vendor/**",
+    // Trade Journal code (MIT, from LuxAlgo's upstream) keeps its own
+    // conventions; the app's lint rules don't apply to it.
+    "journal/**",
+    // The journal's own pages; app/(journal)/admin is MAWS code and is linted.
+    "app/(journal)/journal/**",
   ]),
 ]);
 

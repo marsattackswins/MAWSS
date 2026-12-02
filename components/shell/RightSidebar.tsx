@@ -35,6 +35,8 @@ function resolveDock(dock: DockId | string): DockId {
   // Migrate removed docks to their replacements.
   if (dock === "watchlist" || dock === "screener") return "strategy";
   if (dock === "news") return "calendar";
+  // The console is a full page now; never leave the body blank behind a rail click.
+  if (dock === "admin") return "journal";
   return dock as DockId;
 }
 

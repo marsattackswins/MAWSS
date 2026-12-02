@@ -54,7 +54,7 @@ describe("health token authentication", () => {
       saveProtectionIntent({ symbol: "BTCUSDT", side: "long", tpPrice: "52000", slPrice: "48000" });
       setProtectionStatus("BTCUSDT", "UNPROTECTED", "protective order missing");
       const { sessionId } = createSession("health-session");
-      const { GET } = await import("@/app/api/health/route");
+      const { GET } = await import("@/app/(maws)/api/health/route");
 
       const response = await GET(new Request("http://localhost:3000/api/health", {
         headers: { cookie: `${sessionCookieName(secureCookieContext(cfg))}=${sessionId}` },

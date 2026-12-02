@@ -254,6 +254,7 @@ describe("persistence compatibility (maws.workspace.v6)", () => {
       "scripts",
       "alerts",
       "journal",
+      "admin",
     ]);
     expect(s.bottomTab).toBe("positions");
     // A persisted-open journal must hydrate CLOSED: a reload starts on the

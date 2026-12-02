@@ -5,7 +5,7 @@
  */
 
 import { describe, test, expect, beforeEach } from "@jest/globals";
-import { GET } from "@/app/api/health/broker/route";
+import { GET } from "@/app/(maws)/api/health/broker/route";
 import { createSession, sessionCookieName } from "@/lib/server/auth/session";
 import { secureCookieContext } from "@/lib/server/http/guards";
 import { freshEnv, makeCfg, FakeHttp, installFakes, jsonRes } from "./helpers";

@@ -1,5 +1,5 @@
 import { describe, test, expect, jest } from "@jest/globals";
-import { GET } from "@/app/api/binance/klines/route";
+import { GET } from "@/app/(maws)/api/binance/klines/route";
 import type { NextRequest } from "next/server";
 import { serverConfig } from "@/lib/server/env/config";
 import { createSession, sessionCookieName } from "@/lib/server/auth/session";

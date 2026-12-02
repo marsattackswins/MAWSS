@@ -1,10 +1,12 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { resolveOperatorSession } from "@/lib/server/auth/session-guard";
+import { createSession, sessionCookieName, SESSION_TTL_MS } from "@/lib/server/auth/session";
 import {
   canReadPublicDataWithoutSession,
   isLocalDevPublicPath,
 } from "@/lib/server/auth/local-dev";
+import { secureCookieContext } from "@/lib/server/http/guards";
 import { serverConfig } from "@/lib/server/env/config";
 
 // Token validation and response sanitization remain in the specific handlers.
@@ -22,28 +24,53 @@ function hasScopedToken(request: NextRequest): boolean {
 /** Protect pages (including rewrites) and APIs; handlers recheck auth and CSRF. */
 export function proxy(request: NextRequest): NextResponse {
   const { pathname } = request.nextUrl;
-  if (["/login", "/api/auth/login", "/api/auth/session", "/api/liveness"].includes(pathname) || hasScopedToken(request)) {
+  if (["/login", "/api/auth/login", "/api/auth/session", "/api/auth/setup", "/api/liveness"].includes(pathname) || hasScopedToken(request)) {
     return NextResponse.next();
   }
+  let cfg: ReturnType<typeof serverConfig>;
   try {
-    const cfg = serverConfig();
+    cfg = serverConfig();
     if (resolveOperatorSession(request.headers.get("cookie"), cfg)) {
       const response = NextResponse.next();
       response.headers.set("cache-control", "private, no-store");
       return response;
     }
   } catch {
-    return NextResponse.json({ error: { code: "config", message: "Service unavailable" } }, {
-      status: 503, headers: { "cache-control": "private, no-store" },
-    });
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: { code: "config", message: "Service unavailable" } }, {
+        status: 503, headers: { "cache-control": "private, no-store" },
+      });
+    }
+    const response = NextResponse.redirect(new URL("/login", request.url));
+    response.headers.set("cache-control", "private, no-store");
+    return response;
   }
-  // Local-dev convenience mode: the chart and public market data only. The
-  // session branch above already returned for a signed-in operator, so this is
-  // strictly the anonymous path: launcher marker, loopback bind, and the exact
-  // localhost/127.0.0.1 Host. Account, admin, status, journal and every write
-  // stay below and answer 401.
-  if (canReadPublicDataWithoutSession(request) && isLocalDevPublicPath(pathname)) {
-    return NextResponse.next();
+  // Local development (`npm run dev`) is credential-free. The session branch
+  // above already returned for a signed-in operator, so this is the anonymous
+  // path: launcher marker, loopback bind, exact localhost/127.0.0.1 Host.
+  // Every page is served and given a real operator session, so the console and
+  // its APIs behave exactly as they do after signing in — no password prompt.
+  // A production build never matches this mode.
+  if (canReadPublicDataWithoutSession(request)) {
+    if (!pathname.startsWith("/api/")) {
+      const secure = secureCookieContext(cfg);
+      const { sessionId } = createSession(request.headers.get("user-agent"));
+      const response = NextResponse.next();
+      response.cookies.set({
+        name: sessionCookieName(secure),
+        value: sessionId,
+        path: "/",
+        httpOnly: true,
+        sameSite: "strict",
+        maxAge: Math.floor(SESSION_TTL_MS / 1000),
+        secure,
+      });
+      response.headers.set("cache-control", "private, no-store");
+      return response;
+    }
+    // API calls carry the session cookie the page minted; public reads stay
+    // anonymous. Everything else keeps the normal 401 below.
+    if (isLocalDevPublicPath(pathname)) return NextResponse.next();
   }
   if (pathname.startsWith("/api/")) {
     return NextResponse.json({ error: { code: "unauthenticated", message: "Sign in required" } }, {

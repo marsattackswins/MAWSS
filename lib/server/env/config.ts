@@ -2,6 +2,7 @@ import "server-only";
 
 import { compareSecretTokens } from "../auth/token";
 import { verifyOperatorPassword } from "../auth/password";
+import { readPersistedOperatorAuth } from "../auth/operator-setup";
 
 export type MawsEnv = "testnet" | "production";
 export type BrokerType = "binance";
@@ -428,7 +429,7 @@ export function loadEnvConfig(source: NodeJS.ProcessEnv = process.env): EnvConfi
     activeProfileId,
     profiles,
     dbPath: source.MAWS_DB_PATH?.trim() || ".maws/maws.db",
-    operatorAuth: source.MAWS_OPERATOR_AUTH?.trim() || null,
+    operatorAuth: source.MAWS_OPERATOR_AUTH?.trim() || (source === process.env ? readPersistedOperatorAuth() : null),
     allowedOrigin: source.MAWS_ALLOWED_ORIGIN?.trim() || null,
     trustProxy: source.MAWS_TRUST_PROXY === "true",
     backupKey: hexKey(source.MAWS_BACKUP_KEY),

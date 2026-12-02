@@ -57,8 +57,8 @@ The vendored charting tree contains provider-specific code and tests beyond Bina
 | [`tests/`](../tests/) | Jest unit, feed/candle, trading, live-runtime, admin, and Testnet integration tests. |
 | [`e2e/`](../e2e/) | Playwright browser workflows. |
 | [`deploy/`](../deploy/) | Docker image, systemd unit, and nginx reverse-proxy example. |
-| [`scripts/`](../scripts/) | Development/standalone launchers, journal sidecar, auth generation, backup restore, integration setup, live smoke checks, and diagnostics. |
-| [`vendor/`](../vendor/) | Vendored trade journal application. |
+| [`scripts/`](../scripts/) | Development/standalone launchers, auth generation, backup restore, integration setup, live smoke checks, and diagnostics. |
+| [`journal/`](../journal/) | Trade Journal code (MIT, LuxAlgo upstream): components, domain engine, importers, server modules, SQLite layer. |
 | [`public/`](../public/) | Static brand assets and other public files. |
 | [`__mocks__/`](../__mocks__/) | Jest stubs, including Vela provider/charting mocks. |
 | [`docs/`](./) | API, architecture, development, operations, security, decisions, and runbook documentation. |
@@ -252,7 +252,7 @@ The server has structured application/request/market logging, audit events in SQ
 - Local development: `npm run dev` on port 3000; `npm test`, `npm run test:charting`, `npx tsc --noEmit`, `npm run build`, and `npx playwright test` are documented checks.
 - Standalone production: `npm run build` prepares Next standalone output; `npm start` uses the supervisor, while `npm run start:bare` runs the bare standalone server.
 - Deployment examples: `deploy/Dockerfile`, `deploy/maws.service`, and `deploy/nginx.conf`. The deployment docs recommend TLS termination, a protected environment file, persistent `.maws` data, and a fixed egress IP for Binance IP allowlisting.
-- The trade journal is a separate sidecar (normally port 3400) started/managed by the launcher and proxied under `/journal`.
+- The trade journal is part of this app: its routes live under `app/(journal)/journal` and are served on port 3000 like every other page. Its data lives in `.maws/journal`.
 - The app is designed to use port 3000 for its normal origin/workspace. Playwright deliberately isolates its test server on 3001.
 
 ## 8. Self-Assessment

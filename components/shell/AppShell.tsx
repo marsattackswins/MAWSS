@@ -14,7 +14,6 @@ import { BottomPanel } from "@/components/shell/BottomPanel";
 import { RightDock } from "@/components/shell/RightDock";
 import { RightSidebar } from "@/components/shell/RightSidebar";
 import { TopBar } from "@/components/shell/TopBar";
-import { JournalOverlay } from "@/components/shell/JournalOverlay";
 import { getChart, getLastCrosshair, getWorkspace } from "@/lib/chart-registry";
 import { restoreServerProfile } from "@/lib/live/bridge";
 import { useLiveStore } from "@/lib/live/store";
@@ -28,6 +27,8 @@ import { resolveOrderQty } from "@/lib/trading/symbol-settings";
 import { useSyncHotSymbols } from "@/lib/use-quotes";
 import { useAlertWatcher } from "@/lib/use-alert-watcher";
 import { applyAppTheme } from "@/lib/app-theme";
+import { MAWS_JOURNAL_URL } from "@/lib/maws/journal";
+import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -142,8 +143,8 @@ export function AppShell() {
   const setIndicatorSettingsOpen = useAppStore((s) => s.setIndicatorSettingsOpen);
   const setDrawingSettingsTarget = useAppStore((s) => s.setDrawingSettingsTarget);
   const setBrokerDialogOpen = useAppStore((s) => s.setBrokerDialogOpen);
-  const setJournalOverlayOpen = useAppStore((s) => s.setJournalOverlayOpen);
   const setMaximizedPane = useAppStore((s) => s.setMaximizedPane);
+  const router = useRouter();
 
   useSyncHotSymbols(ready);
   useAlertWatcher(ready);
@@ -186,7 +187,10 @@ export function AppShell() {
           getWorkspace()?.openSymbolSearch();
           break;
         case "toggleJournal":
-          s.setJournalOverlayOpen(!s.journalOverlayOpen);
+          // The journal is its own page; open it rather than stacking an iframe
+          // over the chart, so the address bar and history agree with what is on
+          // screen and there is only one journal URL (/journal).
+          router.push(MAWS_JOURNAL_URL);
           break;
         case "fitChart": {
           if (!pane) return;
@@ -275,10 +279,6 @@ export function AppShell() {
       const s = useAppStore.getState();
 
       if (e.key === "Escape") {
-        if (s.journalOverlayOpen) {
-          setJournalOverlayOpen(false);
-          return;
-        }
         if (s.settingsOpen) {
           setSettingsOpen(false);
           return;
@@ -338,9 +338,9 @@ export function AppShell() {
     setSettingsOpen,
     setIndicatorSettingsOpen,
     setBrokerDialogOpen,
-    setJournalOverlayOpen,
     setMaximizedPane,
     setDrawingSettingsTarget,
+    router,
   ]);
 
   if (!ready) {
@@ -372,7 +372,6 @@ export function AppShell() {
       </div>
 
       <SettingsModal />
-      <JournalOverlay />
       <IndicatorSettingsModal />
       <DrawingSettingsModal />
       <BrokerDialog />

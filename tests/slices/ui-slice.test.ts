@@ -166,6 +166,7 @@ describe("ui-slice (real root store)", () => {
         "objects",
         "calendar",
         "journal",
+        "admin",
       ]);
       s.setRightDockOrder(RIGHT_DOCK_IDS);
     });
@@ -180,6 +181,7 @@ describe("ui-slice (real root store)", () => {
         "objects",
         "alerts",
         "journal",
+        "admin",
       ]);
     });
 
@@ -193,6 +195,7 @@ describe("ui-slice (real root store)", () => {
         "objects",
         "scripts",
         "journal",
+        "admin",
       ]);
     });
   });
