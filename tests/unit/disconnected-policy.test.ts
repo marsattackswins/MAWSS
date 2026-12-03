@@ -1,4 +1,10 @@
-import { ALLOWED_REQUESTS, parseGuardLog, violations, type GuardEntry } from "../../e2e/disconnected-policy";
+import {
+  ALLOWED_REQUESTS,
+  isDeclaredMarketSocket,
+  parseGuardLog,
+  violations,
+  type GuardEntry,
+} from "../../e2e/disconnected-policy";
 
 /**
  * Unit coverage for the disconnected network policy: the guard-log format the
@@ -70,14 +76,51 @@ describe("violations", () => {
       entry({
         url: "https://www.binance.com/bapi/composite/v1/public/marketing/symbol/list?x=1",
       }),
+      entry({ url: `${FAPI}/fapi/v1/aggTrades?symbol=BTCUSDT&limit=1000` }),
     ];
     expect(violations(entries)).toEqual([]);
   });
 
-  it("rejects any WebSocket while disconnected", () => {
-    expect(violations([entry({ kind: "websocket", method: "-", url: "wss://fstream.binance.com/ws" })])).toEqual([
-      "socket opened while disconnected: WEBSOCKET - wss://fstream.binance.com/ws",
-    ]);
+  it("accepts only the declared public aggTrade sockets", () => {
+    expect(
+      isDeclaredMarketSocket("wss://fstream.binance.com/market/ws/btcusdt@aggTrade"),
+    ).toBe(true);
+    expect(
+      isDeclaredMarketSocket(
+        "wss://fstream.binance.com/market/stream?streams=btcusdt@aggTrade/ethusdt@aggTrade",
+      ),
+    ).toBe(true);
+    expect(
+      violations([
+        entry({
+          kind: "websocket",
+          method: "-",
+          url: "wss://fstream.binance.com/market/stream?streams=btcusdt@aggTrade",
+        }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("rejects any other socket while disconnected", () => {
+    const rejected = [
+      "wss://fstream.binance.com/ws",
+      // The unrouted path only receives Public streams, so an aggTrade socket
+      // there would silently deliver nothing.
+      "wss://fstream.binance.com/ws/btcusdt@aggTrade",
+      "wss://fstream.binance.com/market/ws/btcusdt@depth",
+      "wss://fstream.binance.com/market/ws/btcusdt@aggTrade/ethusdt@depth",
+      "wss://fstream.binance.com/market/ws/BTCUSDT@aggTrade",
+      "wss://fstream.binance.com/market/stream?streams=btcusdt@aggTrade/btcusdt@depth",
+      "wss://fstream.binance.com/market/stream?streams=btcusdt@aggTrade&extra=1",
+      "wss://fstream.binance.com/private/ws/btcusdt@aggTrade",
+      "wss://api.binance.com/market/ws/btcusdt@aggTrade",
+    ];
+    for (const url of rejected) {
+      expect(isDeclaredMarketSocket(url)).toBe(false);
+      expect(
+        violations([entry({ kind: "websocket", method: "-", url })]).join("\n"),
+      ).toMatch(/undeclared socket/);
+    }
   });
 
   it("rejects an authenticated or signed request", () => {
@@ -118,8 +161,18 @@ describe("violations", () => {
       "klines",
       "time",
       "premiumIndex",
+      "aggTrades",
+      "aggTrade-stream",
       "symbol-logo",
       "public-bapi",
     ]);
+  });
+
+  it("rejects an aggregate-trades read with the wrong verb", () => {
+    expect(
+      violations([
+        entry({ method: "POST", url: `${FAPI}/fapi/v1/aggTrades?symbol=BTCUSDT` }),
+      ]).join("\n"),
+    ).toMatch(/undeclared request/);
   });
 });

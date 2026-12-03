@@ -40,6 +40,7 @@ export const RIGHT_DOCK_IDS: DockId[] = [
   "scripts",
   "alerts",
   "journal",
+  "tape",
   "admin",
 ];
 

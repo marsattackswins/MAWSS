@@ -70,6 +70,38 @@ export function klineEvent(
   };
 }
 
+/**
+ * Deterministic aggregate-trade frame, shaped exactly like Binance's
+ * `<symbol>@aggTrade` payload (`m` = "Is the buyer the market maker?"):
+ * https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/Aggregate-Trade-Streams
+ */
+export function aggTradeEvent(
+  stream: string,
+  binanceSym: string,
+  id: number,
+  price: number,
+  qty: number,
+  buyerIsMaker: boolean,
+  tradeTimeMs = Date.now(),
+) {
+  return {
+    stream,
+    data: {
+      e: "aggTrade",
+      E: tradeTimeMs,
+      s: binanceSym,
+      a: id,
+      p: String(price),
+      q: String(qty),
+      nq: String(qty),
+      f: id,
+      l: id,
+      T: tradeTimeMs,
+      m: buyerIsMaker,
+    },
+  };
+}
+
 export function miniTickerEvent(
   stream: string,
   binanceSym: string,

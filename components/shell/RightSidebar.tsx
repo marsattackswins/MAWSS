@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { AlertsPanel } from "@/components/alerts/AlertsPanel";
 import { NewsCalendarPanel } from "@/components/calendar/NewsCalendarPanel";
 import { JournalPreviewPanel } from "@/components/journal/JournalPreviewPanel";
+import { TapePanel } from "@/components/orderflow/TapePanel";
 import { ObjectTree } from "@/components/objects/ObjectTree";
 import { PineScriptsPanel } from "@/components/pine/PineScriptsPanel";
 import { StrategyScreener } from "@/components/maws/StrategyScreener";
@@ -132,6 +133,11 @@ export function RightSidebar() {
         {effectiveDock === "journal" && (
           <div className="min-h-0 flex-1">
             <JournalPreviewPanel />
+          </div>
+        )}
+        {effectiveDock === "tape" && (
+          <div className="min-h-0 flex-1">
+            <TapePanel />
           </div>
         )}
       </div>

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, jest } from "@jest/globals";
 import { MAWS_WORKSPACE_KEY } from "@/lib/maws/brand";
-import { normalizeAppSettings } from "@/lib/app-theme";
+import { normalizeAppFontFamily, normalizeAppSettings } from "@/lib/app-theme";
+import { readPersistedAppFontFamily } from "@/lib/app-fonts";
 import {
   DEFAULT_LAYOUT_SYNC,
   DEFAULT_SYMBOL_TRADING,
@@ -194,6 +195,22 @@ describe("persistence compatibility (maws.workspace.v6)", () => {
     uninstallWindow();
   });
 
+  it("normalizes persisted font choices and defaults legacy settings", () => {
+    expect(normalizeAppSettings({}).fontFamily).toBe("trebuchet-ms");
+    expect(normalizeAppSettings({ fontFamily: "jetbrains-mono" }).fontFamily).toBe("jetbrains-mono");
+    expect(normalizeAppFontFamily("current")).toBe("trebuchet-ms");
+    expect(normalizeAppFontFamily("ibm-plex-mono")).toBe("roboto-mono");
+    expect(normalizeAppFontFamily("fira-code")).toBe("inconsolata");
+    expect(normalizeAppFontFamily("unknown-font")).toBe("trebuchet-ms");
+
+    const storage = installWindow();
+    storage.set(
+      MAWS_WORKSPACE_KEY,
+      JSON.stringify({ state: { appSettings: { fontFamily: "ubuntu" } } }),
+    );
+    expect(readPersistedAppFontFamily()).toBe("ubuntu");
+  });
+
   it("partialize outputs exactly the approved 46-key set", () => {
     installWindow();
     const { useAppStore, workspacePartialize } = freshStore();
@@ -254,6 +271,8 @@ describe("persistence compatibility (maws.workspace.v6)", () => {
       "scripts",
       "alerts",
       "journal",
+      // Order-flow tape joined the rail; persisted order is migrated on hydrate.
+      "tape",
       "admin",
     ]);
     expect(s.bottomTab).toBe("positions");

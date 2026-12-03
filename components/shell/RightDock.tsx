@@ -11,7 +11,7 @@ import {
   shiftDockId,
 } from "@/lib/slices/ui-slice";
 import type { DockId } from "@/types";
-import { Bell, CalendarDays, Code2, Layers, List, ShieldCheck } from "lucide-react";
+import { Activity, Bell, CalendarDays, Code2, Layers, List, ShieldCheck } from "lucide-react";
 
 type DockItem = { id: DockId; label: string; icon: ComponentType<{ size?: number; className?: string }> };
 
@@ -22,6 +22,7 @@ const ITEMS: DockItem[] = [
   { id: "scripts", label: "Pine scripts", icon: Code2 },
   { id: "alerts", label: "Alerts", icon: Bell },
   { id: "journal", label: "Journal", icon: JournalIcon },
+  { id: "tape", label: "Tape", icon: Activity },
   { id: "admin", label: "Admin console", icon: ShieldCheck },
 ];
 

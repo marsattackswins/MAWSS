@@ -453,6 +453,7 @@ export type DockId =
   | "objects"
   | "scripts" // Pine script editor (Vela scripting engine)
   | "journal" // Trade Journal preview (expand opens the full suite)
+  | "tape" // Order-flow tape (display-only aggregate trades)
   | "admin"; // Operations Console preview (expand opens /admin)
 
 export type PriceAlert = {

@@ -1,8 +1,11 @@
 /**
  * Disconnected network policy — the contract this app promises while no profile
- * is attached: only unsigned, unauthenticated GETs to public market endpoints,
- * plus the logo lookups the UI already makes. Nothing order-, account- or
- * listenKey-shaped, no Demo Trading host, no WebSocket.
+ * is attached: only unsigned, unauthenticated public market reads (the ticker,
+ * klines, exchange info, clock, premium index and aggregate trades), the logo
+ * lookups the UI already makes, and the public-market WebSocket streams the
+ * order-flow views need. Nothing order-, account- or listenKey-shaped, no Demo
+ * Trading host, no routed `/private` socket, and no socket that is not one of
+ * the declared public-market streams.
  *
  * e2e/server-network-guard.cjs blocks every real Binance host in the server
  * process and appends one line per attempt, so the policy is checked against
@@ -28,6 +31,35 @@ interface AllowedRequest {
   kind: RegExp;
   method: RegExp;
   url: RegExp;
+}
+
+/**
+ * The only WebSocket streams a Disconnected app may open: Binance's public
+ * aggregate-trade stream, on the routed `/market` path, on either futures host.
+ * No wildcard: the symbol must be lowercase and the stream must be `@aggTrade`,
+ * so an account/private stream can never ride this rule.
+ * (Connect: https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/Connect)
+ */
+const AGG_TRADE_STREAM = /^[a-z0-9]+@aggTrade$/;
+const MARKET_SOCKET_HOSTS = [
+  "wss://fstream.binance.com",
+  "wss://fstream.binancefuture.com",
+  "wss://stream.binancefuture.com",
+];
+
+export function isDeclaredMarketSocket(url: string): boolean {
+  const host = MARKET_SOCKET_HOSTS.find((candidate) => url.startsWith(`${candidate}/market/`));
+  if (!host) return false;
+  const path = url.slice(host.length);
+  if (path.startsWith("/market/ws/")) {
+    return AGG_TRADE_STREAM.test(path.slice("/market/ws/".length));
+  }
+  const prefix = "/market/stream?";
+  if (!path.startsWith(prefix)) return false;
+  const query = new URLSearchParams(path.slice(prefix.length));
+  if ([...query.keys()].join(",") !== "streams") return false;
+  const streams = (query.get("streams") ?? "").split("/").filter(Boolean);
+  return streams.length > 0 && streams.every((stream) => AGG_TRADE_STREAM.test(stream));
 }
 
 /**
@@ -65,6 +97,18 @@ export const ALLOWED_REQUESTS: readonly AllowedRequest[] = [
     kind: /^(fetch|https)$/,
     method: /^GET$/,
     url: /^https:\/\/fapi\.binance\.com\/fapi\/v1\/premiumIndex(\?|$)/,
+  },
+  {
+    name: "aggTrades",
+    kind: /^(fetch|https)$/,
+    method: /^GET$/,
+    url: /^https:\/\/fapi\.binance\.com\/fapi\/v1\/aggTrades(\?|$)/,
+  },
+  {
+    name: "aggTrade-stream",
+    kind: /^websocket$/,
+    method: /^-$/,
+    url: /^wss:\/\/(fstream\.binance\.com|fstream\.binancefuture\.com|stream\.binancefuture\.com)\/market\//,
   },
   {
     // The logo route POSTs to this one endpoint (a read, despite the verb).
@@ -118,15 +162,17 @@ export function violations(entries: readonly GuardEntry[]): string[] {
   const found: string[] = [];
   for (const entry of entries) {
     const what = `${entry.kind.toUpperCase()} ${entry.method} ${entry.url}`;
-    if (entry.kind === "websocket") {
-      found.push(`socket opened while disconnected: ${what}`);
-      continue;
-    }
     if (entry.hasApiKey) found.push(`API key sent while disconnected: ${what}`);
     if (entry.hasSignature) found.push(`signed request while disconnected: ${what}`);
     if (DEMO_HOST.test(entry.url)) found.push(`Demo Trading host used while disconnected: ${what}`);
     if (FORBIDDEN_PATH.test(entry.url)) {
       found.push(`private/account endpoint used while disconnected: ${what}`);
+      continue;
+    }
+    if (entry.kind === "websocket") {
+      if (!isDeclaredMarketSocket(entry.url)) {
+        found.push(`undeclared socket while disconnected: ${what}`);
+      }
       continue;
     }
     const allowed = ALLOWED_REQUESTS.some(

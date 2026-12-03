@@ -1,18 +1,20 @@
 # MAWS Verification Status
 
 What has been executed against a real exchange versus what has only been
-exercised with fakes. Last updated 2026-11-19 on `master` after Engine safety batch 2.
+exercised with fakes. Last updated 2026-12-03 on `master` after the order-flow
+tape + delta/CVD stage.
 
 ## Verified
 
 | Check | Result | Notes |
 | --- | --- | --- |
-| Unit tests | Pass (fakes only) | 113 suites / 1819 tests green. No exchange socket or credential is used. |
+| Unit tests | Pass (fakes only) | 146 suites / 2117 tests green. No exchange socket or credential is used. |
 | Type check | Pass | `npx tsc --noEmit` clean. |
 | Lint | Pass | App-scoped ESLint run (app, components, lib, tests, scripts, proxy) reports 0 errors. The Trade Journal code (`journal/`, `app/(journal)/`) is excluded by the app's ESLint config and keeps its own conventions. |
 | Production build | Pass | `npx next build` succeeds. |
 | Browser e2e (fresh clone, CI shape) | Pass (fakes only) | Cloned the committed tree with no `.env*` and no installed dependencies, then `npm ci`, `npx playwright install chromium`, and `CI=true npx playwright test --project=chromium --repeat-each=3`: **45 passed, 0 failed, 0 skipped, 0 flaky**. FakeBinanceFeed plus a stubbed REST layer; no exchange is contacted. |
 | Secret scan | Pass (tracked tree) | Clean in a fresh clone. A local working-tree run also flags the gitignored `.env.local` operator verifier by design; no secret is tracked or committed. |
+| Order-flow tape + delta/CVD | Pass (fakes only) | `lib/orderflow/*` is fed by a fake aggTrade socket: normalize/dedupe, big-print threshold, rolling 1m/5m totals and per-bar delta/CVD are unit-tested, and `e2e/orderflow.spec.ts` drives the docked panel (live rows, explicit stale state, zero sockets once the panel closes). The exchange is never contacted and the REST backfill route is stubbed in e2e. |
 | Public demo-host calls | Pass (unsigned) | `GET /fapi/v1/time` and `/fapi/v1/exchangeInfo` returned data from Binance demo hosts. The Algo order endpoint returned `401` without a key, which confirms only the unauthenticated path. |
 
 ## E2E coverage
@@ -70,6 +72,32 @@ and preserves the risk/reward distances), not in CI.
 | Hidden key prompt | Not verified | The interactive hidden-input path has not been exercised end to end. |
 | `npm run verify:testnet` | Not verified | Has not been run to completion and no report has been reviewed. |
 | Position level dragging (canvas) | Not verified in CI | Only by hand against a fed chart; see the harness gap above. |
+| Order-flow values vs. the exchange | Not verified | Every print, total and delta comes from the fake feed. No real aggTrade stream has been consumed and `/api/binance/aggTrades` has never been called against `fapi.binance.com`. |
+
+## Order-flow live check
+
+The tape and the delta/CVD footer are verified against fakes only. To check them
+against the real market:
+
+1. Open the app, dock **Order flow \u2192 Tape**, and leave it on `BTCUSDT.P` 1m.
+2. Compare the print flow with Binance's website \u2192 Futures \u2192 `BTCUSDT`
+   \u2192 **Trades** tab for the same minute.
+3. Compare the side: Binance's "buyer/maker" column says *sell* exactly when a
+   print shows as **Sell** here (the maker flag is inverted, per
+   `Aggregate-Trade-Streams`).
+4. Big-print highlights are local (rolling 95th percentile, at least 20 samples);
+   Binance shows no such marker, so tune the threshold against the print sizes
+   you actually see rather than expecting a match.
+5. Bar delta and CVD are not shown on Binance's website: sample one minute of
+   Binance prints, add the buy volumes and subtract the sell volumes, and compare
+   with the footer's bar delta.
+6. The `1m`/`5m` totals must track that same minute window; the footer labels a
+   bar it could not backfill as "since connect", never as complete history.
+7. Close the panel and confirm no `/market/ws` socket stays open (DevTools
+   \u2192 Network \u2192 WS) and that no new sockets appear while it is closed.
+
+There is no order-flow heat or DOM yet: the only heat in the app is candle
+volume from the chart, and it remains a per-bar approximation.
 
 ## Release rule
 

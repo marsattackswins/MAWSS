@@ -9,6 +9,7 @@ import { DrawingSettingsModal } from "@/components/settings/DrawingSettingsModal
 import { BrokerDialog } from "@/components/trading/BrokerDialog";
 import { FreezeBanner } from "@/components/trading/FreezeBanner";
 import { BuySellContextMenu } from "@/components/trading/BuySellContextMenu";
+import { OrderflowFooter } from "@/components/orderflow/OrderflowFooter";
 import { ReplayBar } from "@/components/replay/ReplayBar";
 import { BottomPanel } from "@/components/shell/BottomPanel";
 import { RightDock } from "@/components/shell/RightDock";
@@ -27,6 +28,7 @@ import { resolveOrderQty } from "@/lib/trading/symbol-settings";
 import { useSyncHotSymbols } from "@/lib/use-quotes";
 import { useAlertWatcher } from "@/lib/use-alert-watcher";
 import { applyAppTheme } from "@/lib/app-theme";
+import { orderflowAutoStart } from "@/lib/orderflow/feature";
 import { MAWS_JOURNAL_URL } from "@/lib/maws/journal";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
@@ -156,6 +158,16 @@ export function AppShell() {
   useEffect(() => {
     if (!ready) return;
     void restoreServerProfile();
+  }, [ready]);
+
+  // The order-flow views are closed by default (no sockets, no timers). The
+  // measurement builds set NEXT_PUBLIC_MAWS_ORDERFLOW to open the tape for a
+  // perf/e2e run; every shipped build leaves it unset.
+  useEffect(() => {
+    if (!ready || !orderflowAutoStart()) return;
+    const s = useAppStore.getState();
+    if (s.rightOpen && s.rightPanelOpen && s.rightDock === "tape") return;
+    s.setRightDock("tape");
   }, [ready]);
 
   useEffect(() => {
@@ -360,6 +372,7 @@ export function AppShell() {
           <div className="min-h-0 flex-1">
             <VelaWorkspaceHost />
           </div>
+          <OrderflowFooter />
           <ChartRangeSync />
           <BottomPanel />
           <ReplayBar />
