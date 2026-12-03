@@ -7,21 +7,19 @@
  * panel never sends anything to an order endpoint. Closing it closes its socket
  * (the subscription lives in `useTapeFeed`).
  *
- * - Side is written as text ("Buy"/"Sell") as well as colour, so colour is
- *   never the only signal.
+ * - Trade side is conveyed by the price and row tint to keep the tape compact.
  * - Big prints (above the rolling 95th percentile) carry a "big" tag and a
  *   heavier weight, not just a lighter colour.
  * - Pausing freezes the painted rows (on hover, or after scrolling); trades
  *   keep being deduped while paused so resuming never replays them.
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Activity, Pause, Play } from "lucide-react";
 import { PanelEmpty, PanelWaiting } from "@/components/ui/panel-states";
 import { formatPrice } from "@/lib/maws/feed";
 import { formatTicker, getSymbol } from "@/lib/maws/universe";
 import { useAppStore } from "@/lib/store";
 import {
-  formatAge,
   formatNotionalUsd,
   formatTradeClock,
   formatTradeQty,
@@ -57,17 +55,6 @@ function statusColor(status: OrderflowStatus): string {
   if (status === "live") return "var(--app-up)";
   if (status === "stale") return "#f0b90b";
   return "var(--app-muted)";
-}
-
-/** One-second tick so "updated Ns ago" stays true without re-rendering per trade. */
-function useNow(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(id);
-  }, [active]);
-  return now;
 }
 
 function sideColor(side: TapeRow["side"]): string {
@@ -152,7 +139,7 @@ function TapeRowView({
         maximumUsd={maxNotionalUsd}
         color={sideColor(row.side)}
       />
-      <div className="relative z-10 grid grid-cols-[58px_minmax(0,1fr)_64px_44px] items-center gap-1 px-2 py-[2px]">
+      <div className="relative z-10 grid grid-cols-[58px_minmax(0,1fr)_64px] items-center gap-1 px-2 py-[2px]">
         <span className="text-(--app-muted)">{formatTradeClock(row.timeMs, timezone)}</span>
         <span className={row.big ? "flex min-w-0 items-baseline gap-1 font-semibold" : "flex min-w-0 items-baseline gap-1"}>
           <span className="truncate" style={{ color: sideColor(row.side) }}>
@@ -171,9 +158,6 @@ function TapeRowView({
           {sizeUnit === "usd"
             ? formatVolumeTotal(row.price * row.qty)
             : formatTradeQty(row.qty)}
-        </span>
-        <span className="text-right font-medium" style={{ color: sideColor(row.side) }}>
-          {row.side === "buy" ? "Buy" : "Sell"}
         </span>
       </div>
     </div>
@@ -246,17 +230,7 @@ export function TapePanel() {
   const liquidationMaxNotional = maxVisibleNotional(liquidations.snapshot.rows);
   const liquidationSummary = liquidations.snapshot.summary;
   const baseAsset = symbol ? getSymbol(symbol).base : "";
-  const now = useNow(!!symbol);
-  const snapshot = view === "tape" ? tape.snapshot : liquidations.snapshot;
   const status = view === "tape" ? tape.status : liquidations.status;
-  const newest = snapshot.newestTimeMs > 0 ? snapshot.newestTimeMs : null;
-  const age = newest == null ? null : Math.max(0, now - newest);
-  const ageLabel =
-    status === "live"
-      ? age == null
-        ? view === "liquidations" ? "no events yet" : "waiting"
-        : formatAge(age)
-      : status === "connecting" ? "waiting" : "no live data";
 
   const resume = () => {
     setHoverPaused(false);
@@ -333,9 +307,6 @@ export function TapePanel() {
               <Pause size={11} /> Pause
             </button>
           )}
-          <span data-testid="tape-age" title="Age of the newest print">
-            {ageLabel}
-          </span>
         </span>
       </div>
 
@@ -353,18 +324,17 @@ export function TapePanel() {
             <option key={filter.value} value={filter.value}>{filter.label}</option>
           ))}
         </select>
-        <span className="ml-auto text-[10px] text-(--app-muted)">Show size in</span>
-        <select
-          aria-label="Trade size display unit"
+        <button
+          type="button"
+          aria-label="Toggle trade size unit"
+          aria-pressed={sizeUnit === "base"}
           data-testid="tape-size-unit"
-          value={sizeUnit}
-          onChange={(event) => setSizeUnit(event.target.value as SizeUnit)}
-          className="h-[21px] rounded border px-1 text-[10px] text-(--app-text)"
-          style={{ borderColor: "var(--app-border)", background: "var(--app-bg)" }}
+          onClick={() => setSizeUnit((unit) => unit === "usd" ? "base" : "usd")}
+          title={sizeUnit === "usd" ? "Switch to coin size" : "Switch to USD size"}
+          className="ml-auto h-[21px] rounded px-1 text-[10px] font-semibold text-(--app-text) hover:bg-(--app-hover)"
         >
-          <option value="usd">USD</option>
-          <option value="base">{baseAsset || "Base"}</option>
-        </select>
+          {sizeUnit === "usd" ? "USD" : "Coin"}
+        </button>
       </div>
 
       <div
@@ -382,11 +352,10 @@ export function TapePanel() {
       >
         {view === "tape" ? (
           <>
-            <div className="sticky top-0 z-10 grid grid-cols-[58px_minmax(0,1fr)_64px_44px] items-center gap-1 border-b border-(--app-border) bg-(--app-panel) px-2 py-1 text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)">
+            <div className="sticky top-0 z-10 grid grid-cols-[58px_minmax(0,1fr)_64px] items-center gap-1 border-b border-(--app-border) bg-(--app-panel) px-2 py-1 text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)">
               <span>Time</span>
               <span>Price</span>
               <span className="text-right">{sizeUnit === "usd" ? "Size USD" : `Size ${baseAsset}`}</span>
-              <span className="text-right">Side</span>
             </div>
             {!symbol ? (
               <PanelEmpty text="Open a chart to see its tape." hint="The tape follows the active chart's symbol." />
