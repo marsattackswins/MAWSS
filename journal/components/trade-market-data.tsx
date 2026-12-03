@@ -24,6 +24,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { OptionSelect } from "./ui/option-select";
+import { appCanvasFontFamily, readPersistedAppFontFamily } from "@/lib/app-fonts";
 
 export function TradeMarketData({
   trade,
@@ -623,6 +624,12 @@ function ReplayChart({
         volume: true,
         drawings: false,
       });
+      const applyAppFont = () => {
+        instance.renderer.applyConfig({
+          layout: { fontFamily: appCanvasFontFamily(readPersistedAppFontFamily()) },
+        });
+      };
+      applyAppFont();
       chart.current = instance;
       frame.current = latest.current;
       instance.addNativeIndicator(type);
@@ -645,10 +652,16 @@ function ReplayChart({
       update.current = () => {
         void flush();
       };
-      const observer = new MutationObserver(() => instance.setTheme(dark() ? "dark" : "light"));
+      const observer = new MutationObserver(() => {
+        instance.setTheme(dark() ? "dark" : "light");
+        applyAppFont();
+      });
       observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+      const onAppFontChange = () => applyAppFont();
+      window.addEventListener("maws:app-font-change", onAppFontChange);
       cleanup = () => {
         update.current = null;
+        window.removeEventListener("maws:app-font-change", onAppFontChange);
         observer.disconnect();
         instance.destroy();
         unregisterNativeIndicator(type);

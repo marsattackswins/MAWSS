@@ -5,6 +5,7 @@ import { fmtMoney } from "@journal/lib/utils";
 import { usePrivacy } from "./privacy";
 import { EquityArea } from "./charts/equity-area";
 import { readVizTokens } from "./charts/tokens";
+import { appCanvasFontFamily, readPersistedAppFontFamily } from "@/lib/app-fonts";
 
 export interface ChartExecution {
   side: "buy" | "sell";
@@ -234,6 +235,12 @@ function PriceChart({
           volume: 0,
         })),
       });
+      const applyAppFont = () => {
+        chart.renderer.applyConfig({
+          layout: { fontFamily: appCanvasFontFamily(readPersistedAppFontFamily()) },
+        });
+      };
+      applyAppFont();
       let indicator = chart.addNativeIndicator(type);
       let lastPalette = document.documentElement.dataset.journalTheme ?? "";
       const themeObserver = new MutationObserver(() => {
@@ -245,6 +252,7 @@ function PriceChart({
         ({ profit: profitColor, loss: lossColor } = colors());
         entryColor = trade.direction === "long" ? profitColor : lossColor;
         chart.setTheme(dark ? "dark" : "light");
+        applyAppFont();
         // Repaint annotations without recreating the price chart or fetching candles.
         indicator.remove();
         indicator = chart.addNativeIndicator(type);
@@ -253,7 +261,10 @@ function PriceChart({
         attributes: true,
         attributeFilter: ["class", "data-journal-theme"],
       });
+      const onAppFontChange = () => applyAppFont();
+      window.addEventListener("maws:app-font-change", onAppFontChange);
       cleanup = () => {
+        window.removeEventListener("maws:app-font-change", onAppFontChange);
         themeObserver.disconnect();
         chart.destroy();
         unregisterNativeIndicator(type);

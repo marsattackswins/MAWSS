@@ -79,7 +79,7 @@ export function RightDock() {
 
   return (
     <aside
-      className="flex w-[44px] shrink-0 flex-col items-center gap-1 border-l pt-2"
+      className="relative z-20 flex w-[44px] shrink-0 flex-col items-center gap-1 border-l pt-2"
       style={{ background: "var(--app-panel)", borderColor: "var(--app-border)" }}
       aria-label="Right panel shortcuts"
     >

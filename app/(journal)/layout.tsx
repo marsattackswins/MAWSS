@@ -6,6 +6,7 @@ import { PrivacyProvider } from "@journal/components/privacy";
 import { TooltipProvider } from "@journal/components/ui/tooltip";
 import { ThemeProvider } from "@journal/components/theme";
 import { THEME_INIT_SCRIPT } from "@journal/lib/theme";
+import { APP_FONT_INIT_SCRIPT, appFontVariableClassName } from "@/app/fonts";
 
 export const metadata: Metadata = {
   title: "Trade Journal",
@@ -15,9 +16,14 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
+    <html
+      lang="en"
+      className={`dark ${appFontVariableClassName}`}
+      suppressHydrationWarning
+    >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: APP_FONT_INIT_SCRIPT }} />
       </head>
       <body className="min-h-screen font-sans antialiased">
         <TooltipProvider delayDuration={350} skipDelayDuration={150}>

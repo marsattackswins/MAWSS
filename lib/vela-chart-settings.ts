@@ -1,7 +1,10 @@
 import { useAppStore } from "@/lib/store";
 import { setDesktopAlertsEnabled } from "@/lib/alerts/fire";
 import {
+  appCanvasFontFamily,
+  APP_FONT_OPTIONS,
   chartSettingsFromVelaTheme,
+  normalizeAppFontFamily,
   themeIndicatorSettings,
   themeStudySettings,
 } from "@/lib/app-theme";
@@ -34,6 +37,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const THEME_OWNED_CONFIG_PATHS: ReadonlyArray<readonly string[]> = [
   ["layout", "background"],
   ["layout", "textColor"],
+  ["layout", "fontFamily"],
   ["candles", "upColor"],
   ["candles", "downColor"],
   ["candles", "borderUpColor"],
@@ -128,6 +132,7 @@ export function mawsToVelaConfig(s: ChartSettings): Record<string, unknown> {
     layout: {
       background: s.backgroundColor,
       textColor: s.scaleTextColor,
+      fontFamily: appCanvasFontFamily(useAppStore.getState().appSettings.fontFamily),
       fontSize: s.scaleFontSize,
     },
     priceScale: {
@@ -404,6 +409,8 @@ export function applyThemeToCharts(themeName: ThemeName): void {
   // Persist the theme-owned cosmetics even when no renderer config is available
   // to mirror; the store→renderer echo then applies the same palette live.
   useAppStore.getState().patchChartSettings(chartSettingsFromVelaTheme(themeName));
+  // setTheme resets renderer fonts from its theme; the app-wide font remains authoritative.
+  applyMappedChartKeys();
 }
 
 registerHostSettingsSections(mawsHostSections as never);
@@ -529,16 +536,24 @@ export function mawsHostSections(): MawsHostSection[] {
           },
           set: (v: string) => {
             const name = (v === "black" || v === "classic" || v === "light" || v === "gruvbox" ? v : "dark") as ThemeName;
+            const currentApp = stApp();
             // Apply CSS vars to shell immediately.
-            const next = applyVelaThemeEverywhere(name);
+            const next = applyVelaThemeEverywhere(name, currentApp.fontFamily);
             // Persist the new palette.
-            useAppStore.getState().setAppSettings({ ...next, advancedColors: stApp().advancedColors });
+            useAppStore.getState().setAppSettings({ ...next, advancedColors: currentApp.advancedColors });
             // Reskin every live chart canvas AND mirror the theme's chart
             // cosmetics into chartSettings (see applyThemeToCharts).
             applyThemeToCharts(name);
             // Rebuild sections so the color row values refresh to the new palette.
             requestAnimationFrame(rebuildHostSections);
           },
+        },
+        {
+          kind: "select",
+          label: "Font",
+          options: APP_FONT_OPTIONS,
+          get: (): string => normalizeAppFontFamily(stApp().fontFamily),
+          set: (v: string) => patchApp({ fontFamily: normalizeAppFontFamily(v) }),
         },
         // Advanced toggle: shows/hides per-component color pickers.
         {

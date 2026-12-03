@@ -50,6 +50,27 @@ describe("ring and dedupe", () => {
     expect(model.snapshot().size).toBe(1);
   });
 
+  test("filters by notional before limiting the visible rows", () => {
+    const model = new TapeModel();
+    model.ingest(trade({ id: 1, price: 100, qty: 20 }));
+    for (let i = 2; i <= 61; i += 1) {
+      model.ingest(trade({ id: i, timeMs: BASE + i, price: 100, qty: 0.01 }));
+    }
+
+    expect(model.snapshot(60).rows).toHaveLength(60);
+    const filtered = model.snapshot(60, 1_000);
+    expect(filtered.rows).toHaveLength(1);
+    expect(filtered.rows[0].id).toBe(1);
+  });
+
+  test("includes trades exactly at the minimum notional", () => {
+    const model = new TapeModel();
+    model.ingest(trade({ id: 1, price: 100, qty: 10 }));
+    model.ingest(trade({ id: 2, timeMs: BASE + 1, price: 100, qty: 9.99 }));
+
+    expect(model.snapshot(60, 1_000).rows.map((row) => row.id)).toEqual([1]);
+  });
+
   test("invalid trades are rejected", () => {
     const model = new TapeModel();
     expect(model.ingest(trade({ price: 0 }))).toBe(false);

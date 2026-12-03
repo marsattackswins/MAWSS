@@ -38,8 +38,12 @@ import { clearDrawingMapping, syncPaneDrawingsFromVela } from "@/lib/vela-drawin
  * ChartCanvas still works when the workspace cell has mounted its SettingsDialog.
  */
 function flashThemeToStore(name: string): void {
-  const next = applyVelaThemeEverywhere(name as unknown as Parameters<typeof applyVelaThemeEverywhere>[0]);
-  useAppStore.getState().setAppSettings({ ...next, advancedColors: useAppStore.getState().appSettings.advancedColors });
+  const current = useAppStore.getState().appSettings;
+  const next = applyVelaThemeEverywhere(
+    name as unknown as Parameters<typeof applyVelaThemeEverywhere>[0],
+    current.fontFamily,
+  );
+  useAppStore.getState().setAppSettings({ ...next, advancedColors: current.advancedColors });
   applyThemeToCharts(name as unknown as Parameters<typeof applyThemeToCharts>[0]);
 }
 

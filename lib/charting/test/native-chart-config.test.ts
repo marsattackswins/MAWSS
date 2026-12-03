@@ -27,6 +27,12 @@ describe('mergeConfig — validating reducer (item 15)', () => {
         expect(out.layout).toEqual(base.layout); // untouched section
     });
 
+    it('accepts a font stack for canvas-rendered chart text', () => {
+        const base = baseConfig();
+        const fontFamily = '"JetBrains Mono", monospace';
+        expect(mergeConfig(base, { layout: { fontFamily } }).layout.fontFamily).toBe(fontFamily);
+    });
+
     it('drops malformed fields (keeps the base value)', () => {
         const base = baseConfig();
         const out = mergeConfig(base, {

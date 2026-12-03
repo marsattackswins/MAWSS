@@ -51,8 +51,7 @@ const THEME_SYNTAX_COLORS: Record<string, Record<PineTokenKind, string>> = {
 };
 
 const TEXT_STYLE = {
-  fontFamily:
-    "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace",
+  fontFamily: "var(--app-font-family)",
   fontSize: 12,
   lineHeight: "20px",
   tabSize: 4,

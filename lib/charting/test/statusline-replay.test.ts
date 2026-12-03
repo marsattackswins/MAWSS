@@ -16,6 +16,13 @@ function make() {
 }
 
 describe('Statusline badge', () => {
+    it('positions the ticker and OHLC readout against the chart top', () => {
+        const { line } = make();
+        const css = [...document.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
+        expect(css).toMatch(/\.vela-statusline\s*\{\s*position:\s*absolute;\s*top:\s*-4px;/);
+        line.destroy();
+    });
+
     it('shows the replay mode while replaying, then the market status again', () => {
         const { line, badge } = make();
         expect(badge.dataset.status).toBe('open');

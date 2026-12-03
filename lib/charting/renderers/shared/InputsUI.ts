@@ -425,9 +425,10 @@ export class InputsUI {
             const next = values.get(row.id) ?? [];
             const key = next.map((v) => `${v.value}|${v.color}`).join('\u0000');
             if (key === row.plotValuesKey) continue;
+            const previous = row.plotValues;
             row.plotValues = next;
             row.plotValuesKey = key;
-            this.renderRowValues(row);
+            this.renderRowValues(row, previous);
         }
     }
 
@@ -438,19 +439,32 @@ export class InputsUI {
 
     /** (Re)build one row's values readout from its stored plot values + visibility. A
      *  highlighted (hovered/selected) row shows only the title + controls — no values. */
-    private renderRowValues(row: LegendRow): void {
+    private renderRowValues(row: LegendRow, previousValues: readonly LegendPlotValue[] = row.plotValues): void {
         if (!this.rowValuesShown(row) || row.plotValues.length === 0 || row.highlighted) {
             row.valuesEl.style.display = 'none';
             row.valuesEl.replaceChildren();
             return;
         }
         row.valuesEl.style.display = 'inline-flex';
-        row.valuesEl.replaceChildren();
-        for (const v of row.plotValues) {
+        while (row.valuesEl.children.length > row.plotValues.length) {
+            row.valuesEl.lastElementChild?.remove();
+        }
+        while (row.valuesEl.children.length < row.plotValues.length) {
             const span = document.createElement('span');
-            span.textContent = v.value;
-            span.style.color = v.color;
+            span.appendChild(document.createTextNode(''));
             row.valuesEl.appendChild(span);
+        }
+        for (let i = 0; i < row.plotValues.length; i += 1) {
+            const value = row.plotValues[i]!;
+            const span = row.valuesEl.children[i] as HTMLSpanElement;
+            const text = span.firstChild;
+            if (text?.nodeValue !== value.value) {
+                if (text) text.nodeValue = value.value;
+                else span.appendChild(document.createTextNode(value.value));
+            }
+            if (previousValues[i]?.color !== value.color || (!span.style.color && value.color !== '')) {
+                span.style.color = value.color;
+            }
         }
     }
 

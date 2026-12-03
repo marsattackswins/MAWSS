@@ -133,6 +133,8 @@ describe("order flow stays outside trading and the server", () => {
       "./feature",
       "./format",
       "./frame-batch",
+      "./liquidation",
+      "./liquidation-model",
       "./ring-buffer",
       "./streams",
       "./tape-model",

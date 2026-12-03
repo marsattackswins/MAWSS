@@ -26,6 +26,11 @@ const pidFor = (name) => {
 };
 const rendererPid = pidFor("Renderer");
 const gpuPid = pidFor("GPU Process");
+const processNames = new Map(
+  events
+    .filter((event) => event.name === "process_name")
+    .map((event) => [event.pid, event.args?.name ?? `pid ${event.pid}`]),
+);
 
 /** Complete events on one thread. */
 const completeEvents = events.filter((e) => e.ph === "X" && typeof e.dur === "number");
@@ -52,6 +57,21 @@ console.log(
     ? `pan window: ${span.toFixed(0)} ms, ${window_.moves} pointermove dispatches (${(window_.moves / (span / 1000)).toFixed(0)}/s)`
     : "pan window: no pointermove dispatches found",
 );
+const inPanWindow = (event) =>
+  window_ && event.ts >= window_.from && event.ts <= window_.to;
+
+const userTiming = events.filter(
+  (event) => event.name?.startsWith("maws-perf:"),
+);
+console.log("\nharness User Timing marks:");
+if (userTiming.length === 0) {
+  console.log("  none found");
+} else {
+  for (const event of userTiming) {
+    const duration = typeof event.dur === "number" ? ` ${(event.dur / 1000).toFixed(2)} ms` : "";
+    console.log(`  ${event.name} (${event.ph})${duration}`);
+  }
+}
 
 // ── main-thread task vs idle ────────────────────────────────────────────────
 const main = window_ ? byThread(rendererPid, mainTid).filter((e) => e.ts >= window_.from && e.ts <= window_.to) : [];
@@ -114,6 +134,49 @@ function aggregate(filterFn, label) {
 }
 aggregate((e) => e.pid === gpuPid, "GPU process top events");
 aggregate((e) => e.pid === rendererPid && /cc::|Compositor|DrawFrame|BeginMainFrame/.test(e.name ?? ""), "compositor events");
+
+function eventDurations(label, selected) {
+  const grouped = new Map();
+  for (const event of selected) {
+    if (typeof event.dur !== "number") continue;
+    const key = `${processNames.get(event.pid) ?? `pid ${event.pid}`} · ${event.name}`;
+    const values = grouped.get(key) ?? [];
+    values.push(event.dur / 1000);
+    grouped.set(key, values);
+  }
+  console.log(`\n${label} (trace candidates; overlapping durations are not wall time):`);
+  if (grouped.size === 0) {
+    console.log("  unavailable in this trace");
+    return;
+  }
+  const at = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
+  for (const [name, values] of [...grouped.entries()].sort((a, b) => b[1].length - a[1].length)) {
+    const sorted = [...values].sort((a, b) => a - b);
+    console.log(
+      `  ${String(values.length).padStart(5)} × ${name}: total ${values.reduce((sum, value) => sum + value, 0).toFixed(1)} ms` +
+        ` · p50 ${at(sorted, 50).toFixed(2)} · p95 ${at(sorted, 95).toFixed(2)} · max ${sorted.at(-1).toFixed(2)} ms`,
+    );
+  }
+}
+eventDurations(
+  "compositor / presentation candidates",
+  completeEvents.filter(
+    (event) =>
+      inPanWindow(event) &&
+      /CompositeLayers|DrawFrame|BeginMainFrame|Commit|ActivateLayerTree|SubmitCompositorFrame|DrawAndSwap/.test(
+        event.name ?? "",
+      ),
+  ),
+);
+eventDurations(
+  "GPU wait / present candidates",
+  completeEvents.filter(
+    (event) =>
+      inPanWindow(event) &&
+      event.pid === gpuPid &&
+      /SwapBuffers|Present|Fence|SyncToken|WaitFor|Finish/i.test(event.name ?? ""),
+  ),
+);
 
 // ── canvas draw / present candidates (cross-check the paint counter) ────────
 const canvasish = completeEvents.filter((e) =>

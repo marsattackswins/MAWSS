@@ -10,6 +10,7 @@
  */
 :root {
   color-scheme: light;
+  --app-font-family: "Trebuchet MS", Roboto, Ubuntu, sans-serif;
   --background: #f9f9f7;
   --foreground: #0b0b0b;
   --card: #fcfcfb;
@@ -314,7 +315,7 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  --font-sans: var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+  --font-sans: var(--app-font-family);
 }
 
 @layer base {
@@ -327,6 +328,10 @@
   ::selection {
     @apply bg-primary/20;
   }
+}
+
+.font-mono {
+  font-family: var(--app-font-family) !important;
 }
 
 /* Numbers that must align vertically (tables, axis ticks). */

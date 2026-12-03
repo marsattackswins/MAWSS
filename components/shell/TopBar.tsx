@@ -844,12 +844,13 @@ export function TopBar() {
           themeTurnedTo = THEME_CYCLE[step];
           setThemeAngle(THEME_STEP_DEG * themeTurns);
           const next = THEME_CYCLE[step] as ThemeName;
-          const nextSettings = applyVelaThemeEverywhere(next);
+          const currentSettings = useAppStore.getState().appSettings;
+          const nextSettings = applyVelaThemeEverywhere(next, currentSettings.fontFamily);
           useAppStore
             .getState()
             .setAppSettings({
               ...nextSettings,
-              advancedColors: useAppStore.getState().appSettings.advancedColors,
+              advancedColors: currentSettings.advancedColors,
             });
           applyThemeToCharts(next);
         }}
@@ -1100,7 +1101,7 @@ export function TopBar() {
           label="Indicators"
           active={indicatorMenuOpen}
           onClick={toggleIndicatorMenu}
-          className="gap-1 px-2 text-[13px]"
+          className="gap-1 px-2"
         >
           <IndicatorsIcon />
           Indicators
@@ -1111,7 +1112,7 @@ export function TopBar() {
 
         <ToolbarBtn
           label="Replay"
-          className="gap-1 px-2 text-[13px]"
+          className="gap-1 px-2"
           active={Boolean(replay) || replaySeeking}
           onClick={() => {
             closeAllMenus();

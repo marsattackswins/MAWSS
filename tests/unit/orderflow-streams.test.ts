@@ -7,6 +7,7 @@ import {
   STALE_AFTER_MS,
   STREAM_HOSTS,
   aggTradeStreamName,
+  forceOrderStreamName,
   orderflowSocketUrl,
   type OrderflowFrame,
   type OrderflowSocket,
@@ -84,6 +85,7 @@ describe("socket URL", () => {
 
   test("stream names are lowercase, as Binance requires", () => {
     expect(aggTradeStreamName("1000PEPEUSDT")).toBe("1000pepeusdt@aggTrade");
+    expect(forceOrderStreamName("BTCUSDT")).toBe("btcusdt@forceOrder");
   });
 });
 
@@ -165,6 +167,77 @@ describe("frames and staleness", () => {
     expect(received[0].data).toEqual({ e: "aggTrade" });
     expect(other).not.toHaveBeenCalled();
     expect(manager.getStatus()).toBe("live");
+  });
+
+  test("a raw single-stream aggregate trade reaches its handler and marks live", () => {
+    const { manager, sockets } = harness();
+    const received: OrderflowFrame[] = [];
+    manager.subscribe("btcusdt@aggTrade", (frame) => received.push(frame));
+    sockets[0].open();
+
+    const trade = {
+      e: "aggTrade",
+      E: 1_700_000_000_000,
+      s: "BTCUSDT",
+      a: 42,
+      p: "65000",
+      q: "0.1",
+      f: 42,
+      l: 42,
+      T: 1_700_000_000_000,
+      m: false,
+    };
+    sockets[0].onmessage?.({ data: JSON.stringify(trade) });
+
+    expect(received).toEqual([{ stream: "btcusdt@aggTrade", data: trade }]);
+    expect(manager.getStatus()).toBe("live");
+  });
+
+  test("a raw trade for an unsubscribed symbol does not mark the stream live", () => {
+    const { manager, sockets } = harness();
+    manager.subscribe("btcusdt@aggTrade", () => undefined);
+    sockets[0].open();
+
+    sockets[0].onmessage?.({
+      data: JSON.stringify({ e: "aggTrade", s: "ETHUSDT", p: "3000", q: "1", T: 1 }),
+    });
+
+    expect(manager.getStatus()).toBe("connecting");
+  });
+
+  test("a raw force-order event reaches its symbol's handler", () => {
+    const { manager, sockets } = harness();
+    const received: OrderflowFrame[] = [];
+    manager.subscribe("btcusdt@forceOrder", (frame) => received.push(frame));
+    sockets[0].open();
+    const liquidation = {
+      e: "forceOrder",
+      E: 1_700_000_000_000,
+      o: { s: "BTCUSDT", S: "SELL", i: 17, ap: "65000", z: "0.1", T: 1_700_000_000_000 },
+    };
+
+    sockets[0].onmessage?.({ data: JSON.stringify(liquidation) });
+
+    expect(received).toEqual([
+      { stream: "btcusdt@forceOrder", data: liquidation },
+    ]);
+    expect(manager.getStatus()).toBe("live");
+  });
+
+  test("a raw force-order for an unsubscribed symbol does not mark the stream live", () => {
+    const { manager, sockets } = harness();
+    manager.subscribe("btcusdt@forceOrder", () => undefined);
+    sockets[0].open();
+
+    sockets[0].onmessage?.({
+      data: JSON.stringify({
+        e: "forceOrder",
+        E: 1,
+        o: { s: "ETHUSDT", S: "SELL", i: 1, ap: "3000", z: "1", T: 1 },
+      }),
+    });
+
+    expect(manager.getStatus()).toBe("connecting");
   });
 
   test("a throwing handler does not starve the others", () => {

@@ -1,11 +1,13 @@
 /**
- * One combined order-flow socket per stream set, with the life-cycle rules
+ * One order-flow socket per stream set, with the life-cycle rules
  * Binance documents and this app promises:
  *
- * - **Routed path.** `@aggTrade` is a `/market` stream, so the socket must use
+ * - **Routed path.** Order-flow market streams use the `/market` path, so the socket must use
  *   the routed `/market/ws/<name>` or `/market/stream?streams=…` form; an
  *   unrouted connection only receives Public (`@depth`) data (Connect:
  *   https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/Connect).
+ * - **Raw and combined messages.** A single `/market/ws/<name>` stream sends
+ *   events directly; `/market/stream?streams=…` wraps them with their stream name.
  * - **24 h validity.** A single connection is valid for 24 hours, so the
  *   socket is renewed before that mark instead of being disconnected mid-panel.
  * - **1024 streams per connection.** Streams are chunked across connections.
@@ -46,6 +48,24 @@ export const STREAM_HOSTS: readonly string[] = [
 /** `<symbol>@aggTrade`, lowercase per Binance's stream naming. */
 export function aggTradeStreamName(binanceSymbol: string): string {
   return `${binanceSymbol.toLowerCase()}@aggTrade`;
+}
+
+/** `<symbol>@forceOrder`, lowercase symbol per Binance's stream naming. */
+export function forceOrderStreamName(binanceSymbol: string): string {
+  return `${binanceSymbol.toLowerCase()}@forceOrder`;
+}
+
+function rawEventStreamName(payload: unknown): string | null {
+  if (payload == null || typeof payload !== "object") return null;
+  const event = payload as { e?: unknown; s?: unknown; o?: unknown };
+  if (event.e === "aggTrade" && typeof event.s === "string") {
+    return aggTradeStreamName(event.s);
+  }
+  if (event.e === "forceOrder" && event.o != null && typeof event.o === "object") {
+    const order = event.o as { s?: unknown };
+    if (typeof order.s === "string") return forceOrderStreamName(order.s);
+  }
+  return null;
 }
 
 /** Combined `/market` socket URL for a stream set on one host. */
@@ -245,8 +265,7 @@ export class OrderflowStreams {
     };
     socket.onmessage = (event) => {
       if (generation !== conn.generation || conn.closed) return;
-      conn.lastFrameAt = this.env.now();
-      this.onMessage(event.data);
+      if (this.onMessage(event.data)) conn.lastFrameAt = this.env.now();
     };
     socket.onerror = () => {
       if (generation !== conn.generation || conn.closed) return;
@@ -266,25 +285,36 @@ export class OrderflowStreams {
     };
   }
 
-  private onMessage(data: unknown): void {
+  private onMessage(data: unknown): boolean {
     let payload: unknown = data;
     if (typeof data === "string") {
       try {
         payload = JSON.parse(data);
       } catch {
-        return;
+        return false;
       }
     }
-    if (payload == null || typeof payload !== "object") return;
+    if (payload == null || typeof payload !== "object") return false;
     const envelope = payload as { stream?: unknown; data?: unknown };
-    if (typeof envelope.stream !== "string" || !("data" in envelope)) return;
-    const handlers = this.handlers.get(envelope.stream);
-    if (!handlers || handlers.size === 0) return;
+    let stream: string;
+    let frameData: unknown;
+    if ("stream" in envelope || "data" in envelope) {
+      if (typeof envelope.stream !== "string" || !("data" in envelope)) return false;
+      stream = envelope.stream;
+      frameData = envelope.data;
+    } else {
+      const rawStream = rawEventStreamName(payload);
+      if (!rawStream) return false;
+      stream = rawStream;
+      frameData = payload;
+    }
+    const handlers = this.handlers.get(stream);
+    if (!handlers || handlers.size === 0) return false;
     if (this.status !== "live") {
-      this.note("live", envelope.stream);
+      this.note("live", stream);
       this.setStatus("live");
     }
-    const frame: OrderflowFrame = { stream: envelope.stream, data: envelope.data };
+    const frame: OrderflowFrame = { stream, data: frameData };
     // Listener isolation: one throwing view must not starve the others.
     for (const handler of [...handlers]) {
       try {
@@ -293,6 +323,7 @@ export class OrderflowStreams {
         /* ignore a failing consumer */
       }
     }
+    return true;
   }
 
   private scheduleReconnect(conn: Connection): void {

@@ -143,12 +143,26 @@ export class TapeModel {
     return true;
   }
 
-  /** Current snapshot; `rows` caps how many rows the caller paints. */
-  snapshot(rows = TAPE_RENDER_ROWS): TapeSnapshot {
+  /** Current snapshot; `rows` caps how many matching rows the caller paints. */
+  snapshot(rows = TAPE_RENDER_ROWS, minimumNotionalUsd = 0): TapeSnapshot {
     pruneWindow(this.oneMinute, this.newestTimeMs);
     pruneWindow(this.fiveMinute, this.newestTimeMs);
+    const rowLimit = Number.isFinite(rows) ? Math.max(0, Math.floor(rows)) : 0;
+    const minimumUsd = Number.isFinite(minimumNotionalUsd)
+      ? Math.max(0, minimumNotionalUsd)
+      : 0;
+    const visibleRows: TapeRow[] = minimumUsd === 0
+      ? this.ring.toArrayNewestFirst(rowLimit)
+      : [];
+    if (minimumUsd > 0 && rowLimit > 0) {
+      this.ring.forEachNewestFirst((row) => {
+        if (row.price * row.qty < minimumUsd) return;
+        visibleRows.push(row);
+        if (visibleRows.length >= rowLimit) return false;
+      });
+    }
     return {
-      rows: this.ring.toArrayNewestFirst(Math.max(0, rows)),
+      rows: visibleRows,
       size: this.ring.size,
       lastPrice: this.lastPrice,
       oneMinute: totals(this.oneMinute),

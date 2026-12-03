@@ -286,6 +286,13 @@ Local changes on top of upstream v0.8.1:
   digit counts (or visibility/parts/fit mode) change — a value tick with the same
   width only rewrites the numbers, avoiding a forced layout per crosshair move.
   Covered by `test/statusline-fit.test.ts`.
+- **The ticker/OHLC readout sits against the chart's top edge.** A 4px upward
+  adjustment compensates for the baseline-aligned rows' line-box offset, closing the
+  remaining visible gap below the app toolbar. Covered by `test/statusline-replay.test.ts`.
+- **Legend plot values update existing DOM nodes.** When a pan changes indicator
+  readouts, `InputsUI.setPlotValues` updates the existing text nodes and colored spans
+  instead of removing and recreating them. This preserves the accessible tree structure
+  while avoiding per-frame DOM churn. Covered by `test/inputs-ui-plot-values.test.ts`.
 - **Empty overlay layers skip their full-canvas paint.** The volume and VPVR layers, the user
   drawing layer, and SDK layers that opt into `hasContent` (MAWS session/event breaks and
   trade zones) clear once when they have nothing to show, then do no work until content

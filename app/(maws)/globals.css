@@ -126,7 +126,8 @@
   --color-tv-blue: var(--app-accent);
   --color-tv-green: var(--app-up);
   --color-tv-red: var(--app-down);
-  --font-sans: "Trebuchet MS", Roboto, Ubuntu, sans-serif;
+  --app-font-family: "Trebuchet MS", Roboto, Ubuntu, sans-serif;
+  --font-sans: var(--app-font-family);
 }
 
 html,
@@ -135,7 +136,7 @@ body {
   overflow: hidden;
   background: var(--app-bg);
   color: var(--app-text);
-  font-family: "Trebuchet MS", Roboto, Ubuntu, sans-serif;
+  font-family: var(--app-font-family);
   /* Fixed-width digits: a ticking price never shifts its neighbours sideways. */
   font-variant-numeric: tabular-nums;
 }
@@ -237,6 +238,7 @@ input[type="number"]::-webkit-inner-spin-button {
   align-items: center;
   justify-content: center;
   border-radius: 6px;
+  font-size: 12px;
   color: var(--app-muted);
   background: transparent;
   transition: color var(--vela-dur-fast, 90ms) ease, background var(--vela-dur-fast, 90ms) ease;
@@ -990,12 +992,16 @@ html[data-theme="classic"] .toolbar-btn:active {
  * popovers, dialogs) to the app stack so the font never changes under the
  * user. `!important` because the kit sheet lands after this file at equal
  * specificity (same pattern as the VelaDrawingBar override).
- * Canvas-drawn text (axis, legends) follows the chart theme, not this rule. */
+ * Canvas-drawn text follows the same preference through chart config. */
 .vela-ui,
 .vela-ui-layer,
 .vela-dialog,
 .vela-popover {
-  font-family: "Trebuchet MS", Roboto, Ubuntu, sans-serif !important;
+  font-family: var(--app-font-family) !important;
+}
+
+.font-mono {
+  font-family: var(--app-font-family) !important;
 }
 
 /* ── Form controls stay dark under browser save/autofill ────────────────────

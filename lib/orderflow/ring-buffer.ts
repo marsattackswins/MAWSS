@@ -68,12 +68,12 @@ export class RingBuffer<T> {
     return out;
   }
 
-  forEachNewestFirst(fn: (item: T) => void, limit = this.count): void {
+  forEachNewestFirst(fn: (item: T) => false | void, limit = this.count): void {
     const max = Math.min(this.count, Math.max(0, limit));
     for (let i = 0; i < max; i += 1) {
       const index = (this.start + this.count - 1 - i) % this.capacity;
       const item = this.items[index];
-      if (item !== undefined) fn(item);
+      if (item !== undefined && fn(item) === false) break;
     }
   }
 

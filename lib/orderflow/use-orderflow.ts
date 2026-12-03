@@ -16,22 +16,59 @@ import { appSymbolForStreams, normalizeAggTradeEvent } from "./agg-trade";
 import { fetchAggTrades } from "./agg-trades-rest";
 import { DeltaTracker, emptyDeltaSnapshot, type DeltaSnapshot } from "./delta-model";
 import { createFrameBatcher } from "./frame-batch";
-import { aggTradeStreamName, orderflowStreams, type OrderflowStatus } from "./streams";
-import { emptyTapeSnapshot, TapeModel, type TapeSnapshot } from "./tape-model";
+import {
+  aggTradeStreamName,
+  forceOrderStreamName,
+  orderflowStreams,
+  type OrderflowStatus,
+} from "./streams";
+import { normalizeLiquidationEvent } from "./liquidation";
+import {
+  emptyLiquidationSnapshot,
+  LIQUIDATION_CAPACITY,
+  LIQUIDATION_RENDER_ROWS,
+  LiquidationModel,
+  type LiquidationSnapshot,
+} from "./liquidation-model";
+import {
+  emptyTapeSnapshot,
+  TAPE_CAPACITY,
+  TAPE_RENDER_ROWS,
+  TapeModel,
+  type TapeSnapshot,
+} from "./tape-model";
 import type { Timeframe } from "@/types";
 
 export type TapeFeed = { snapshot: TapeSnapshot; status: OrderflowStatus };
 
+function filterFrozenSnapshot(
+  snapshot: TapeSnapshot,
+  minimumNotionalUsd: number,
+): TapeSnapshot {
+  const rows = minimumNotionalUsd > 0
+    ? snapshot.rows.filter((row) => row.price * row.qty >= minimumNotionalUsd)
+    : snapshot.rows;
+  return { ...snapshot, rows: rows.slice(0, TAPE_RENDER_ROWS) };
+}
+
 /** Live time & sales for one symbol; `paused` freezes the painted rows only. */
-export function useTapeFeed(symbol: string, paused = false): TapeFeed {
+export function useTapeFeed(
+  symbol: string,
+  paused = false,
+  minimumNotionalUsd = 0,
+): TapeFeed {
   const [snapshot, setSnapshot] = useState<TapeSnapshot>(emptyTapeSnapshot);
   const [status, setStatus] = useState<OrderflowStatus>("idle");
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const minimumNotionalUsdRef = useRef(minimumNotionalUsd);
+  minimumNotionalUsdRef.current = minimumNotionalUsd;
   const modelRef = useRef<TapeModel | null>(null);
+  const pausedSnapshotRef = useRef<TapeSnapshot | null>(null);
 
   useEffect(() => {
     modelRef.current = null;
+    pausedSnapshotRef.current = null;
     setSnapshot(emptyTapeSnapshot());
     if (!symbol) {
       setStatus("idle");
@@ -39,12 +76,17 @@ export function useTapeFeed(symbol: string, paused = false): TapeFeed {
     }
     const model = new TapeModel();
     modelRef.current = model;
-    setSnapshot(model.snapshot());
+    if (pausedRef.current) {
+      pausedSnapshotRef.current = model.snapshot(TAPE_CAPACITY);
+      setSnapshot(filterFrozenSnapshot(pausedSnapshotRef.current, minimumNotionalUsdRef.current));
+    } else {
+      setSnapshot(model.snapshot(TAPE_RENDER_ROWS, minimumNotionalUsdRef.current));
+    }
     const contract = appSymbolForStreams(symbol);
     const stream = aggTradeStreamName(toBinanceSymbol(contract));
     const batcher = createFrameBatcher(() => {
       if (modelRef.current !== model) return;
-      setSnapshot(model.snapshot());
+      setSnapshot(model.snapshot(TAPE_RENDER_ROWS, minimumNotionalUsdRef.current));
       // Paint and status land together, so the header never trails the rows.
       const next = orderflowStreams.getStatus(stream);
       setStatus((prev) => (prev === next ? prev : next));
@@ -70,12 +112,119 @@ export function useTapeFeed(symbol: string, paused = false): TapeFeed {
     };
   }, [symbol]);
 
-  // Resuming paints whatever arrived while paused.
+  // Keep the frozen rows selectable, and paint anything received after resume.
   useEffect(() => {
-    if (paused) return;
     const model = modelRef.current;
-    if (model) setSnapshot(model.snapshot());
-  }, [paused]);
+    if (!model) return;
+    if (paused) {
+      pausedSnapshotRef.current ??= model.snapshot(TAPE_CAPACITY);
+      setSnapshot(filterFrozenSnapshot(pausedSnapshotRef.current, minimumNotionalUsd));
+      return;
+    }
+    pausedSnapshotRef.current = null;
+    setSnapshot(model.snapshot(TAPE_RENDER_ROWS, minimumNotionalUsd));
+  }, [paused, minimumNotionalUsd]);
+
+  return { snapshot, status };
+}
+
+export type LiquidationFeed = {
+  snapshot: LiquidationSnapshot;
+  status: OrderflowStatus;
+};
+
+function filterFrozenLiquidationSnapshot(
+  snapshot: LiquidationSnapshot,
+  minimumNotionalUsd: number,
+): LiquidationSnapshot {
+  const rows = minimumNotionalUsd > 0
+    ? snapshot.rows.filter((row) => row.price * row.qty >= minimumNotionalUsd)
+    : snapshot.rows;
+  return { ...snapshot, rows: rows.slice(0, LIQUIDATION_RENDER_ROWS) };
+}
+
+/** Public liquidation events for the active symbol; ingestion continues while paused. */
+export function useLiquidationFeed(
+  symbol: string,
+  paused = false,
+  minimumNotionalUsd = 0,
+): LiquidationFeed {
+  const [snapshot, setSnapshot] = useState<LiquidationSnapshot>(emptyLiquidationSnapshot);
+  const [status, setStatus] = useState<OrderflowStatus>("idle");
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const minimumNotionalUsdRef = useRef(minimumNotionalUsd);
+  minimumNotionalUsdRef.current = minimumNotionalUsd;
+  const modelRef = useRef<LiquidationModel | null>(null);
+  const pausedSnapshotRef = useRef<LiquidationSnapshot | null>(null);
+
+  useEffect(() => {
+    modelRef.current = null;
+    pausedSnapshotRef.current = null;
+    setSnapshot(emptyLiquidationSnapshot());
+    if (!symbol) {
+      setStatus("idle");
+      return;
+    }
+
+    const model = new LiquidationModel();
+    modelRef.current = model;
+    if (pausedRef.current) {
+      pausedSnapshotRef.current = model.snapshot(LIQUIDATION_CAPACITY);
+      setSnapshot(
+        filterFrozenLiquidationSnapshot(
+          pausedSnapshotRef.current,
+          minimumNotionalUsdRef.current,
+        ),
+      );
+    } else {
+      setSnapshot(model.snapshot(LIQUIDATION_RENDER_ROWS, minimumNotionalUsdRef.current));
+    }
+
+    const contract = appSymbolForStreams(symbol);
+    const stream = forceOrderStreamName(toBinanceSymbol(contract));
+    const batcher = createFrameBatcher(() => {
+      if (modelRef.current !== model) return;
+      setSnapshot(model.snapshot(LIQUIDATION_RENDER_ROWS, minimumNotionalUsdRef.current));
+      const next = orderflowStreams.getStatus(stream);
+      setStatus((prev) => (prev === next ? prev : next));
+    });
+    const off = orderflowStreams.subscribe(stream, (frame) => {
+      const event = normalizeLiquidationEvent(frame.data);
+      if (!event || event.symbol !== contract) return;
+      if (!model.ingest(event.liquidation)) return;
+      if (pausedRef.current) return;
+      batcher();
+    });
+    setStatus(orderflowStreams.getStatus(stream));
+    const statusTimer = window.setInterval(() => {
+      if (modelRef.current === model && !pausedRef.current) {
+        setSnapshot(model.snapshot(LIQUIDATION_RENDER_ROWS, minimumNotionalUsdRef.current));
+      }
+      setStatus(orderflowStreams.getStatus(stream));
+    }, 1_000);
+
+    return () => {
+      off();
+      batcher.cancel();
+      window.clearInterval(statusTimer);
+      if (modelRef.current === model) modelRef.current = null;
+    };
+  }, [symbol]);
+
+  useEffect(() => {
+    const model = modelRef.current;
+    if (!model) return;
+    if (paused) {
+      pausedSnapshotRef.current ??= model.snapshot(LIQUIDATION_CAPACITY);
+      setSnapshot(
+        filterFrozenLiquidationSnapshot(pausedSnapshotRef.current, minimumNotionalUsd),
+      );
+      return;
+    }
+    pausedSnapshotRef.current = null;
+    setSnapshot(model.snapshot(LIQUIDATION_RENDER_ROWS, minimumNotionalUsd));
+  }, [paused, minimumNotionalUsd]);
 
   return { snapshot, status };
 }

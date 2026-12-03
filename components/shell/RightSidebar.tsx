@@ -83,6 +83,8 @@ export function RightSidebar() {
       className="relative flex shrink-0 flex-col border-l"
       style={{
         width,
+        // Keep 120px for the chart and 44px for the shortcut rail on narrow screens.
+        maxWidth: "max(0px, calc(100vw - 164px))",
         background: "var(--app-panel)",
         borderColor: "var(--app-border)",
       }}

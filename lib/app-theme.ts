@@ -10,8 +10,26 @@ import {
 import { resolveAppTokens } from "@/lib/theme-contrast";
 import { MAWS_APP_THEME_KEY } from "@/lib/maws/brand";
 import type { ChartSettings, IndicatorInstance, IndicatorSettingsMap } from "@/types";
+import {
+  appCanvasFontFamily,
+  appFontCssStack,
+  APP_FONT_OPTIONS,
+  DEFAULT_APP_FONT_FAMILY,
+  normalizeAppFontFamily,
+  type AppFontFamily,
+} from "@/lib/app-fonts";
+
+export {
+  appCanvasFontFamily,
+  appFontCssStack,
+  APP_FONT_OPTIONS,
+  normalizeAppFontFamily,
+} from "@/lib/app-fonts";
+export type { AppFontFamily } from "@/lib/app-fonts";
 
 export type AppSettings = {
+  /** App-wide typography choice, including canvas-rendered chart text. */
+  fontFamily?: AppFontFamily;
   /** Page / shell background */
   backgroundColor: string;
   /** Watchlist, docks, side panels */
@@ -41,6 +59,7 @@ export type AppSettings = {
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
+  fontFamily: DEFAULT_APP_FONT_FAMILY,
   backgroundColor: "#000000",
   panelColor: "#111111",
   elevatedColor: "#1a1a1a",
@@ -67,6 +86,7 @@ export function normalizeAppSettings(
 ): AppSettings {
   const base = DEFAULT_APP_SETTINGS;
   return {
+    fontFamily: normalizeAppFontFamily(raw?.fontFamily),
     backgroundColor: colorOr(base.backgroundColor, raw?.backgroundColor),
     panelColor: colorOr(base.panelColor, raw?.panelColor),
     elevatedColor: colorOr(base.elevatedColor, raw?.elevatedColor),
@@ -91,6 +111,7 @@ export function applyAppTheme(settings: AppSettings) {
   // Contrast-resolved tokens: text/meta/faint floors, borders, market colours
   // and the ink for accent-filled controls (see lib/theme-contrast.ts).
   const t = resolveAppTokens(s);
+  root.style.setProperty("--app-font-family", appFontCssStack(s.fontFamily));
   root.style.setProperty("--app-bg", s.backgroundColor);
   root.style.setProperty("--app-panel", s.panelColor);
   root.style.setProperty("--app-elevated", s.elevatedColor);
@@ -171,6 +192,7 @@ export function appSettingsFromTheme(t: VelaTheme, themeName: ThemeName): AppSet
   const accent = themeName === "gruvbox" ? "#fabd2f" : "#2962ff";
   const faint = t.textMuted ?? (themeName === "light" ? "#94a3b8" : "#4c525e");
   const draft: AppSettings = {
+    fontFamily: DEFAULT_APP_SETTINGS.fontFamily,
     backgroundColor: t.background,
     // Every palette shares one surface tone across page and panels; true black
     // is OLED #000 everywhere, with hairline borders doing the separation.
@@ -315,8 +337,11 @@ export function migrateOledBlackSurfaces(settings: AppSettings): AppSettings {
 /** A Vela theme pick from the chart-settings dialog: reskin the WHOLE app
  *  (chrome tokens + every live chart). Returns the resolved theme for callers
  *  that also want to persist the name. */
-export function applyVelaThemeEverywhere(themeName: ThemeName): AppSettings {
-  const next = appSettingsFromVelaTheme(themeName);
+export function applyVelaThemeEverywhere(
+  themeName: ThemeName,
+  fontFamily: AppFontFamily = DEFAULT_APP_FONT_FAMILY,
+): AppSettings {
+  const next = { ...appSettingsFromVelaTheme(themeName), fontFamily };
   applyAppTheme(next); // shell chrome (all panels, modals, top bar)
   return next;
 }

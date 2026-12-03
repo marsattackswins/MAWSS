@@ -20,7 +20,8 @@ const STYLE_ID = 'vela-widget-statusline';
 const CSS = `
 .vela-statusline {
     position: absolute;
-    top: var(--vela-space-2);
+    /* Baseline-aligned rows place the OHLC line box ~4px below the chart edge. */
+    top: -4px;
     /* Track the indicator legend's left edge: the renderer publishes its toolbar gutter
      * on the mount container, and the legend sits 10px into the plot to its right —
      * so the two columns stay aligned whether the toolbar is docked (44px), collapsed
