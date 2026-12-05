@@ -8,6 +8,11 @@ import {
   LIGHT_THEME,
 } from "../../lib/charting/core/theme";
 import { CONTRAST, contrastRatio, formatRatio, resolveAppTokens } from "@/lib/theme-contrast";
+import {
+  contrastSafeOpacity,
+  heatAtOpacity,
+  HEAT_CANDLE_MIN_CONTRAST,
+} from "@/lib/volume-heat/ramp";
 
 /**
  * Every built-in palette must keep its text legible.
@@ -118,6 +123,45 @@ describe("theme contrast", () => {
       elevated: "#000000",
       bar: "#000000",
     });
+  });
+
+  // Volume Heat paints behind the candles. Whatever its ramp does, the candles
+  // must stay readable on top of it: 3:1 against the busiest cell, at the
+  // highest opacity each palette actually allows (the ramp module computes that
+  // ceiling from these same tokens).
+  it("keeps candles readable on top of the Volume Heat ramp", () => {
+    const failures: string[] = [];
+    for (const [palette, theme] of PALETTES) {
+      const colors = {
+        background: theme.background,
+        upColor: theme.upColor,
+        downColor: theme.downColor,
+        textColor: theme.textColor,
+        gridColor: theme.gridColor,
+      };
+      for (const ramp of ["accent", "bull", "bear"] as const) {
+        const opacity = contrastSafeOpacity(colors, ramp, 35);
+        const paint = heatAtOpacity(colors, ramp, opacity);
+        for (const [token, candle] of [
+          ["up", colors.upColor],
+          ["down", colors.downColor],
+        ] as const) {
+          // 3:1, or the palette's own candle-vs-plot ratio when that is lower
+          // (a theme that ships a faint candle cannot be improved by heat).
+          const floor = Math.min(
+            HEAT_CANDLE_MIN_CONTRAST,
+            contrastRatio(candle, colors.background),
+          );
+          const ratio = contrastRatio(candle, paint);
+          if (ratio < floor - 1e-6) {
+            failures.push(
+              `${palette}/${ramp} ${token}: ${formatRatio(ratio)} < ${floor.toFixed(2)}`,
+            );
+          }
+        }
+      }
+    }
+    expect(failures).toEqual([]);
   });
 
   it("keeps every token above its readable floor", () => {

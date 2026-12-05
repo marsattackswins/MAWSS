@@ -96,8 +96,51 @@ against the real market:
 7. Close the panel and confirm no `/market/ws` socket stays open (DevTools
    \u2192 Network \u2192 WS) and that no new sockets appear while it is closed.
 
-There is no order-flow heat or DOM yet: the only heat in the app is candle
-volume from the chart, and it remains a per-bar approximation.
+## Volume Heat (fakes only)
+
+Volume Heat is a built-in chart indicator (`lib/volume-heat`, listed as
+"Volume Heat" in the existing indicator picker). It draws from the candles the
+chart already holds — **no request of any kind is made for it** — and it is an
+approximation by construction: Binance publishes one volume per bar, so the bar's
+volume is spread uniformly across its high–low range. Every cell is therefore an
+estimate, and the UI says so in the legend title and the settings tooltip.
+
+Verified against fakes only:
+
+- distribution maths (cells of a bar sum to that bar's volume; zero-range bars;
+huge wicks; gaps; linear and log windows), percentile normalisation, the
+bitmap-cache decision (reuse on a whole-pixel pan, recompute on zoom/new
+bar/settings/rescale) — `tests/unit/volume-heat.test.ts`;
+- the candle-contrast rule (candles stay at least 3:1 against the busiest cell,
+or at their own bare-chart ratio where the palette ships a fainter candle) in
+all five palettes and all three ramps — `tests/unit/theme-contrast.test.ts`;
+- the layer paints below the candles, uses no pointer events of its own, and
+stops painting when the indicator is removed — exercised through the renderer
+layer seam in the e2e run below.
+
+Not verified: no comparison of the heat against a real tape has been made. The
+approximation cannot be "correct" — only consistent with candle volume.
+
+## Volume Heat live check
+
+1. Open a chart on `BTCUSDT.P` 1m and add **Volume Heat** from the indicators
+library.
+2. The legend title must read `Volume Heat — approximation from candle volume`.
+3. Compare one busy 1m bar with Binance's website → Futures → `BTCUSDT` →
+**Chart**: the heat column for that bar must span exactly the bar's own
+high–low range, densest where the bar spent its time only if you accept the
+uniform-spread assumption (it is uniform by design, so the column reads evenly).
+4. Switch to Price heat and confirm the bands sit where the range traded most;
+switch to Bar heat and confirm the brightest bars are the highest-volume bars
+of the visible range.
+5. Pan: the heat must move with the candles and stay aligned (no drift). Zoom:
+the grid must re-cell rather than stretch.
+6. Set opacity to 35% and confirm candles, the last-price line, the crosshair
+and any drawing stay readable; the settings cap at 35% deliberately.
+
+## Order-flow DOM
+
+Not built yet — see the `order-flow-dom` feature commit.
 
 ## Release rule
 

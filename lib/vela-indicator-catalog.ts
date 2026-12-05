@@ -121,6 +121,8 @@ export const VELA_INDICATOR_CATALOG: VelaCatalogEntry[] = [
   { type: "volume-flow-indicator", title: "Volume Flow Indicator", category: "Volume" },
   { type: "intraday-intensity", title: "Intraday Intensity", category: "Volume" },
   { type: "vpvr", title: "Volume Profile Visible Range", category: "Volume" },
+  // Registered by MAWS (lib/volume-heat), not Vela's classic catalog.
+  { type: "volume-heat", title: "Volume Heat", category: "Volume" },
 
   // Overlays & Levels (vela classics/overlays.ts)
   { type: "parabolic-sar", title: "Parabolic SAR", category: "Overlays & Levels" },

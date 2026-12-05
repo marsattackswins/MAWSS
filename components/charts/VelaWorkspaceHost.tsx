@@ -50,6 +50,7 @@ import { applyTemplate, getTemplates } from "@/lib/vela-templates";
 import { VelaWorkspaceOverlays } from "@/components/charts/VelaWorkspaceOverlays";
 import type { ChartPaneState } from "@/types";
 import "@/lib/vela-native-indicators";
+import "@/lib/volume-heat";
 
 let layoutsRegistered = false;
 
