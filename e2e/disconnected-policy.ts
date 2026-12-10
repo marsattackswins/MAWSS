@@ -41,25 +41,49 @@ interface AllowedRequest {
  * (Connect: https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/Connect)
  */
 const AGG_TRADE_STREAM = /^[a-z0-9]+@aggTrade$/;
+/**
+ * Partial book depth: `<symbol>@depth<5|10|20>` optionally pinned to a speed.
+ * Only the documented level counts and speeds — a `@depth50` or a `@50ms` is a
+ * typo, not a stream Binance offers.
+ * (https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/Partial-Book-Depth-Streams)
+ */
+const PARTIAL_DEPTH_STREAM = /^[a-z0-9]+@depth(?:5|10|20)(?:@(?:100ms|250ms|500ms))?$/;
 const MARKET_SOCKET_HOSTS = [
   "wss://fstream.binance.com",
   "wss://fstream.binancefuture.com",
   "wss://stream.binancefuture.com",
 ];
 
+/** The routed path each declared stream family lives on. */
+const ROUTED_PATHS: Array<{ prefix: string; matches: (stream: string) => boolean }> = [
+  { prefix: "market", matches: (stream) => AGG_TRADE_STREAM.test(stream) },
+  { prefix: "public", matches: (stream) => PARTIAL_DEPTH_STREAM.test(stream) },
+];
+
+function declaredStream(prefix: string, stream: string): boolean {
+  const route = ROUTED_PATHS.find((candidate) => candidate.prefix === prefix);
+  return route ? route.matches(stream) : false;
+}
+
 export function isDeclaredMarketSocket(url: string): boolean {
-  const host = MARKET_SOCKET_HOSTS.find((candidate) => url.startsWith(`${candidate}/market/`));
+  const host = MARKET_SOCKET_HOSTS.find(
+    (candidate) => url.startsWith(`${candidate}/market/`) || url.startsWith(`${candidate}/public/`),
+  );
   if (!host) return false;
   const path = url.slice(host.length);
-  if (path.startsWith("/market/ws/")) {
-    return AGG_TRADE_STREAM.test(path.slice("/market/ws/".length));
+  for (const { prefix } of ROUTED_PATHS) {
+    const wsPrefix = `/${prefix}/ws/`;
+    if (path.startsWith(wsPrefix)) {
+      return declaredStream(prefix, path.slice(wsPrefix.length));
+    }
+    const streamPrefix = `/${prefix}/stream?`;
+    if (!path.startsWith(streamPrefix)) continue;
+    const query = new URLSearchParams(path.slice(streamPrefix.length));
+    if ([...query.keys()].join(",") !== "streams") return false;
+    const streams = (query.get("streams") ?? "").split("/").filter(Boolean);
+    return streams.length > 0 && streams.every((stream) => declaredStream(prefix, stream));
   }
-  const prefix = "/market/stream?";
-  if (!path.startsWith(prefix)) return false;
-  const query = new URLSearchParams(path.slice(prefix.length));
-  if ([...query.keys()].join(",") !== "streams") return false;
-  const streams = (query.get("streams") ?? "").split("/").filter(Boolean);
-  return streams.length > 0 && streams.every((stream) => AGG_TRADE_STREAM.test(stream));
+  return false;
 }
 
 /**
@@ -109,6 +133,13 @@ export const ALLOWED_REQUESTS: readonly AllowedRequest[] = [
     kind: /^websocket$/,
     method: /^-$/,
     url: /^wss:\/\/(fstream\.binance\.com|fstream\.binancefuture\.com|stream\.binancefuture\.com)\/market\//,
+  },
+  {
+    // The DOM ladder's read-only partial book depth socket.
+    name: "partial-depth-stream",
+    kind: /^websocket$/,
+    method: /^-$/,
+    url: /^wss:\/\/(fstream\.binance\.com|fstream\.binancefuture\.com|stream\.binancefuture\.com)\/public\//,
   },
   {
     // The logo route POSTs to this one endpoint (a read, despite the verb).

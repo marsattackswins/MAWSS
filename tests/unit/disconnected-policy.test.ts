@@ -101,13 +101,33 @@ describe("violations", () => {
     ).toEqual([]);
   });
 
+  it("accepts only the declared partial-depth socket families", () => {
+    const accepted = [
+      "wss://fstream.binance.com/public/ws/btcusdt@depth20@100ms",
+      "wss://fstream.binance.com/public/ws/btcusdt@depth5",
+      "wss://fstream.binance.com/public/ws/ethusdt@depth10@500ms",
+      "wss://fstream.binance.com/public/stream?streams=btcusdt@depth20@100ms",
+    ];
+    for (const url of accepted) {
+      expect(isDeclaredMarketSocket(url)).toBe(true);
+      expect(violations([entry({ kind: "websocket", method: "-", url })])).toEqual([]);
+    }
+  });
+
   it("rejects any other socket while disconnected", () => {
     const rejected = [
       "wss://fstream.binance.com/ws",
       // The unrouted path only receives Public streams, so an aggTrade socket
       // there would silently deliver nothing.
       "wss://fstream.binance.com/ws/btcusdt@aggTrade",
-      "wss://fstream.binance.com/market/ws/btcusdt@depth",
+      // Depth belongs to /public; the tape's /market path would stay silent.
+      "wss://fstream.binance.com/market/ws/btcusdt@depth20@100ms",
+      // Undocumented level counts and speeds are typos, not streams.
+      "wss://fstream.binance.com/public/ws/btcusdt@depth",
+      "wss://fstream.binance.com/public/ws/btcusdt@depth50",
+      "wss://fstream.binance.com/public/ws/btcusdt@depth20@50ms",
+      // And the tape's stream does not belong on /public.
+      "wss://fstream.binance.com/public/ws/btcusdt@aggTrade",
       "wss://fstream.binance.com/market/ws/btcusdt@aggTrade/ethusdt@depth",
       "wss://fstream.binance.com/market/ws/BTCUSDT@aggTrade",
       "wss://fstream.binance.com/market/stream?streams=btcusdt@aggTrade/btcusdt@depth",
@@ -163,6 +183,7 @@ describe("violations", () => {
       "premiumIndex",
       "aggTrades",
       "aggTrade-stream",
+      "partial-depth-stream",
       "symbol-logo",
       "public-bapi",
     ]);

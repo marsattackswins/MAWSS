@@ -180,7 +180,7 @@ test("order flow closes its sockets when the panel closes", async ({ page }) => 
       .poll(async () => (await diagnostics(page))?.openSockets ?? -1, { timeout: 20_000 })
       .toBe(1);
     const opened = await diagnostics(page);
-    expect(opened?.streams).toEqual(["btcusdt@aggTrade"]);
+    expect(opened?.streams).toEqual(["!forceOrder@arr", "btcusdt@aggTrade"]);
 
     // A rail icon folds only its own panel body; the order-flow footer and
     // the socket must go with it.

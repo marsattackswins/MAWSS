@@ -14,12 +14,14 @@
  *   keep being deduped while paused so resuming never replays them.
  */
 import { useState } from "react";
-import { Activity, Pause, Play } from "lucide-react";
+import { DomLadderView } from "@/components/orderflow/DomLadderPanel";
+import { OrderflowFooter } from "@/components/orderflow/OrderflowFooter";
 import { PanelEmpty, PanelWaiting } from "@/components/ui/panel-states";
 import { formatPrice } from "@/lib/maws/feed";
-import { formatTicker, getSymbol } from "@/lib/maws/universe";
+import { getSymbol } from "@/lib/maws/universe";
 import { useAppStore } from "@/lib/store";
 import {
+  formatLiquidationSummaryTooltip,
   formatNotionalUsd,
   formatTradeClock,
   formatTradeQty,
@@ -27,7 +29,6 @@ import {
 } from "@/lib/orderflow/format";
 import { LIQUIDATION_SUMMARY_WINDOWS } from "@/lib/orderflow/liquidation-model";
 import { useLiquidationFeed, useTapeFeed } from "@/lib/orderflow/use-orderflow";
-import type { OrderflowStatus } from "@/lib/orderflow/streams";
 import type { TapeRow } from "@/lib/orderflow/tape-model";
 import type { Liquidation } from "@/lib/orderflow/liquidation";
 
@@ -42,20 +43,15 @@ const SIZE_FILTERS = [
 ];
 
 type SizeUnit = "usd" | "base";
-type TapePanelView = "tape" | "liquidations";
+type TapePanelView = "tape" | "liquidations" | "dom";
 
-const STATUS_LABEL: Record<OrderflowStatus, string> = {
-  idle: "Idle",
-  connecting: "Connecting",
-  live: "Live",
-  stale: "Stale",
+/** Click order of the one view switch: each click moves to the next view. */
+const VIEW_ORDER: readonly TapePanelView[] = ["tape", "liquidations", "dom"];
+const VIEW_LABEL: Record<TapePanelView, string> = {
+  tape: "Tape",
+  liquidations: "Liquidations",
+  dom: "DOM",
 };
-
-function statusColor(status: OrderflowStatus): string {
-  if (status === "live") return "var(--app-up)";
-  if (status === "stale") return "#f0b90b";
-  return "var(--app-muted)";
-}
 
 function sideColor(side: TapeRow["side"]): string {
   return side === "buy" ? "var(--app-up)" : "var(--app-down)";
@@ -102,10 +98,6 @@ function RowOverlay({
       }}
     />
   );
-}
-
-function formatUtcMinute(timeMs: number): string {
-  return new Date(timeMs).toISOString().slice(11, 16);
 }
 
 function liquidationColor(side: Liquidation["side"]): string {
@@ -219,124 +211,75 @@ export function TapePanel() {
   const timezone = useAppStore((s) => s.chartSettings.timezone);
   const [hoverPaused, setHoverPaused] = useState(false);
   const [scrollPaused, setScrollPaused] = useState(false);
-  const [manualPaused, setManualPaused] = useState(false);
   const [view, setView] = useState<TapePanelView>("tape");
   const [minimumNotionalUsd, setMinimumNotionalUsd] = useState(0);
-  const [sizeUnit, setSizeUnit] = useState<SizeUnit>("usd");
-  const paused = hoverPaused || scrollPaused || manualPaused;
+  const sizeUnit = useAppStore((s) => s.orderflowSizeUnit);
+  const setSizeUnit = useAppStore((s) => s.setOrderflowSizeUnit);
+  const [controlsHost, setControlsHost] = useState<HTMLSpanElement | null>(null);
+  const paused = hoverPaused || scrollPaused;
   const tape = useTapeFeed(symbol, paused, minimumNotionalUsd);
   const liquidations = useLiquidationFeed(symbol, paused, minimumNotionalUsd);
   const tapeMaxNotional = maxVisibleNotional(tape.snapshot.rows);
   const liquidationMaxNotional = maxVisibleNotional(liquidations.snapshot.rows);
   const liquidationSummary = liquidations.snapshot.summary;
   const baseAsset = symbol ? getSymbol(symbol).base : "";
-  const status = view === "tape" ? tape.status : liquidations.status;
-
-  const resume = () => {
-    setHoverPaused(false);
-    setScrollPaused(false);
-    setManualPaused(false);
-  };
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--app-panel)]">
       <div className="flex min-h-[28px] shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1">
-        <Activity size={13} className="shrink-0 text-(--app-muted)" />
-        <div role="group" aria-label="Order-flow view" className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            data-testid="tape-view-tab"
-            aria-pressed={view === "tape"}
-            onClick={() => setView("tape")}
-            className="rounded-[4px] px-1.5 py-[2px] text-[11px] font-semibold"
-            style={{
-              background: view === "tape" ? "var(--app-hover)" : "transparent",
-              color: view === "tape" ? "var(--app-text)" : "var(--app-muted)",
-            }}
-          >
-            Tape
-          </button>
-          <button
-            type="button"
-            data-testid="liquidations-view-tab"
-            aria-pressed={view === "liquidations"}
-            onClick={() => setView("liquidations")}
-            className="rounded-[4px] px-1.5 py-[2px] text-[11px] font-semibold"
-            style={{
-              background: view === "liquidations" ? "var(--app-hover)" : "transparent",
-              color: view === "liquidations" ? "var(--app-text)" : "var(--app-muted)",
-            }}
-          >
-            Liquidations
-          </button>
-        </div>
-        <span
-          className="inline-flex shrink-0 items-center rounded-[4px] bg-(--app-hover) px-1.5 py-[1px] text-[11px] text-(--app-text)"
-          data-testid="tape-symbol"
-        >
-          {symbol ? formatTicker(symbol) : "—"}
-        </span>
-        <span
-          role="status"
-          data-testid="tape-status"
-          data-status={status}
-          className="shrink-0 text-[11px] font-semibold"
-          style={{ color: statusColor(status) }}
-        >
-          {STATUS_LABEL[status]}
-        </span>
-        <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] text-(--app-muted)">
-          {paused ? (
-            <button
-              type="button"
-              onClick={resume}
-              title="Resume the tape"
-              aria-pressed="true"
-              className="inline-flex items-center gap-1 rounded-[4px] px-1.5 py-[1px] text-(--app-text) hover:bg-(--app-hover)"
-            >
-              <Play size={11} /> Paused
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setManualPaused(true)}
-              title="Pause the tape"
-              aria-pressed="false"
-              className="inline-flex items-center gap-1 rounded-[4px] px-1.5 py-[1px] hover:bg-(--app-hover) hover:text-(--app-text)"
-            >
-              <Pause size={11} /> Pause
-            </button>
-          )}
-        </span>
-      </div>
-
-      <div className="flex h-[28px] shrink-0 items-center gap-2 border-t border-(--app-border) px-2">
-        <select
-          aria-label="Minimum trade size"
-          data-testid="tape-size-filter"
-          value={minimumNotionalUsd}
-          onChange={(event) => setMinimumNotionalUsd(Number(event.target.value))}
-          title="Filter by estimated USDT value (price × quantity)"
-          className="h-[21px] min-w-0 rounded border px-1 text-[10px] text-(--app-text)"
-          style={{ borderColor: "var(--app-border)", background: "var(--app-bg)" }}
-        >
-          {SIZE_FILTERS.map((filter) => (
-            <option key={filter.value} value={filter.value}>{filter.label}</option>
-          ))}
-        </select>
         <button
           type="button"
-          aria-label="Toggle trade size unit"
-          aria-pressed={sizeUnit === "base"}
-          data-testid="tape-size-unit"
-          onClick={() => setSizeUnit((unit) => unit === "usd" ? "base" : "usd")}
-          title={sizeUnit === "usd" ? "Switch to coin size" : "Switch to USD size"}
-          className="ml-auto h-[21px] rounded px-1 text-[10px] font-semibold text-(--app-text) hover:bg-(--app-hover)"
+          data-testid="view-switch"
+          data-view={view}
+          aria-label={`Order-flow view: ${VIEW_LABEL[view]}. Click to switch.`}
+          title="Switch view: Tape, Liquidations, DOM"
+          onClick={() =>
+            setView(VIEW_ORDER[(VIEW_ORDER.indexOf(view) + 1) % VIEW_ORDER.length])
+          }
+          className="shrink-0 rounded-[4px] px-1.5 py-[2px] text-[11px] font-semibold hover:bg-(--app-hover)"
+          style={{ background: "var(--app-hover)", color: "var(--app-text)" }}
         >
-          {sizeUnit === "usd" ? "USD" : "Coin"}
+          {VIEW_LABEL[view]}
         </button>
+        <span ref={setControlsHost} className="ml-auto flex shrink-0 items-center gap-1.5">
+          {view !== "dom" ? (
+            <>
+              <select
+                aria-label="Minimum trade size"
+                data-testid="tape-size-filter"
+                value={minimumNotionalUsd}
+                onChange={(event) => setMinimumNotionalUsd(Number(event.target.value))}
+                title="Filter by estimated USDT value (price × quantity)"
+                className="h-[21px] min-w-0 rounded border px-1 text-[10px] text-(--app-text)"
+                style={{ borderColor: "var(--app-border)", background: "var(--app-bg)" }}
+              >
+                {SIZE_FILTERS.map((filter) => (
+                  <option key={filter.value} value={filter.value}>
+                    {filter.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                aria-label="Toggle trade size unit"
+                aria-pressed={sizeUnit === "base"}
+                data-testid="tape-size-unit"
+                onClick={() => setSizeUnit(sizeUnit === "usd" ? "base" : "usd")}
+                title={sizeUnit === "usd" ? `Switch to ${baseAsset || "coin"} size` : "Switch to USD size"}
+                className="h-[21px] rounded px-1 text-[10px] font-semibold text-(--app-text) hover:bg-(--app-hover)"
+              >
+                {sizeUnit === "usd" ? "USD" : baseAsset || "Coin"}
+              </button>
+            </>
+          ) : null}
+        </span>
       </div>
 
+      {view === "dom" ? (
+        <div className="min-h-0 flex-1 border-t border-(--app-border)" data-testid="dom-view">
+          <DomLadderView toolbarTarget={controlsHost} />
+        </div>
+      ) : (
       <div
         data-testid={view === "tape" ? "tape-rows" : "liquidation-rows"}
         id="orderflow-view-content"
@@ -389,50 +332,6 @@ export function TapePanel() {
           </>
         ) : (
           <>
-            {symbol && liquidationSummary ? (
-              <div
-                data-testid="liquidation-summary"
-                role="group"
-                aria-label="Liquidation notional by time window; an asterisk marks a window that is still filling"
-                title={`Observed totals tracked since ${formatUtcMinute(liquidations.snapshot.trackingStartedAt)} UTC`}
-                className="shrink-0 border-b border-(--app-border)"
-              >
-                <div className="grid grid-cols-[repeat(auto-fit,minmax(64px,1fr))] gap-px bg-(--app-border)">
-                  {LIQUIDATION_SUMMARY_WINDOWS.map(({ key, label }) => {
-                    const total = liquidationSummary[key];
-                    return (
-                      <div
-                        key={key}
-                        data-testid={`liquidation-summary-${key}`}
-                        title={`${label} observed liquidation notional${total.filling ? " — window still filling" : ""}`}
-                        className="min-w-0 bg-(--app-panel) px-1.5 py-1.5"
-                      >
-                        <div className="tabular-nums">
-                          <div className="text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)">
-                            {label}{total.filling ? "*" : ""}
-                          </div>
-                          <div className="truncate text-[13px] font-bold leading-tight text-(--app-text)">
-                            {formatNotionalUsd(total.totalUsd)}
-                          </div>
-                        </div>
-                        <div className="mt-1 flex items-center justify-between gap-1 tabular-nums text-[9px]">
-                          <span style={{ color: "var(--app-down)" }}>L</span>
-                          <span className="truncate font-medium" style={{ color: "var(--app-down)" }}>
-                            {formatNotionalUsd(total.longUsd)}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-1 tabular-nums text-[9px]">
-                          <span style={{ color: "var(--app-up)" }}>S</span>
-                          <span className="truncate font-medium" style={{ color: "var(--app-up)" }}>
-                            {formatNotionalUsd(total.shortUsd)}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : null}
             <div className="sticky top-0 z-10 grid grid-cols-[52px_38px_minmax(0,1fr)_56px] items-center gap-1 border-b border-(--app-border) bg-(--app-panel) px-2 py-1 text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)">
               <span>Time</span>
               <span>Side</span>
@@ -471,6 +370,52 @@ export function TapePanel() {
           </>
         )}
       </div>
+      )}
+
+      {view === "liquidations" && symbol && liquidationSummary ? (
+        <div
+          data-testid="liquidation-summary"
+          role="group"
+          aria-label="Liquidation notional by time window; an asterisk marks a window that is still filling"
+          className="shrink-0 border-t border-(--app-border)"
+        >
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(64px,1fr))] gap-px bg-(--app-border)">
+            {LIQUIDATION_SUMMARY_WINDOWS.map(({ key, label }) => {
+              const total = liquidationSummary[key];
+              return (
+                <div
+                  key={key}
+                  data-testid={`liquidation-summary-${key}`}
+                  title={formatLiquidationSummaryTooltip(key, total)}
+                  className="min-w-0 bg-(--app-panel) px-1.5 py-1.5"
+                >
+                  <div className="tabular-nums">
+                    <div className="text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)">
+                      {label}{total.filling ? "*" : ""}
+                    </div>
+                    <div className="truncate text-[13px] font-bold leading-tight text-(--app-text)">
+                      {formatNotionalUsd(total.totalUsd)}
+                    </div>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-1 tabular-nums text-[9px]">
+                    <span style={{ color: "var(--app-down)" }}>L</span>
+                    <span className="truncate font-medium" style={{ color: "var(--app-down)" }}>
+                      {formatNotionalUsd(total.longUsd)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-1 tabular-nums text-[9px]">
+                    <span style={{ color: "var(--app-up)" }}>S</span>
+                    <span className="truncate font-medium" style={{ color: "var(--app-up)" }}>
+                      {formatNotionalUsd(total.shortUsd)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+      {view === "tape" ? <OrderflowFooter /> : null}
     </div>
   );
 }

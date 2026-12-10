@@ -45,6 +45,8 @@ export const STREAM_HOSTS: readonly string[] = [
   BINANCE_FAPI_WS_FALLBACK,
 ];
 
+export const ALL_FORCE_ORDERS_STREAM = "!forceOrder@arr";
+
 /** `<symbol>@aggTrade`, lowercase per Binance's stream naming. */
 export function aggTradeStreamName(binanceSymbol: string): string {
   return `${binanceSymbol.toLowerCase()}@aggTrade`;
@@ -295,19 +297,24 @@ export class OrderflowStreams {
       }
     }
     if (payload == null || typeof payload !== "object") return false;
+    if (Array.isArray(payload)) {
+      return this.dispatch(ALL_FORCE_ORDERS_STREAM, payload);
+    }
     const envelope = payload as { stream?: unknown; data?: unknown };
-    let stream: string;
-    let frameData: unknown;
     if ("stream" in envelope || "data" in envelope) {
       if (typeof envelope.stream !== "string" || !("data" in envelope)) return false;
-      stream = envelope.stream;
-      frameData = envelope.data;
-    } else {
-      const rawStream = rawEventStreamName(payload);
-      if (!rawStream) return false;
-      stream = rawStream;
-      frameData = payload;
+      return this.dispatch(envelope.stream, envelope.data);
     }
+    const rawStream = rawEventStreamName(payload);
+    if (!rawStream) return false;
+    let delivered = this.dispatch(rawStream, payload);
+    if (rawStream.endsWith("@forceOrder")) {
+      delivered = this.dispatch(ALL_FORCE_ORDERS_STREAM, payload) || delivered;
+    }
+    return delivered;
+  }
+
+  private dispatch(stream: string, frameData: unknown): boolean {
     const handlers = this.handlers.get(stream);
     if (!handlers || handlers.size === 0) return false;
     if (this.status !== "live") {

@@ -7,29 +7,12 @@
  * since the panel opened. It shows only while the order-flow tape is open (one
  * order-flow switch), so a closed app runs no socket and no timer.
  *
- * Provenance is always explicit: a forming bar that was merged with REST
- * aggregate trades reads "backfilled", one that could not be reads "since
- * connect" — a partial bar is never presented as complete. The status pill
- * says "Stale" when the stream stopped delivering, so old numbers never read
- * as live.
+ * The feed keeps provenance and connection state internally so the displayed
+ * strip can stay focused on the two useful readings.
  */
 import { useAppStore } from "@/lib/store";
 import { formatSignedQty } from "@/lib/orderflow/format";
 import { useDeltaFeed } from "@/lib/orderflow/use-orderflow";
-import type { OrderflowStatus } from "@/lib/orderflow/streams";
-
-function statusColor(status: OrderflowStatus): string {
-  if (status === "live") return "var(--app-up)";
-  if (status === "stale") return "#f0b90b";
-  return "var(--app-muted)";
-}
-
-const STATUS_LABEL: Record<OrderflowStatus, string> = {
-  idle: "Idle",
-  connecting: "Connecting",
-  live: "Live",
-  stale: "Stale",
-};
 
 export function OrderflowFooter() {
   // One switch for the whole order-flow view: its dock panel. Unmounted while
@@ -48,7 +31,6 @@ function OrderflowFooterBody() {
 
   const bar = snapshot.bar;
   const delta = bar?.delta ?? 0;
-  const provenance = snapshot.cvdSince === "backfill" ? "backfilled" : "since connect";
 
   return (
     <div
@@ -75,12 +57,9 @@ function OrderflowFooterBody() {
           <span
             data-testid="orderflow-cvd"
             style={{ color: snapshot.cvd >= 0 ? "var(--app-up)" : "var(--app-down)" }}
-            title={`Cumulative delta ${provenance}`}
+            title="Cumulative delta"
           >
             {formatSignedQty(snapshot.cvd)}
-          </span>
-          <span className="text-(--app-meta)" data-testid="orderflow-provenance">
-            {provenance}
           </span>
         </>
       ) : (
@@ -88,17 +67,6 @@ function OrderflowFooterBody() {
           {status === "connecting" ? "Loading delta…" : "No delta yet"}
         </span>
       )}
-      <span className="ml-auto flex items-center gap-1.5">
-        <span
-          role="status"
-          data-testid="orderflow-status"
-          data-status={status}
-          className="font-semibold"
-          style={{ color: statusColor(status) }}
-        >
-          {STATUS_LABEL[status]}
-        </span>
-      </span>
     </div>
   );
 }

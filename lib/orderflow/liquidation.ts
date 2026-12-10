@@ -78,3 +78,24 @@ export function normalizeLiquidationEvent(payload: unknown): LiquidationStreamEv
     },
   };
 }
+
+/** Normalize a single force-order frame or an array batch from `!forceOrder@arr`. */
+export function normalizeLiquidationEvents(payload: unknown): LiquidationStreamEvent[] {
+  if (payload == null || typeof payload !== "object") return [];
+  const envelope = payload as { stream?: unknown; data?: unknown };
+  const isCombined = "stream" in envelope || "data" in envelope;
+  if (isCombined && (typeof envelope.stream !== "string" || !("data" in envelope))) {
+    return [];
+  }
+  const data = isCombined ? envelope.data : payload;
+  if (Array.isArray(data)) {
+    const out: LiquidationStreamEvent[] = [];
+    for (const item of data) {
+      const normalized = normalizeLiquidationEvent(item);
+      if (normalized) out.push(normalized);
+    }
+    return out;
+  }
+  const single = normalizeLiquidationEvent(data);
+  return single ? [single] : [];
+}

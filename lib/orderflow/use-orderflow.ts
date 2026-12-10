@@ -18,11 +18,11 @@ import { DeltaTracker, emptyDeltaSnapshot, type DeltaSnapshot } from "./delta-mo
 import { createFrameBatcher } from "./frame-batch";
 import {
   aggTradeStreamName,
-  forceOrderStreamName,
+  ALL_FORCE_ORDERS_STREAM,
   orderflowStreams,
   type OrderflowStatus,
 } from "./streams";
-import { normalizeLiquidationEvent } from "./liquidation";
+import { normalizeLiquidationEvents, type Liquidation } from "./liquidation";
 import {
   emptyLiquidationSnapshot,
   LIQUIDATION_CAPACITY,
@@ -30,6 +30,7 @@ import {
   LiquidationModel,
   type LiquidationSnapshot,
 } from "./liquidation-model";
+import { liquidationStore } from "./liquidation-store";
 import {
   emptyTapeSnapshot,
   TAPE_CAPACITY,
@@ -143,7 +144,71 @@ function filterFrozenLiquidationSnapshot(
   return { ...snapshot, rows: rows.slice(0, LIQUIDATION_RENDER_ROWS) };
 }
 
-/** Public liquidation events for the active symbol; ingestion continues while paused. */
+type SymbolLiquidationListener = (liquidation: Liquidation) => void;
+const liquidationListeners = new Map<string, Set<SymbolLiquidationListener>>();
+let collectorRefs = 0;
+let stopCollectorStream: (() => void) | null = null;
+let stopUnloadListener: (() => void) | null = null;
+
+function subscribeSymbolLiquidations(
+  symbol: string,
+  listener: SymbolLiquidationListener,
+): () => void {
+  let listeners = liquidationListeners.get(symbol);
+  if (!listeners) {
+    listeners = new Set();
+    liquidationListeners.set(symbol, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    const current = liquidationListeners.get(symbol);
+    current?.delete(listener);
+    if (current && current.size === 0) liquidationListeners.delete(symbol);
+  };
+}
+
+function acquireLiquidationCollector(): () => void {
+  collectorRefs += 1;
+  if (collectorRefs === 1) {
+    void liquidationStore.startSession();
+    stopCollectorStream = orderflowStreams.subscribe(ALL_FORCE_ORDERS_STREAM, (frame) => {
+      for (const event of normalizeLiquidationEvents(frame.data)) {
+        liquidationStore.enqueue(event.symbol, event.liquidation);
+        const listeners = liquidationListeners.get(event.symbol);
+        if (!listeners) continue;
+        for (const listener of [...listeners]) {
+          try {
+            listener(event.liquidation);
+          } catch {
+            /* isolate failing listener */
+          }
+        }
+      }
+    });
+    if (typeof window !== "undefined") {
+      const onPageHide = () => {
+        void liquidationStore.flush();
+      };
+      window.addEventListener("pagehide", onPageHide);
+      stopUnloadListener = () => window.removeEventListener("pagehide", onPageHide);
+    }
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    collectorRefs = Math.max(0, collectorRefs - 1);
+    if (collectorRefs === 0) {
+      stopCollectorStream?.();
+      stopCollectorStream = null;
+      stopUnloadListener?.();
+      stopUnloadListener = null;
+      void liquidationStore.stopSession();
+    }
+  };
+}
+
+/** Public liquidation events for the active symbol; persists 12h in IndexedDB. */
 export function useLiquidationFeed(
   symbol: string,
   paused = false,
@@ -157,6 +222,10 @@ export function useLiquidationFeed(
   minimumNotionalUsdRef.current = minimumNotionalUsd;
   const modelRef = useRef<LiquidationModel | null>(null);
   const pausedSnapshotRef = useRef<LiquidationSnapshot | null>(null);
+  const hasSymbol = Boolean(symbol);
+
+  // Keep !forceOrder@arr open across symbol switches while a chart symbol is active.
+  useEffect(() => (hasSymbol ? acquireLiquidationCollector() : undefined), [hasSymbol]);
 
   useEffect(() => {
     modelRef.current = null;
@@ -167,44 +236,51 @@ export function useLiquidationFeed(
       return;
     }
 
+    let disposed = false;
     const model = new LiquidationModel();
     modelRef.current = model;
-    if (pausedRef.current) {
-      pausedSnapshotRef.current = model.snapshot(LIQUIDATION_CAPACITY);
-      setSnapshot(
-        filterFrozenLiquidationSnapshot(
-          pausedSnapshotRef.current,
-          minimumNotionalUsdRef.current,
-        ),
-      );
-    } else {
-      setSnapshot(model.snapshot(LIQUIDATION_RENDER_ROWS, minimumNotionalUsdRef.current));
-    }
+    const paintSnapshot = () => {
+      if (pausedRef.current) {
+        pausedSnapshotRef.current = model.snapshot(LIQUIDATION_CAPACITY);
+        setSnapshot(
+          filterFrozenLiquidationSnapshot(
+            pausedSnapshotRef.current,
+            minimumNotionalUsdRef.current,
+          ),
+        );
+      } else {
+        setSnapshot(model.snapshot(LIQUIDATION_RENDER_ROWS, minimumNotionalUsdRef.current));
+      }
+    };
+    paintSnapshot();
 
     const contract = appSymbolForStreams(symbol);
-    const stream = forceOrderStreamName(toBinanceSymbol(contract));
     const batcher = createFrameBatcher(() => {
       if (modelRef.current !== model) return;
       setSnapshot(model.snapshot(LIQUIDATION_RENDER_ROWS, minimumNotionalUsdRef.current));
-      const next = orderflowStreams.getStatus(stream);
+      const next = orderflowStreams.getStatus(ALL_FORCE_ORDERS_STREAM);
       setStatus((prev) => (prev === next ? prev : next));
     });
-    const off = orderflowStreams.subscribe(stream, (frame) => {
-      const event = normalizeLiquidationEvent(frame.data);
-      if (!event || event.symbol !== contract) return;
-      if (!model.ingest(event.liquidation)) return;
+    const off = subscribeSymbolLiquidations(contract, (liquidation) => {
+      if (!model.ingest(liquidation)) return;
       if (pausedRef.current) return;
       batcher();
     });
-    setStatus(orderflowStreams.getStatus(stream));
+    void liquidationStore.loadSymbol(contract).then((backfill) => {
+      if (disposed || modelRef.current !== model) return;
+      model.hydrate(backfill.events, backfill.trackingStartedAt);
+      paintSnapshot();
+    });
+    setStatus(orderflowStreams.getStatus(ALL_FORCE_ORDERS_STREAM));
     const statusTimer = window.setInterval(() => {
       if (modelRef.current === model && !pausedRef.current) {
         setSnapshot(model.snapshot(LIQUIDATION_RENDER_ROWS, minimumNotionalUsdRef.current));
       }
-      setStatus(orderflowStreams.getStatus(stream));
+      setStatus(orderflowStreams.getStatus(ALL_FORCE_ORDERS_STREAM));
     }, 1_000);
 
     return () => {
+      disposed = true;
       off();
       batcher.cancel();
       window.clearInterval(statusTimer);

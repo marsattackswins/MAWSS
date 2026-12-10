@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "@jest/globals";
 import {
+  ALL_FORCE_ORDERS_STREAM,
   BACKOFF_BASE_MS,
   MAX_STREAMS_PER_CONNECTION,
   OrderflowStreams,
@@ -238,6 +239,27 @@ describe("frames and staleness", () => {
     });
 
     expect(manager.getStatus()).toBe("connecting");
+  });
+
+  test("a raw force-order object or array reaches !forceOrder@arr subscribers", () => {
+    const { manager, sockets } = harness();
+    const received: OrderflowFrame[] = [];
+    manager.subscribe(ALL_FORCE_ORDERS_STREAM, (frame) => received.push(frame));
+    sockets[0].open();
+
+    const ethLiq = {
+      e: "forceOrder",
+      E: 1_700_000_000_000,
+      o: { s: "ETHUSDT", S: "BUY", i: 19, ap: "3000", z: "2", T: 1_700_000_000_000 },
+    };
+    sockets[0].onmessage?.({ data: JSON.stringify(ethLiq) });
+    sockets[0].onmessage?.({ data: JSON.stringify([ethLiq]) });
+
+    expect(received).toEqual([
+      { stream: ALL_FORCE_ORDERS_STREAM, data: ethLiq },
+      { stream: ALL_FORCE_ORDERS_STREAM, data: [ethLiq] },
+    ]);
+    expect(manager.getStatus()).toBe("live");
   });
 
   test("a throwing handler does not starve the others", () => {
