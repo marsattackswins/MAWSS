@@ -339,6 +339,50 @@ describe('NativeRenderer.applyConfig — applies + syncs the live scene fields',
     });
 });
 
+describe('replaceConfig — a template owns the whole document (local MAWS fix)', () => {
+    afterEach(() => unregisterChartType('sdktype'));
+
+    it('drops additive leftovers from chartTypes, marks, pane heights and stacking', () => {
+        registerChartType({
+            id: 'sdktype',
+            basePainting: 'none',
+            settings: {
+                title: 'SDK Type',
+                rows: [{ kind: 'number', key: 'rows', label: 'Rows', defval: 10 }],
+            },
+        });
+        const r = new NativeRenderer();
+        r.applyConfig({
+            chartTypes: { sdktype: { rows: 25 } },
+            marks: { groups: { gone: true } },
+            panes: { heightWeights: { price: 0.5, extra: 0.2 } },
+            stacking: { series: { stale: 2 } },
+        });
+
+        r.replaceConfig({
+            version: CHART_CONFIG_VERSION,
+            chartTypes: { sdktype: { rows: 4 } },
+            marks: { groups: { keep: true } },
+            stacking: { candles: 0, series: { keep: 3 } },
+        });
+
+        const cfg = r.getConfig();
+        expect(cfg.chartTypes).toEqual({ sdktype: { rows: 4 } });
+        expect(cfg.marks.groups).toEqual({ keep: true });
+        expect(cfg.stacking.series).toEqual({ keep: 3 });
+        expect(cfg.panes.heightWeights).toBeUndefined();
+    });
+
+    it('is idempotent for the same document', () => {
+        const r = new NativeRenderer();
+        const doc = { version: CHART_CONFIG_VERSION, candles: { upColor: '#123456' } };
+        r.replaceConfig(doc);
+        const first = r.getConfig();
+        r.replaceConfig(doc);
+        expect(r.getConfig()).toEqual(first);
+    });
+});
+
 describe('factoryResetConfig — "Reset defaults" restores chart-type SDK settings', () => {
     afterEach(() => unregisterChartType('sdktype'));
 

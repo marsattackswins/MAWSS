@@ -471,6 +471,16 @@ export interface IChartRenderer {
      */
     applyConfig?(config: unknown): void;
     /**
+     * REPLACE the config document instead of merging it (chart templates).
+     *
+     * `applyConfig` merges and is deliberately additive for chart-type settings,
+     * mark groups, pane heights and indicator draw order, which is right for a
+     * settings patch and wrong for a template: a template must produce exactly its
+     * own state. Implementations clear those additive bags first. A renderer that
+     * omits this falls back to `applyConfig`.
+     */
+    replaceConfig?(config: unknown): void;
+    /**
      * The renderer's cosmetic config changed via {@link applyConfig} — the in-chart
      * settings dialog commits through it, so this is how host chrome mirroring a config
      * value (a bottom-bar timezone, a persisted template) learns about in-chart edits.

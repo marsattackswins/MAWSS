@@ -161,6 +161,17 @@ export class RendererControl {
     }
 
     /**
+     * REPLACE the full cosmetic config (chart templates): the document alone decides
+     * the result, with no additive leftover from the previous state. Falls back to
+     * `applyConfig` on a renderer that does not offer the seam.
+     */
+    replaceConfig(config: unknown): this {
+        if (typeof this.renderer.replaceConfig === 'function') this.renderer.replaceConfig(config);
+        else return this.applyConfig(config);
+        return this;
+    }
+
+    /**
      * Override the price-axis label precision with a fixed tick size (or clear it     * with `undefined` → fall back to the symbol's metadata decimals). Enhanced
      * (NativeRenderer) seam only — silent passthrough elsewhere.
      */

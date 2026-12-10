@@ -644,6 +644,25 @@ function sanitizeBgColor(input: unknown, baseVal: string): string {
 }
 
 /**
+ * A `base` with every ADDITIVE bag emptied — the starting point for a full replace.
+ *
+ * `mergeConfig` deliberately keeps chart-type settings, mark groups, pane height
+ * weights and indicator z keys the patch does not name. A chart template is
+ * authoritative instead: merging it over this blank base leaves only what the
+ * document itself carries, so nothing from the previous state survives.
+ * (Local MAWS fix — see lib/charting/README.md.)
+ */
+export function blankConfigBase(base: ChartConfig): ChartConfig {
+    return {
+        ...base,
+        chartTypes: {},
+        panes: { separatorColor: base.panes.separatorColor },
+        marks: { ...base.marks, groups: {} },
+        stacking: { candles: base.stacking.candles, series: {} },
+    };
+}
+
+/**
  * Deep-merge an untrusted partial `patch` onto a known-good `base`, validating every
  * field and silently dropping malformed ones. Pure (returns a fresh config, mutates
  * nothing) — the single reducer behind `applyConfig(json)` and the import path.

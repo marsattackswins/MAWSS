@@ -78,7 +78,7 @@ import { MARK_PULSE_MS } from './chrome/marks/paint';
 import type { MarkClickEvent, MarkGroup, TimelineMark } from '../../core/marks/types';
 import { rescaleAround, shiftScale } from './core/manualScale';
 import { resizeSplit, type PaneSplit } from './core/paneResize';
-import { type ChartConfig, CHART_CONFIG_VERSION, factoryResetConfig, mergeConfig, BASELINE_TOP_LINE, BASELINE_BOTTOM_LINE, BASELINE_FILL_ALPHA, BASELINE_FILL_ALPHA_FAR, withAlpha, priceStyleIds, basePaintingOf, candleOverrideFor, effectiveCandlePaint, sanitizeCrosshairOverride } from './core/chartConfig';
+import { type ChartConfig, CHART_CONFIG_VERSION, blankConfigBase, factoryResetConfig, mergeConfig, BASELINE_TOP_LINE, BASELINE_BOTTOM_LINE, BASELINE_FILL_ALPHA, BASELINE_FILL_ALPHA_FAR, withAlpha, priceStyleIds, basePaintingOf, candleOverrideFor, effectiveCandlePaint, sanitizeCrosshairOverride } from './core/chartConfig';
 import { BackdropRenderer } from './backdrop/BackdropRenderer';
 import { VolumeRenderer, VOLUME_PANE_FILL_FRAC } from './volume/VolumeRenderer';
 import { rendererLayers, foldBaseModulation, type RendererLayerArgs, type RendererLayerDefinition, type RendererLayerInstance, type BasePaintingModulation } from './layers';
@@ -871,7 +871,25 @@ export class NativeRenderer implements IChartRenderer {
      * Repaints with NO indicator re-run; safe to call live or before mount.
      */
     applyConfig(config: unknown): void {
-        const next = mergeConfig(this.getConfig(), config);
+        this.applyConfigInternal(config, false);
+    }
+
+    /**
+     * REPLACE the whole config instead of merging it — chart templates.
+     *
+     * `applyConfig` starts from the live config and keeps additive bags the patch
+     * does not name (chart-type settings, mark groups, pane height weights,
+     * indicator z keys), so a template applied over an unrelated state left parts
+     * of that state behind. Here the additive bags start EMPTY: the document alone
+     * decides the result. (Local MAWS fix — see lib/charting/README.md.)
+     */
+    replaceConfig(config: unknown): void {
+        this.applyConfigInternal(config, true);
+    }
+
+    private applyConfigInternal(config: unknown, replace: boolean): void {
+        const base = replace ? blankConfigBase(this.getConfig()) : this.getConfig();
+        const next = mergeConfig(base, config);
         const s = this.scene.style;
         // Chart-type SDK settings: on change, store + push the type's `<id>-settings`
         // channel (its renderer layer reads it) + notify the core (its data engine).
@@ -947,6 +965,12 @@ export class NativeRenderer implements IChartRenderer {
             const weight = this.paneHeightWeights[pane.id];
             if (weight !== undefined) pane.heightWeight = weight;
         }
+        if (replace) {
+            // A pane the document does not name returns to the default split.
+            for (const pane of this.scene.orderedPanes()) {
+                if (!(pane.id in this.paneHeightWeights)) pane.heightWeight = 1;
+            }
+        }
         // margins — top/bottom flow into the next autoscale pass; a right-margin edit
         // re-lands the newest bar on the new whitespace at the current zoom, so it shows
         // immediately instead of on the next fit.
@@ -981,6 +1005,8 @@ export class NativeRenderer implements IChartRenderer {
         // indicator mounts also works: assignIndicatorZ keeps an existing key, so a restored
         // stack survives the (async) indicator restore that follows a config restore.
         this.scene.candleZ = next.stacking.candles;
+        // Replace: the document owns the draw order — drop keys left by old indicators.
+        if (replace) this.scene.clearIndicatorZ();
         for (const [id, z] of Object.entries(next.stacking.series)) this.scene.setIndicatorZ(id, z);
         // per-price-style cosmetics (independent of the candle palette)
         s.bars = { upColor: next.bars.upColor, downColor: next.bars.downColor };
@@ -2236,9 +2262,15 @@ export class NativeRenderer implements IChartRenderer {
         this.scene.indicators.set(model.id, model);
         this.refreshAnchorOffset(model);
         // Default z = mount order (later ⇒ in front) — except a native that paints through
-        // an SDK layer: its canvas stacks ABOVE the data canvas by default, so its key must
+        // an SDK layer: an 'above-data' layer stacks over the data canvas, so its key must
         // say so or the recorded order (object tree, seriesOrder reads) starts out a lie.
-        if (model.native && this.extLayers.some((l) => l.def.id === model.native!.type)) this.scene.assignIndicatorZTop(model.id);
+        // A 'below-data' layer (a background overlay such as volume heat) keeps the bottom
+        // key instead: mounting it at the top would put its canvas over the candles and
+        // contradict the placement it declared.
+        const backing = model.native
+            ? this.extLayers.find((l) => l.owner === null && l.def.id === model.native!.type)
+            : undefined;
+        if (backing && backing.def.placement !== 'below-data') this.scene.assignIndicatorZTop(model.id);
         else this.scene.assignIndicatorZ(model.id);
         this.ensureInstanceLayer(model);
         // The legend chip, the settings dialog and the object tree's rows all show the compact

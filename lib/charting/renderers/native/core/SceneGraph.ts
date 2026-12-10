@@ -384,6 +384,12 @@ export class SceneGraph {
         this.seriesZ.set(id, z);
     }
 
+    /** Drop every per-indicator z key — a full config replace owns the draw order
+     *  and must not inherit keys from indicators that no longer exist. */
+    clearIndicatorZ(): void {
+        this.seriesZ.clear();
+    }
+
     /** Snapshot of the current ordering for a UI/read API: `{ id, z }` sorted by z. */
     indicatorZOrder(): Array<{ id: string; z: number }> {
         return [...this.seriesZ.entries()].map(([id, z]) => ({ id, z })).sort((a, b) => a.z - b.z);
