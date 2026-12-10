@@ -1227,6 +1227,16 @@ export class VelaWorkspace {
         this.events.emit('cell:maximized', { id });
     }
 
+    /**
+     * Zoom the ACTIVE chart through the workspace's own glider — the exact path the
+     * chart keymap's mod+arrow zoom uses, so easing, clamping and animation behave
+     * identically. Commands call this instead of re-implementing a range zoom.
+     */
+    zoom(direction: 'in' | 'out'): void {
+        if (this.destroyed) return;
+        this.glider.zoom(direction === 'in' ? ZOOM_IN : ZOOM_OUT);
+    }
+
     /** The mobile bar's maximize stop: one press isolates the ACTIVE chart over the
      *  grid; while something is already isolated — the chart, or a pane inside it
      *  (mobile's double-tap) — the press restores that instead. Every branch re-syncs
@@ -2299,7 +2309,6 @@ export class VelaWorkspace {
                 run: ov ? () => this.runOverride(ov) : () => this.downloadScreenshot(),
             });
         }
-        this.keymap.register({ id: 'chart.reset-view', keys: 'alt+r', label: 'Reset view (all history)', category: 'Chart', run: () => this.active.chart.setVisibleRangePreset('ALL') });
         this.keymap.register({ id: 'chart.toggle-log', keys: 'alt+l', label: 'Toggle logarithmic scale', category: 'Chart', run: () => this.active.chart.renderer.set('logScale', !this.active.chart.renderer.get('logScale')) });
         this.keymap.register({
             id: 'chart.toggle-percent',
@@ -2312,16 +2321,6 @@ export class VelaWorkspace {
             },
         });
         this.keymap.register({ id: 'drawings.trendline', keys: 'alt+t', label: 'Arm the trend line tool', category: 'Drawings', run: () => this.active.chart.drawings.setTool('trendline') });
-        this.keymap.register({
-            id: 'drawings.hline-cursor',
-            keys: 'alt+h',
-            label: 'Horizontal line at the cursor price',
-            category: 'Drawings',
-            run: () => {
-                const c = this.active;
-                if (c.lastCrossTime != null && c.lastCrossPrice != null) c.chart.drawings.add('hline', { anchors: [{ time: c.lastCrossTime, price: c.lastCrossPrice }] });
-            },
-        });
         this.keymap.register({
             id: 'drawings.vline-cursor',
             keys: 'alt+v',
@@ -2339,14 +2338,10 @@ export class VelaWorkspace {
         // Pan keys mirror a drag exactly (same clamp, same easing) — see Vela.panBy.
         this.keymap.register({ id: 'view.pan-left', keys: 'mod+arrowleft', label: 'Pan toward history', category: 'Chart', run: () => this.active.chart.panBy(-PAN_FAST) });
         this.keymap.register({ id: 'view.pan-right', keys: 'mod+arrowright', label: 'Pan toward now', category: 'Chart', run: () => this.active.chart.panBy(PAN_FAST) });
-        // `/` belongs to the indicators SLOT: it opens the built-in picker, or routes
-        // to the slot's override — a replaced Indicators surface keeps its shortcut.
-        const indOv = this.indicatorsOverride;
-        if (indOv && topbarHas(this.topbarComp, 'indicators')) {
-            this.keymap.register({ id: 'indicators.open', keys: '/', label: indOv.label, category: 'Indicators', run: () => this.runOverride(indOv) });
-        } else if (this.indicatorPicker) {
-            this.keymap.register({ id: 'indicators.open', keys: '/', label: 'Open the indicator picker', category: 'Indicators', run: () => this.indicatorPicker?.open() });
-        }
+        // Alt+R, Alt+H and `/` are NOT registered here: the MAWS command registry
+        // owns them, so they fire wherever focus is (shell chrome or the grid)
+        // instead of only while this keymap sees the event. The registry reaches
+        // the picker through `openIndicators()` below.
         this.keymap.register({
             id: 'help.shortcuts',
             keys: '?',
@@ -2357,6 +2352,21 @@ export class VelaWorkspace {
                 this.shortcutsHelp.open();
             },
         });
+    }
+
+    /**
+     * Open the indicator picker on behalf of the MAWS command registry (which owns
+     * `/`). Honours a slot override exactly like the old in-engine binding did.
+     * Returns false when this composition has no indicator surface.
+     */
+    openIndicators(): boolean {
+        if (this.indicatorsOverride && topbarHas(this.topbarComp, 'indicators')) {
+            this.runOverride(this.indicatorsOverride);
+            return true;
+        }
+        if (!this.indicatorPicker) return false;
+        this.indicatorPicker.open();
+        return true;
     }
 
     /** Bare-typing router: letters and `0` → symbol search (seeded), digits 1–9 → timeframe entry. */

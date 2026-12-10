@@ -1,18 +1,10 @@
-/** Editable keyboard shortcuts for MAWS. */
-
-export type ShortcutId =
-  | "openSearch"
-  | "toggleJournal"
-  | "fitChart"
-  | "addAlert"
-  | "buyLimit"
-  | "buyLimitAtCross"
-  | "sellStopAtCross"
-  | "drawHorizontalRay"
-  | "pastePriceRay"
-  | "openChartSettings"
-  | "cursorTool"
-  | "toggleMagnet";
+/**
+ * Chord utilities shared by the command registry (`lib/commands.ts`) and its
+ * global binding store (`lib/shortcut-bindings.ts`).
+ *
+ * This module knows nothing about individual commands: it parses a keystroke,
+ * compares chords, and answers "is this keystroke being typed?".
+ */
 
 export type ShortcutChord = {
   key: string;
@@ -22,54 +14,21 @@ export type ShortcutChord = {
   meta?: boolean;
 };
 
-export type ShortcutMap = Record<ShortcutId, ShortcutChord | null>;
-
-export const SHORTCUT_DEFS: {
-  id: ShortcutId;
-  label: string;
-  group: string;
-}[] = [
-  { id: "openSearch", label: "Symbol search", group: "Navigation" },
-  { id: "toggleJournal", label: "Open journal", group: "Navigation" },
-  { id: "fitChart", label: "Fit chart / reset scale", group: "Chart" },
-  { id: "openChartSettings", label: "Chart settings", group: "Chart" },
-  { id: "cursorTool", label: "Select cursor tool", group: "Drawings" },
-  { id: "toggleMagnet", label: "Toggle magnet", group: "Drawings" },
-  { id: "drawHorizontalRay", label: "Draw horizontal ray at crosshair", group: "Drawings" },
-  { id: "pastePriceRay", label: "Paste price as horizontal ray", group: "Drawings" },
-  { id: "addAlert", label: "Add alert at crosshair", group: "Trading" },
-  { id: "buyLimit", label: "Buy limit at crosshair", group: "Trading" },
-  { id: "buyLimitAtCross", label: "Buy limit (Alt)", group: "Trading" },
-  { id: "sellStopAtCross", label: "Sell stop at crosshair", group: "Trading" },
-];
-
-export const DEFAULT_SHORTCUTS: ShortcutMap = {
-  openSearch: { key: "k", ctrl: true, alt: false, shift: false },
-  toggleJournal: { key: "z", ctrl: false, alt: true, shift: false },
-  fitChart: { key: "r", ctrl: false, alt: true, shift: false },
-  addAlert: { key: "a", ctrl: false, alt: true, shift: false },
-  buyLimit: { key: "t", ctrl: false, alt: false, shift: true },
-  buyLimitAtCross: { key: "b", ctrl: false, alt: true, shift: true },
-  sellStopAtCross: { key: "s", ctrl: false, alt: true, shift: true },
-  drawHorizontalRay: { key: "h", ctrl: false, alt: true, shift: false },
-  pastePriceRay: { key: "v", ctrl: true, alt: false, shift: false },
-  openChartSettings: { key: ",", ctrl: true, alt: false, shift: false },
-  cursorTool: { key: "escape", ctrl: false, alt: false, shift: false },
-  toggleMagnet: { key: "m", ctrl: false, alt: true, shift: false },
-};
-
 const MOD_KEYS = new Set(["Control", "Shift", "Alt", "Meta"]);
 
+/** Lowercase `KeyboardEvent.key`; a space becomes `"space"` so it reads in settings. */
 export function normalizeKey(key: string): string {
   if (key === " ") return "space";
-  if (key.length === 1) return key.toLowerCase();
   return key.toLowerCase();
 }
 
+/** Capture a chord from a keydown. Modifier-only presses return null. */
 export function chordFromEvent(e: KeyboardEvent): ShortcutChord | null {
   if (MOD_KEYS.has(e.key)) return null;
   return {
     key: normalizeKey(e.key),
+    // Ctrl and Cmd are the same modifier for bindings — one saved chord works on
+    // every platform the shell runs on.
     ctrl: e.ctrlKey || e.metaKey,
     alt: e.altKey,
     shift: e.shiftKey,
@@ -77,7 +36,10 @@ export function chordFromEvent(e: KeyboardEvent): ShortcutChord | null {
   };
 }
 
-export function chordsEqual(a: ShortcutChord | null, b: ShortcutChord | null): boolean {
+export function chordsEqual(
+  a: ShortcutChord | null | undefined,
+  b: ShortcutChord | null | undefined,
+): boolean {
   if (!a && !b) return true;
   if (!a || !b) return false;
   return (
@@ -88,20 +50,13 @@ export function chordsEqual(a: ShortcutChord | null, b: ShortcutChord | null): b
   );
 }
 
-export function eventMatchesShortcut(e: KeyboardEvent, chord: ShortcutChord | null): boolean {
+/** Does this keydown produce exactly `chord`? A null chord never matches. */
+export function eventMatchesShortcut(
+  e: KeyboardEvent,
+  chord: ShortcutChord | null | undefined,
+): boolean {
   if (!chord) return false;
   const key = normalizeKey(e.key);
-  // One search box, one shortcut: Ctrl/Cmd+K is the default, and a bare "/"
-  // stays a quick alias for the same dialog. Documents that still bind "/"
-  // keep Ctrl/Cmd+K working too.
-  if (
-    !chord.alt &&
-    !chord.shift &&
-    ((chord.key === "k" && chord.ctrl && key === "/" && !e.ctrlKey && !e.metaKey) ||
-      (chord.key === "/" && !chord.ctrl && key === "k" && (e.ctrlKey || e.metaKey)))
-  ) {
-    return true;
-  }
   const wantCtrl = Boolean(chord.ctrl);
   const haveCtrl = e.ctrlKey || e.metaKey;
   return (
@@ -112,44 +67,54 @@ export function eventMatchesShortcut(e: KeyboardEvent, chord: ShortcutChord | nu
   );
 }
 
-export function formatShortcut(chord: ShortcutChord | null): string {
+const KEY_LABELS: Record<string, string> = {
+  escape: "Esc",
+  space: "Space",
+  arrowleft: "Left",
+  arrowright: "Right",
+  arrowup: "Up",
+  arrowdown: "Down",
+};
+
+export function formatShortcut(chord: ShortcutChord | null | undefined): string {
   if (!chord) return "None";
   const parts: string[] = [];
   if (chord.ctrl) parts.push("Ctrl");
   if (chord.alt) parts.push("Alt");
   if (chord.shift) parts.push("Shift");
   const keyLabel =
-    chord.key === "escape"
-      ? "Esc"
-      : chord.key === " "
-        ? "Space"
-        : chord.key === "/"
-          ? "/"
-          : chord.key.length === 1
-            ? chord.key.toUpperCase()
-            : chord.key.charAt(0).toUpperCase() + chord.key.slice(1);
+    KEY_LABELS[chord.key] ??
+    (chord.key.length === 1
+      ? chord.key.toUpperCase()
+      : chord.key.charAt(0).toUpperCase() + chord.key.slice(1));
   parts.push(keyLabel);
   return parts.join(" + ");
 }
 
-export function mergeShortcuts(partial?: Partial<ShortcutMap> | null): ShortcutMap {
-  const next = { ...DEFAULT_SHORTCUTS };
-  if (!partial) return next;
-  for (const id of Object.keys(DEFAULT_SHORTCUTS) as ShortcutId[]) {
-    if (id in partial) next[id] = partial[id] ?? null;
+/**
+ * Whether a keystroke is being TYPED somewhere. Same three spellings of "text
+ * field" the chart keymap recognises — a form control, a contenteditable, and
+ * the EditContext `role="textbox"` editor (Monaco-style, no textarea at all) —
+ * plus an ancestor, because editors focus an inner element.
+ *
+ * A single-key shortcut must never fire through this: while typing, letters are
+ * text, not commands.
+ */
+export function isEditableEventTarget(event: Pick<KeyboardEvent, "target">): boolean {
+  const target = event.target as
+    | (Partial<HTMLElement> & { closest?: (selector: string) => Element | null })
+    | null;
+  if (!target || typeof target !== "object") return false;
+  const tag = (target.tagName ?? "").toLowerCase();
+  if (tag === "input" || tag === "textarea" || tag === "select") return true;
+  if (target.isContentEditable === true) return true;
+  try {
+    return Boolean(
+      target.closest?.(
+        "input, textarea, select, [role='textbox'], [contenteditable='true']",
+      ),
+    );
+  } catch {
+    return false;
   }
-  return next;
-}
-
-/** Find which action owns a chord (for conflict detection). */
-export function findShortcutConflict(
-  map: ShortcutMap,
-  chord: ShortcutChord,
-  except?: ShortcutId,
-): ShortcutId | null {
-  for (const id of Object.keys(map) as ShortcutId[]) {
-    if (id === except) continue;
-    if (chordsEqual(map[id], chord)) return id;
-  }
-  return null;
 }
