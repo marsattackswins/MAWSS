@@ -80,6 +80,8 @@ export type SymbolInfo = {
   stepSize?: string;
   /** LOT_SIZE minQty from exchangeInfo — quantity must not fall below it. */
   minQty?: string;
+  /** PRICE_FILTER tickSize as a decimal string — the finest price step. */
+  tick?: string;
 };
 
 export type WatchlistGroup = {
