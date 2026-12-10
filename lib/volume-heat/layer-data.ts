@@ -14,6 +14,7 @@ export type HeatLayerData = {
   opacity: number;
   percentile: number;
   logScale: boolean;
+  stretch: number;
   cellSize: number;
   ramp: HeatRampId;
 };

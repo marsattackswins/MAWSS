@@ -21,6 +21,7 @@ export type HeatContentInput = {
   intensity: number;
   opacity: number;
   percentile: number;
+  stretch: number;
   cellSize: number;
   rows: number;
   /** First and last global bar index in the visible run. */
@@ -53,6 +54,7 @@ export function heatContentKey(input: HeatContentInput): string {
     input.intensity,
     input.opacity,
     input.percentile,
+    input.stretch,
     input.cellSize,
     input.rows,
     input.fromBar,

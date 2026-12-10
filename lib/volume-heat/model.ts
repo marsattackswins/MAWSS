@@ -14,7 +14,18 @@
 
 export type HeatMode = "grid" | "price" | "bar";
 export type HeatScale = "linear" | "log";
-export type HeatRampId = "accent" | "bull" | "bear";
+/**
+ * `sequential` is the chromatic default (cool → warm). `accent`, `bull` and
+ * `bear` are the single-hue ramps; `colorblind` is the monotonic-lightness
+ * blue→yellow walk. Persisted ids stay valid — no key was renamed.
+ */
+export type HeatRampId = "sequential" | "accent" | "bull" | "bear" | "colorblind";
+
+/** How many discrete colour steps the ramp paints (and the legend shows). */
+export const HEAT_RAMP_STEPS = 5;
+
+/** The coldest step still paints at this fraction of the opacity ceiling. */
+export const HEAT_STEP_ALPHA_FLOOR = 0.65;
 
 export type HeatBar = {
   time: number;
@@ -34,6 +45,11 @@ export type HeatSettings = {
   /** Normalisation percentile (95th by default). */
   percentile: number;
   logScale: boolean;
+  /**
+   * Gamma on the normalised value. 1 = linear; above 1 pushes the mid range
+   * toward the cool end so a few hot bars stop flattening everything else.
+   */
+  stretch: number;
   /** Fixed cell height in CSS px; 0 = auto. */
   cellSize: number;
   ramp: HeatRampId;
@@ -48,12 +64,30 @@ export const HEAT_OPACITY_CAP = 35;
 export const HEAT_DEFAULTS: HeatSettings = {
   mode: "grid",
   intensity: 100,
-  opacity: 22,
+  opacity: 30,
   percentile: 95,
   logScale: false,
+  stretch: 1.8,
   cellSize: 0,
-  ramp: "accent",
+  ramp: "sequential",
 };
+
+/** Stretch bounds (a gamma, not a free number: outside this it stops reading). */
+export const HEAT_STRETCH_MIN = 0.6;
+export const HEAT_STRETCH_MAX = 2.5;
+
+/**
+ * The default gamma. Chosen by measurement, not taste: on a day of realistic
+ * 1m volume — quiet bars, spikes and a trend — linear normalisation put 38.5 %
+ * of the cells in the top three steps, which is the "everything is hot" failure.
+ * 1.8 lands the three modes at ≤ 30 % (see tests/unit/volume-heat.test.ts).
+ */
+export const HEAT_DEFAULT_STRETCH = 1.8;
+
+export function clampHeatStretch(stretch: number): number {
+  if (!Number.isFinite(stretch)) return HEAT_DEFAULTS.stretch;
+  return Math.min(HEAT_STRETCH_MAX, Math.max(HEAT_STRETCH_MIN, stretch));
+}
 
 /** Clamp a raw opacity to the hard cap (never trust a persisted value). */
 export function clampHeatOpacity(opacity: number): number {
@@ -269,31 +303,85 @@ export function heatPercentile(values: ArrayLike<number>, percentile: number): n
 }
 
 /**
- * Map raw cells to 0–1 against the percentile, optionally through log1p so a
- * handful of enormous bars stop flattening everything else to nothing.
+ * Map raw cells to 0–1 against the percentile, optionally through log1p (so a
+ * handful of enormous bars stop flattening everything else to nothing) and then
+ * through `stretch` (a gamma), which is what keeps the top steps from swallowing
+ * the whole visible range.
  */
 export function normalizeHeat(
   values: ArrayLike<number>,
   percentile: number,
   log: boolean,
+  stretch = 1,
 ): Float32Array {
   const out = new Float32Array(values.length);
   const capRaw = heatPercentile(values, percentile);
   if (!(capRaw > 0)) return out;
   const cap = log ? Math.log1p(capRaw) : capRaw;
   if (!(cap > 0)) return out;
+  const gamma = clampHeatStretch(stretch);
   for (let i = 0; i < values.length; i += 1) {
     const value = values[i];
     if (!Number.isFinite(value) || value <= 0) continue;
     const scaled = log ? Math.log1p(value) : value;
-    out[i] = Math.min(1, scaled / cap);
+    const linear = Math.min(1, scaled / cap);
+    out[i] = gamma === 1 ? linear : linear ** gamma;
   }
   return out;
 }
 
-/** Paint alpha (0–1) for a normalised cell, after the caps are applied. */
+/** The ramp step a normalised value falls in, or -1 for an empty cell. */
+export function heatStepIndex(normalized: number, steps = HEAT_RAMP_STEPS): number {
+  const n = Math.max(1, Math.trunc(steps));
+  if (!Number.isFinite(normalized) || normalized <= 0) return -1;
+  return Math.min(n - 1, Math.floor(normalized * n));
+}
+
+/**
+ * Paint alpha (0–1) for a normalised cell: the step's ladder alpha, scaled by
+ * the intensity control and hard-capped at {@link HEAT_OPACITY_CAP}. Discrete
+ * per step on purpose — five visibly different opacities read as five bands,
+ * where a continuous alpha curve collapsed into “everything looks the same”.
+ */
+export function heatPaintAlpha(
+  normalized: number,
+  intensity: number,
+  opacity: number,
+  steps = HEAT_RAMP_STEPS,
+): number {
+  const step = heatStepIndex(normalized, steps);
+  if (step < 0) return 0;
+  const n = Math.max(1, Math.trunc(steps));
+  const t = n === 1 ? 1 : step / (n - 1);
+  const ceiling = Math.min(HEAT_OPACITY_CAP, clampHeatOpacity(opacity));
+  const strength = clampHeatIntensity(intensity) / 100;
+  return Math.min(
+    HEAT_OPACITY_CAP / 100,
+    (ceiling / 100) * (HEAT_STEP_ALPHA_FLOOR + (1 - HEAT_STEP_ALPHA_FLOOR) * t) * strength,
+  );
+}
+
+/** The old continuous formula, kept for the cap contract tests. */
 export function heatCellAlpha(normalized: number, intensity: number, opacity: number): number {
   const strength = (clampHeatIntensity(intensity) / 100) * (clampHeatOpacity(opacity) / 100);
   if (!Number.isFinite(normalized) || normalized <= 0) return 0;
   return Math.min(HEAT_OPACITY_CAP / 100, normalized * strength);
+}
+
+/** Compact volume label for the legend and the hover tooltip (1200 → 1.2K). */
+export function formatHeatVolume(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  const units: Array<[number, string]> = [
+    [1e9, "B"],
+    [1e6, "M"],
+    [1e3, "K"],
+  ];
+  for (const [size, suffix] of units) {
+    if (value >= size) {
+      const scaled = value / size;
+      const text = scaled >= 100 ? scaled.toFixed(0) : scaled.toFixed(scaled >= 10 ? 1 : 2);
+      return `${text.replace(/\.0+$/, "").replace(/(\.\d)0$/, "$1")}${suffix}`;
+    }
+  }
+  return value >= 10 ? value.toFixed(0) : value.toFixed(1).replace(/\.0$/, "");
 }

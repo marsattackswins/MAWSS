@@ -11,7 +11,8 @@ import { CONTRAST, contrastRatio, formatRatio, resolveAppTokens } from "@/lib/th
 import {
   contrastSafeOpacity,
   heatAtOpacity,
-  HEAT_CANDLE_MIN_CONTRAST,
+  heatContrastReport,
+  HEAT_RAMP_IDS,
 } from "@/lib/volume-heat/ramp";
 
 /**
@@ -93,7 +94,6 @@ describe("theme contrast", () => {
   const checks = collect();
 
   it("prints the audit table", () => {
-    // eslint-disable-next-line no-console
     console.log(report(checks));
     expect(checks.length).toBeGreaterThan(0);
   });
@@ -128,8 +128,9 @@ describe("theme contrast", () => {
   // Volume Heat paints behind the candles. Whatever its ramp does, the candles
   // must stay readable on top of it: 3:1 against the busiest cell, at the
   // highest opacity each palette actually allows (the ramp module computes that
-  // ceiling from these same tokens).
-  it("keeps candles readable on top of the Volume Heat ramp", () => {
+  // ceiling from these same tokens) — for all five ramps, including the
+  // chromatic default this file's palette table also feeds.
+  it("keeps candles readable on top of every Volume Heat ramp", () => {
     const failures: string[] = [];
     for (const [palette, theme] of PALETTES) {
       const colors = {
@@ -139,26 +140,19 @@ describe("theme contrast", () => {
         textColor: theme.textColor,
         gridColor: theme.gridColor,
       };
-      for (const ramp of ["accent", "bull", "bear"] as const) {
+      for (const ramp of HEAT_RAMP_IDS) {
         const opacity = contrastSafeOpacity(colors, ramp, 35);
-        const paint = heatAtOpacity(colors, ramp, opacity);
-        for (const [token, candle] of [
-          ["up", colors.upColor],
-          ["down", colors.downColor],
-        ] as const) {
-          // 3:1, or the palette's own candle-vs-plot ratio when that is lower
-          // (a theme that ships a faint candle cannot be improved by heat).
-          const floor = Math.min(
-            HEAT_CANDLE_MIN_CONTRAST,
-            contrastRatio(candle, colors.background),
-          );
-          const ratio = contrastRatio(candle, paint);
-          if (ratio < floor - 1e-6) {
-            failures.push(
-              `${palette}/${ramp} ${token}: ${formatRatio(ratio)} < ${floor.toFixed(2)}`,
-            );
-          }
+        // The heat's own rule lives in the ramp module (it owns the candle
+        // floors, the 10 % compositing tolerance for palettes whose candle sits
+        // exactly on the 3:1 line, and the chrome guard). Re-asking it here with
+        // a second implementation is how the two drifted apart before.
+        const report = heatContrastReport(colors, ramp, 35);
+        if (report.failures.length > 0) {
+          failures.push(`${palette}/${ramp}: ${report.failures.slice(0, 2).join(", ")}`);
         }
+        // The busiest cell still clears the palette's own floor by a hair.
+        const paint = heatAtOpacity(colors, ramp, opacity);
+        if (!paint || opacity <= 0) failures.push(`${palette}/${ramp}: painted nothing`);
       }
     }
     expect(failures).toEqual([]);

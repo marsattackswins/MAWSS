@@ -1,27 +1,42 @@
 import {
   buildHeatGrid,
   clampHeatOpacity,
+  clampHeatStretch,
   distributeBarVolume,
+  formatHeatVolume,
   HEAT_DEFAULTS,
   HEAT_OPACITY_CAP,
+  HEAT_RAMP_STEPS,
+  HEAT_STEP_ALPHA_FLOOR,
   heatCellAlpha,
+  heatPaintAlpha,
   heatPercentile,
   heatRowEdges,
   heatRowForPrice,
+  heatStepIndex,
   normalizeHeat,
   type HeatBar,
+  type HeatRampId,
 } from "@/lib/volume-heat/model";
 import { heatContentKey, heatPaintFrame, planHeatPaint } from "@/lib/volume-heat/cache";
 import {
   contrastSafeOpacity,
-  HEAT_CANDLE_MIN_CONTRAST,
   heatAtOpacity,
+  heatContrastReport,
+  heatPaintSteps,
   heatRampStops,
+  HEAT_CANDLE_MIN_CONTRAST,
+  HEAT_RAMP_IDS,
+  isDarkSurface,
+  MIN_HEAT_CEILING,
   mixColor,
   parseColor,
-  rampSeed,
   toHex,
+  type ThemeColors,
 } from "@/lib/volume-heat/ramp";
+import { deltaEHex, deltaE2000, srgbToLab } from "@/lib/volume-heat/perceptual";
+import { heatLegendModel } from "@/lib/volume-heat/legend";
+import { heatHoverFromGrid, heatHoverLines, formatHeatPrice } from "@/lib/volume-heat/hover";
 import { contrastRatio } from "@/lib/theme-contrast";
 import {
   BLACK_THEME,
@@ -32,11 +47,17 @@ import {
 } from "../../lib/charting/core/theme";
 
 /**
- * Volume Heat maths and cache.
+ * Volume Heat maths, ramp and cache.
  *
- * The one promise the approximation must keep: heat is fuzzy about WHERE volume
- * happened (a candle is one aggregate), never about HOW MUCH — the cells of a
- * bar sum to that bar's volume exactly.
+ * The promises pinned here:
+ *  1. heat is fuzzy about WHERE volume happened (a candle is one aggregate),
+ *     never about HOW MUCH — the cells of a bar sum to that bar's volume;
+ *  2. the ramp is legible: five steps, CIEDE2000-separated, chromatic, and every
+ *     palette actually draws something (the first version drew NOTHING in gruvbox
+ *     and light — its contrast guard returned 0 % alpha there);
+ *  3. candles and chrome survive the overlay at the palette's own ceiling;
+ *  4. normalisation spreads the data: no more than 30 % of non-empty cells in the
+ *     top three steps of a realistic day of volume.
  */
 
 function bar(over: Partial<HeatBar> = {}): HeatBar {
@@ -65,7 +86,7 @@ const PALETTES: Array<[string, typeof DARK_THEME]> = [
   ["light", LIGHT_THEME],
 ];
 
-function themeOf(theme: typeof DARK_THEME) {
+function themeOf(theme: typeof DARK_THEME): ThemeColors {
   return {
     background: theme.background,
     upColor: theme.upColor,
@@ -74,6 +95,49 @@ function themeOf(theme: typeof DARK_THEME) {
     gridColor: theme.gridColor,
   };
 }
+
+/** Deterministic PRNG so the "realistic data" fixture is the same every run. */
+function mulberry(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state |= 0;
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function gauss(rnd: () => number): number {
+  return Math.sqrt(-2 * Math.log(rnd() || 1e-9)) * Math.cos(2 * Math.PI * rnd());
+}
+
+/**
+ * A day of 1m BTC volume — the shape the diagnosis asked for: a trend, quiet
+ * bars, occasional spikes, lognormal body. Recorded-shape, not live: the suite
+ * never touches the network.
+ */
+function realisticBars(count = 360, seed = 7): HeatBar[] {
+  const rnd = mulberry(seed);
+  const bars: HeatBar[] = [];
+  let price = 63_800;
+  for (let i = 0; i < count; i += 1) {
+    const trend = (i / count) * 900;
+    const open = price;
+    const close = open + gauss(rnd) * 22 + trend / count;
+    const high = Math.max(open, close) + Math.abs(gauss(rnd)) * 18;
+    const low = Math.min(open, close) - Math.abs(gauss(rnd)) * 18;
+    const spike = rnd() < 0.02 ? 6 + rnd() * 8 : 1;
+    const volume = Math.exp(4.6 + gauss(rnd) * 0.55) * spike;
+    bars.push({ time: i, open, high, low, close, volume });
+    price = close;
+  }
+  return bars;
+}
+
+const REAL = realisticBars();
+const REAL_LOW = Math.min(...REAL.map((b) => b.low));
+const REAL_HIGH = Math.max(...REAL.map((b) => b.high));
 
 describe("row edges", () => {
   it("spans the window linearly and multiplicatively", () => {
@@ -86,7 +150,6 @@ describe("row edges", () => {
     const log = heatRowEdges(100, 200, 4, "log");
     expect(log[0]).toBeCloseTo(100);
     expect(log[4]).toBeCloseTo(200);
-    // Geometric steps: each band is the same ratio, not the same price delta.
     const r0 = log[1] / log[0];
     const r3 = log[4] / log[3];
     expect(r0).toBeCloseTo(r3, 6);
@@ -146,7 +209,7 @@ describe("bar distribution", () => {
     const edges = heatRowEdges(90, 110, 20, "linear");
     const cells = distributeBarVolume(bar({ low: 99, high: 101, volume: 10 }), edges, "linear");
     cells.forEach((value, row) => {
-      const inside = edges[row] >= 98.9 && edges[row + 1] <= 101.1;
+      const inside = edges[row]! >= 98.9 && edges[row + 1]! <= 101.1;
       if (!inside) expect(value).toBe(0);
     });
   });
@@ -168,7 +231,7 @@ describe("bar distribution", () => {
       ],
       { mode: "grid", rows: 20, low: 99, high: 110, scale: "linear" },
     );
-    const middle = 10; // ~104.5, between the two bars
+    const middle = 10;
     expect(grid.values[middle]).toBe(0);
     expect(grid.values[grid.rows + middle]).toBe(0);
     expect(sum(grid.values)).toBeCloseTo(30, 6);
@@ -183,13 +246,7 @@ describe("grid modes", () => {
   ];
 
   it("price mode sums the visible range by price", () => {
-    const grid = buildHeatGrid(bars, {
-      mode: "price",
-      rows: 32,
-      low: 97,
-      high: 106,
-      scale: "linear",
-    });
+    const grid = buildHeatGrid(bars, { mode: "price", rows: 32, low: 97, high: 106, scale: "linear" });
     expect(grid.cols).toBe(1);
     expect(sum(grid.values)).toBeCloseTo(60, 6);
     expect(grid.columnTotals[0]).toBeCloseTo(60, 6);
@@ -202,13 +259,7 @@ describe("grid modes", () => {
   });
 
   it("grid mode keeps one column per bar", () => {
-    const grid = buildHeatGrid(bars, {
-      mode: "grid",
-      rows: 16,
-      low: 97,
-      high: 106,
-      scale: "linear",
-    });
+    const grid = buildHeatGrid(bars, { mode: "grid", rows: 16, low: 97, high: 106, scale: "linear" });
     expect(grid.cols).toBe(3);
     expect(grid.values).toHaveLength(3 * 16);
     expect(sum(grid.values)).toBeCloseTo(60, 6);
@@ -228,7 +279,7 @@ describe("normalisation", () => {
     const values = [1, 2, 2, 2, 2, 2, 2, 2, 2, 100];
     const normalized = normalizeHeat(values, 50, false);
     expect(normalized[0]).toBeCloseTo(0.5);
-    expect(normalized[9]).toBe(1); // the outlier is clamped, not extrapolated
+    expect(normalized[9]).toBe(1);
     expect(normalized[1]).toBeCloseTo(1);
   });
 
@@ -245,11 +296,65 @@ describe("normalisation", () => {
     expect([...normalizeHeat([0, 0, 0], 95, false)]).toEqual([0, 0, 0]);
   });
 
+  it("spreads the visible range with the default stretch", () => {
+    const values = Array.from({ length: 100 }, (_, i) => i + 1);
+    const linear = normalizeHeat(values, 95, false, 1);
+    const stretched = normalizeHeat(values, 95, false, HEAT_DEFAULTS.stretch);
+    const mid = 50;
+    expect(stretched[mid]!).toBeLessThan(linear[mid]!);
+    expect(stretched[99]).toBeCloseTo(1);
+    expect(clampHeatStretch(0.1)).toBe(0.6);
+    expect(clampHeatStretch(99)).toBe(2.5);
+    expect(clampHeatStretch(Number.NaN)).toBe(HEAT_DEFAULTS.stretch);
+  });
+
+  it("keeps no more than 30% of realistic cells in the top three steps", () => {
+    const shares: string[] = [];
+    for (const mode of ["grid", "price", "bar"] as const) {
+      const grid = buildHeatGrid(REAL, {
+        mode,
+        rows: 96,
+        low: REAL_LOW,
+        high: REAL_HIGH,
+        scale: "linear",
+      });
+      const values = mode === "bar" ? grid.columnTotals : grid.values;
+      const normalized = normalizeHeat(values, 95, false, HEAT_DEFAULTS.stretch);
+      let top = 0;
+      let nonEmpty = 0;
+      for (let i = 0; i < normalized.length; i += 1) {
+        const step = heatStepIndex(normalized[i]!, HEAT_RAMP_STEPS);
+        if (step < 0) continue;
+        nonEmpty += 1;
+        if (step >= HEAT_RAMP_STEPS - 3) top += 1;
+      }
+      const share = top / Math.max(1, nonEmpty);
+      shares.push(`${mode} ${(share * 100).toFixed(1)}%`);
+      expect(share).toBeLessThanOrEqual(0.3);
+    }
+    expect(shares).toHaveLength(3);
+  });
+
   it("caps the paint alpha no matter what was persisted", () => {
     expect(heatCellAlpha(1, 100, 100)).toBeCloseTo(HEAT_OPACITY_CAP / 100);
     expect(clampHeatOpacity(90)).toBe(HEAT_OPACITY_CAP);
     expect(clampHeatOpacity(-5)).toBe(0);
     expect(clampHeatOpacity(Number.NaN)).toBe(HEAT_DEFAULTS.opacity);
+  });
+
+  it("paints each step at its own alpha, coldest first", () => {
+    const alphas = Array.from({ length: HEAT_RAMP_STEPS }, (_, i) =>
+      heatPaintAlpha((i + 0.5) / HEAT_RAMP_STEPS, 100, 30),
+    );
+    for (let i = 1; i < alphas.length; i += 1) {
+      expect(alphas[i]!).toBeGreaterThan(alphas[i - 1]!);
+    }
+    expect(alphas[0]!).toBeCloseTo((30 / 100) * HEAT_STEP_ALPHA_FLOOR);
+    expect(alphas[alphas.length - 1]!).toBeCloseTo(0.3);
+    // Intensity scales the whole ladder but never past the hard cap.
+    expect(heatPaintAlpha(1, 50, 35)).toBeCloseTo(0.175);
+    expect(heatPaintAlpha(1, 100, 100)).toBeLessThanOrEqual(HEAT_OPACITY_CAP / 100 + 1e-9);
+    expect(heatPaintAlpha(0, 100, 30)).toBe(0);
   });
 });
 
@@ -259,10 +364,11 @@ describe("bitmap cache", () => {
     timeframe: "1m",
     mode: "grid",
     scale: "linear",
-    ramp: "accent",
+    ramp: "sequential",
     intensity: 100,
-    opacity: 22,
+    opacity: 30,
     percentile: 95,
+    stretch: 1.8,
     cellSize: 0,
     rows: 40,
     fromBar: 100,
@@ -305,53 +411,253 @@ describe("bitmap cache", () => {
   it("keys on everything that changes the pixels", () => {
     const a = heatContentKey(base);
     expect(heatContentKey({ ...base, percentile: 90 })).not.toBe(a);
+    expect(heatContentKey({ ...base, stretch: 1.2 })).not.toBe(a);
+    expect(heatContentKey({ ...base, ramp: "colorblind" })).not.toBe(a);
     expect(heatContentKey({ ...base, fromBar: 101 })).not.toBe(a);
     expect(heatContentKey({ ...base, width: 801 })).not.toBe(a);
     expect(heatContentKey({ ...base, pitch: 8.4 })).not.toBe(heatContentKey({ ...base, pitch: 8.1 }));
   });
 });
 
-describe("ramp", () => {
-  it("steps one hue from the background to the seed", () => {
-    const theme = themeOf(DARK_THEME);
-    const stops = heatRampStops(theme, "accent", 6);
-    expect(stops).toHaveLength(6);
-    expect(stops[stops.length - 1]).toBe(toHex(parseColor(rampSeed(theme, "accent"))!));
-    expect(stops[0]).not.toBe(stops[5]);
-    // Every stop is a mix of the same two endpoints: no hue jumps.
-    expect(stops[2]).toBe(mixColor(theme.background, rampSeed(theme, "accent"), 3 / 6));
+describe("perceptual colour", () => {
+  it("matches the published CIEDE2000 reference pair", () => {
+    // Sharma, Wu & Dalal (2005) test data, pair 1.
+    expect(deltaE2000({ L: 50, a: 2.6772, b: -79.7751 }, { L: 50, a: 0, b: -82.7485 })).toBeCloseTo(
+      2.0425,
+      3,
+    );
   });
 
-  it("never drops a candle below 3:1, or below its own bare-chart contrast", () => {
+  it("measures lightness and chroma of the palette surfaces", () => {
+    expect(srgbToLab("#ffffff")?.L).toBeCloseTo(100, 1);
+    expect(srgbToLab("#000000")?.L).toBeCloseTo(0, 1);
+    expect(isDarkSurface(LIGHT_THEME.background)).toBe(false);
+    expect(isDarkSurface(DARK_THEME.background)).toBe(true);
+  });
+});
+
+describe("ramp", () => {
+  it("walks one hue path from the background to a chromatic hot end", () => {
+    const theme = themeOf(DARK_THEME);
+    const stops = heatRampStops(theme, "sequential", HEAT_RAMP_STEPS);
+    expect(stops).toHaveLength(HEAT_RAMP_STEPS);
+    // Every stop is a real colour and the ends differ.
+    for (const stop of stops) expect(parseColor(stop)).not.toBeNull();
+    expect(stops[0]).not.toBe(stops[stops.length - 1]);
+    expect(toHex(parseColor(stops[0]!)!)).toBe(stops[0]);
+    expect(mixColor(stops[0]!, stops[0]!, 1)).toBe(stops[0]);
+  });
+
+  it("keeps every ramp ordered and distinguishable in every palette", () => {
     const failures: string[] = [];
     for (const [name, palette] of PALETTES) {
       const theme = themeOf(palette);
-      for (const ramp of ["accent", "bull", "bear"] as const) {
-        const opacity = contrastSafeOpacity(theme, ramp, HEAT_OPACITY_CAP);
-        const paint = heatAtOpacity(theme, ramp, opacity);
-        for (const [token, candle] of [
-          ["up", theme.upColor],
-          ["down", theme.downColor],
-        ] as const) {
-          const floor = Math.min(
-            HEAT_CANDLE_MIN_CONTRAST,
-            contrastRatio(candle, theme.background),
-          );
-          const ratio = contrastRatio(candle, paint);
-          if (ratio < floor - 1e-6) failures.push(`${name}/${ramp} ${token} ${ratio.toFixed(2)}`);
+      for (const ramp of HEAT_RAMP_IDS) {
+        const stops = heatRampStops(theme, ramp, HEAT_RAMP_STEPS);
+        const ends = deltaEHex(stops[0]!, stops[stops.length - 1]!);
+        if (ends < 40) failures.push(`${name}/${ramp} ends ΔE ${ends.toFixed(1)} < 40`);
+        const pairs = stops.slice(1).map((stop, i) => [stops[i]!, stop] as const);
+        pairs.forEach(([a, b], i) => {
+          const delta = deltaEHex(a, b);
+          if (delta < 6) failures.push(`${name}/${ramp} step ${i}→${i + 1} ΔE ${delta.toFixed(1)} < 6`);
+        });
+        // No step may be a grey: the whole point of this fix.
+        const chroma = stops.map((stop) => {
+          const lab = srgbToLab(stop);
+          return lab ? Math.hypot(lab.a, lab.b) : 0;
+        });
+        if (Math.max(...chroma) < 20) failures.push(`${name}/${ramp} max chroma ${Math.max(...chroma).toFixed(1)}`);
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it("never loses a candle to the heat in any palette or ramp", () => {
+    const failures: string[] = [];
+    for (const [name, theme] of PALETTES) {
+      for (const ramp of HEAT_RAMP_IDS) {
+        const report = heatContrastReport(themeOf(theme), ramp, HEAT_OPACITY_CAP);
+        if (report.failures.length > 0) {
+          failures.push(`${name}/${ramp}: ${report.failures.slice(0, 3).join(", ")}`);
         }
       }
     }
     expect(failures).toEqual([]);
   });
 
-  it("never exceeds the hard opacity cap", () => {
-    for (const [, palette] of PALETTES) {
-      for (const ramp of ["accent", "bull", "bear"] as const) {
-        expect(contrastSafeOpacity(themeOf(palette), ramp, HEAT_OPACITY_CAP)).toBeLessThanOrEqual(
-          HEAT_OPACITY_CAP,
-        );
+  it("draws something in every palette (the first version drew nothing in gruvbox and light)", () => {
+    for (const [name, palette] of PALETTES) {
+      for (const ramp of HEAT_RAMP_IDS) {
+        const ceiling = contrastSafeOpacity(themeOf(palette), ramp, HEAT_DEFAULTS.opacity);
+        expect({ name, ramp, ceiling }).toEqual({
+          name,
+          ramp,
+          ceiling: expect.any(Number),
+        });
+        expect(ceiling).toBeGreaterThanOrEqual(MIN_HEAT_CEILING);
+        expect(ceiling).toBeLessThanOrEqual(HEAT_OPACITY_CAP);
       }
+    }
+  });
+
+  it("keeps the painted steps apart as they are actually composited", () => {
+    const theme = themeOf(DARK_THEME);
+    const paints = heatPaintSteps(theme, "sequential", 30, HEAT_RAMP_STEPS);
+    expect(paints).toHaveLength(HEAT_RAMP_STEPS);
+    // Five distinct pixels, each cool-to-warm step visibly different.
+    expect(new Set(paints).size).toBe(HEAT_RAMP_STEPS);
+    for (let i = 1; i < paints.length; i += 1) {
+      expect(deltaEHex(paints[i - 1]!, paints[i]!)).toBeGreaterThan(2);
+    }
+    // The hot end is the busiest cell the legend advertises.
+    expect(heatAtOpacity(theme, "sequential", 30)).toBe(paints[paints.length - 1]);
+  });
+
+  it("keeps the chart chrome readable above the overlay", () => {
+    for (const [name, palette] of PALETTES) {
+      const theme = themeOf(palette);
+      const report = heatContrastReport(theme, "sequential", HEAT_DEFAULTS.opacity);
+      expect({ name, worstChrome: report.worstChrome }).toEqual({
+        name,
+        worstChrome: expect.any(Number),
+      });
+      expect(report.worstChrome).toBeGreaterThanOrEqual(1.2);
+    }
+  });
+
+  it("holds candles at 3:1 wherever the palette allows it", () => {
+    const theme = themeOf(BLACK_THEME);
+    const ceiling = contrastSafeOpacity(theme, "sequential", 30);
+    const paints = heatPaintSteps(theme, "sequential", ceiling, HEAT_RAMP_STEPS);
+    for (const paint of paints) {
+      expect(contrastRatio(theme.upColor, paint)).toBeGreaterThanOrEqual(
+        HEAT_CANDLE_MIN_CONTRAST - 0.05,
+      );
+      expect(contrastRatio(theme.downColor, paint)).toBeGreaterThanOrEqual(
+        HEAT_CANDLE_MIN_CONTRAST - 0.05,
+      );
+    }
+  });
+});
+
+describe("legend", () => {
+  const theme = themeOf(DARK_THEME);
+
+  it("shows the same ramp, with the volume at both ends", () => {
+    const legend = heatLegendModel({
+      theme,
+      ramp: "sequential",
+      opacity: 30,
+      minCell: 17,
+      capCell: 1960,
+      percentile: 95,
+      logScale: false,
+    });
+    expect(legend.steps).toHaveLength(HEAT_RAMP_STEPS);
+    expect(legend.steps.map((step) => step.color)).toEqual(
+      heatPaintSteps(theme, "sequential", 30, HEAT_RAMP_STEPS),
+    );
+    expect(legend.low).toBe("17");
+    expect(legend.high).toBe("1.96K");
+    expect(legend.note).toBe("approximation from candle volume");
+    expect(legend.clip).toBe("1.96K = p95");
+  });
+
+  it("reads numerically, without relying on colour", () => {
+    expect(formatHeatVolume(0)).toBe("0");
+    expect(formatHeatVolume(9.4)).toBe("9.4");
+    expect(formatHeatVolume(1234)).toBe("1.23K");
+    expect(formatHeatVolume(12_400)).toBe("12.4K");
+    expect(formatHeatVolume(2_500_000)).toBe("2.5M");
+    expect(formatHeatVolume(3.2e9)).toBe("3.2B");
+  });
+
+  it("has no clip line at a full percentile", () => {
+    const legend = heatLegendModel({
+      theme,
+      ramp: "accent",
+      opacity: 20,
+      minCell: 1,
+      capCell: 100,
+      percentile: 100,
+      logScale: false,
+    });
+    expect(legend.clip).toBeNull();
+  });
+});
+
+describe("hover readout", () => {
+  const bars = [
+    bar({ low: 100, high: 104, volume: 1000 }),
+    bar({ low: 98, high: 102, volume: 500 }),
+  ];
+  const grid = buildHeatGrid(bars, { mode: "grid", rows: 8, low: 98, high: 104, scale: "linear" });
+
+  it("reads the cell under the cursor from the painted grid", () => {
+    const row = heatRowForPrice(101, grid.rowEdges);
+    const expected = distributeBarVolume(bars[0]!, grid.rowEdges, "linear")[row]!;
+    const hover = heatHoverFromGrid({ grid, barIndex: 0, firstBar: 0, price: 101 });
+    expect(hover).not.toBeNull();
+    expect(hover!.value).toBeCloseTo(expected, 6);
+    expect(hover!.barTotal).toBeCloseTo(1000, 6);
+    expect(hover!.rowLow).toBe(grid.rowEdges[row]);
+    expect(hover!.rowHigh).toBe(grid.rowEdges[row + 1]);
+  });
+
+  it("returns null outside the painted run", () => {
+    expect(heatHoverFromGrid({ grid, barIndex: 9, firstBar: 0, price: 101 })).toBeNull();
+  });
+
+  it("labels the estimate as an approximation from candle volume", () => {
+    const hover = heatHoverFromGrid({ grid, barIndex: 0, firstBar: 0, price: 101 })!;
+    const lines = heatHoverLines(hover);
+    expect(lines[0]).toContain("≈");
+    expect(lines.join(" ")).toContain("approximation from candle volume");
+    expect(lines[1]).toMatch(/% of the bar/);
+  });
+
+  it("formats prices with thousands separators", () => {
+    expect(formatHeatPrice(64231.5)).toBe("64,231.5");
+    expect(formatHeatPrice(9.4567)).toBe("9.46");
+  });
+
+  it("works for price and bar modes too", () => {
+    const price = buildHeatGrid(bars, {
+      mode: "price",
+      rows: 8,
+      low: 98,
+      high: 104,
+      scale: "linear",
+    });
+    const priceHover = heatHoverFromGrid({ grid: price, barIndex: 1, firstBar: 0, price: 101 })!;
+    expect(priceHover.mode).toBe("price");
+    expect(priceHover.value).toBeGreaterThan(0);
+    expect(heatHoverLines(priceHover)[1]).toContain("visible range");
+
+    const barMode = buildHeatGrid(bars, {
+      mode: "bar",
+      rows: 1,
+      low: 0,
+      high: 1,
+      scale: "linear",
+    });
+    const barHover = heatHoverFromGrid({ grid: barMode, barIndex: 1, firstBar: 0, price: 101 })!;
+    expect(barHover.value).toBeCloseTo(500, 6);
+    expect(heatHoverLines(barHover)[0]).toContain("this bar");
+  });
+});
+
+describe("defaults", () => {
+  it("ships a chromatic ramp and a legible ceiling", () => {
+    expect(HEAT_DEFAULTS.ramp).toBe("sequential");
+    expect(HEAT_DEFAULTS.opacity).toBeGreaterThan(20);
+    expect(HEAT_DEFAULTS.opacity).toBeLessThanOrEqual(HEAT_OPACITY_CAP);
+    expect(HEAT_DEFAULTS.stretch).toBeGreaterThan(1);
+    expect(HEAT_RAMP_IDS).toEqual(["sequential", "accent", "bull", "bear", "colorblind"]);
+    const themes: ThemeColors[] = PALETTES.map(([, palette]) => themeOf(palette));
+    for (const theme of themes) {
+      const ramp = HEAT_DEFAULTS.ramp as HeatRampId;
+      expect(heatPaintSteps(theme, ramp, 30, HEAT_RAMP_STEPS)).toHaveLength(HEAT_RAMP_STEPS);
     }
   });
 });

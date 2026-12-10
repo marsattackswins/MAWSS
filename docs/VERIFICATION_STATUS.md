@@ -96,51 +96,152 @@ against the real market:
 7. Close the panel and confirm no `/market/ws` socket stays open (DevTools
    \u2192 Network \u2192 WS) and that no new sockets appear while it is closed.
 
-## Volume Heat (fakes only)
+## Volume Heat
 
 Volume Heat is a built-in chart indicator (`lib/volume-heat`, listed as
 "Volume Heat" in the existing indicator picker). It draws from the candles the
 chart already holds — **no request of any kind is made for it** — and it is an
 approximation by construction: Binance publishes one volume per bar, so the bar's
 volume is spread uniformly across its high–low range. Every cell is therefore an
-estimate, and the UI says so in the legend title and the settings tooltip.
+estimate; the on-chart legend and the hover tooltip both say
+"approximation from candle volume", and so does the settings tooltip.
 
-Verified against fakes only:
+### Legibility contract (what the ramp promises)
 
+The ramp is a chromatic, perceptually ordered walk — **Sequential** (deep
+blue-violet → blue → teal → amber → red) by default, plus single-hue **Accent**,
+the candle-hue **Bull**/**Bear** ramps, and a monotone-lightness **Colorblind**
+blue→yellow walk. Five discrete steps, each painted as an opaque cell colour:
+cold cells sit close to the plot surface, the busiest cells are pushed further
+toward the ramp's hot end and sit on a progressively darker base (dark palettes
+only). The measurement:
+
+- opaque ramp stops: adjacent steps ≥ ΔE2000 6 apart, the two ends ≥ ΔE2000 40
+apart, every ramp chromatic (max chroma ≥ 20) — all five palettes, all five
+ramps;
+- as composited at the palette's ceiling: both candle colours keep 3:1 (or the
+palette's own bare ratio, less 10 % for the two palettes whose candle sits
+exactly on the 3:1 line: light's teal, gruvbox's sienna), and the chart chrome
+(crosshair, last-price line) keeps what it had on the bare plot less 10 %;
+- the ceiling is `min(35 %, whatever the palette allows)`. It is never 0 — the
+first version returned 0 % in gruvbox and light, so those two palettes drew
+nothing at all;
+- normalisation: percentile clip (95 %) plus a **Stretch** gamma (default 180 %)
+so no more than 30 % of non-empty cells land in the top three steps of a
+realistic day of 1m volume.
+
+The white palette is the one place where the physics is tight: its teal candle
+is 3.0:1 on white, so any meaningful tint costs that ratio, and its dark
+text/crosshair pulls the other way. The ramp there paints at a low ceiling —
+visible as a tint, deliberately faint. That is a palette limit, not a rendering
+bug.
+
+### Verified
+
+- browser pass (real Chromium, disposable server on 3001, stubbed klines with
+quiet bars, spikes and a day-long trend): adding Volume Heat from the picker
+paints 42 368 non-transparent pixels on `canvas[data-layer="ext-volume-heat"]`
+in grid mode (36 945 bar, 632 772 price), the layer canvas sits **under** the
+data canvas, the legend shows numeric ends plus the approximation caption and
+hovering a cell opens the tooltip with `≈` volume and the caption. The committed
+spec asserting the same numbers is `e2e/volume-heat.spec.ts`; it could not be
+executed in this environment because `playwright.config.ts` refuses to reuse an
+occupied port 3000 (the operator's dev server), so the pass above was made by a
+throwaway script against the same disposable bootstrap. It is not committed and
+not a substitute for the suite;
+- layer stacking: a native indicator that paints through a `below-data` SDK
+layer is mounted with the bottom z key (`NativeRenderer.mountIndicator`), so the
+heat canvas paints behind the candles instead of over them — before the fix the
+canvas landed after the data canvas and price heat hid every candle;
 - distribution maths (cells of a bar sum to that bar's volume; zero-range bars;
-huge wicks; gaps; linear and log windows), percentile normalisation, the
-bitmap-cache decision (reuse on a whole-pixel pan, recompute on zoom/new
-bar/settings/rescale) — `tests/unit/volume-heat.test.ts`;
-- the candle-contrast rule (candles stay at least 3:1 against the busiest cell,
-or at their own bare-chart ratio where the palette ships a fainter candle) in
-all five palettes and all three ramps — `tests/unit/theme-contrast.test.ts`;
-- the layer paints below the candles, uses no pointer events of its own, and
-stops painting when the indicator is removed — exercised through the renderer
-layer seam in the e2e run below.
+huge wicks; gaps; linear and log windows), percentile normalisation + stretch
+spread, the bitmap-cache decision (reuse on a whole-pixel pan, recompute on
+zoom/new bar/settings/rescale), the ramp/contrast contract above, the legend
+model and the hover readout — `tests/unit/volume-heat.test.ts`;
+- the palette-level candle rule across every ramp — `tests/unit/theme-contrast.test.ts`.
 
-Not verified: no comparison of the heat against a real tape has been made. The
-approximation cannot be "correct" — only consistent with candle volume.
+### Still only unit/fakes
+
+- no comparison of the heat against a real tape has been made; the approximation
+cannot be "correct", only consistent with candle volume;
+- price heat is a volume-at-price profile painted across the full plot width, so
+it necessarily covers the plot background (the candles, and their candle-colour
+contrast, still hold because the layer sits behind the data canvas);
+- no OFF-vs-ON frame-time comparison could be made: `scripts/perf-pan.mjs`
+refuses to run while port 3000 is occupied (the origin-keyed workspace state is
+the reason the harness pins the port), and the operator's dev server holds it;
+- the per-palette screenshots are a manual check (see the heat legibility report),
+not an assertion: the e2e run proves pixels and labels, not that a human finds
+every palette pleasant.
 
 ## Volume Heat live check
 
-1. Open a chart on `BTCUSDT.P` 1m and add **Volume Heat** from the indicators
-library.
-2. The legend title must read `Volume Heat — approximation from candle volume`.
-3. Compare one busy 1m bar with Binance's website → Futures → `BTCUSDT` →
-**Chart**: the heat column for that bar must span exactly the bar's own
-high–low range, densest where the bar spent its time only if you accept the
-uniform-spread assumption (it is uniform by design, so the column reads evenly).
-4. Switch to Price heat and confirm the bands sit where the range traded most;
-switch to Bar heat and confirm the brightest bars are the highest-volume bars
-of the visible range.
-5. Pan: the heat must move with the candles and stay aligned (no drift). Zoom:
-the grid must re-cell rather than stretch.
-6. Set opacity to 35% and confirm candles, the last-price line, the crosshair
-and any drawing stay readable; the settings cap at 35% deliberately.
+1. Open a chart and add **Volume Heat** from the indicators library.
+2. The on-chart legend must read `Vol heat · approximation from candle volume`
+with the ramp's cold and hot volume values at its ends.
+3. Compare one busy bar with the exchange chart: the heat column for that bar
+spans exactly the bar's own high–low range, evenly (uniform spread by design).
+4. Switch to Price heat (bands sized by volume-at-price) and Bar heat (whole
+bars tinted by their own volume).
+5. Hover any cell: the tooltip names the estimated volume, what it covers (this
+price band and its share of the bar, the whole bar's total, or the bar's volume)
+and repeats the approximation caption.
+6. Pan and zoom: the heat follows the candles with no drift and re-cells on zoom.
+7. Raise opacity to 35 % and confirm candles, the last-price line, the crosshair
+and drawings stay readable — the ramp lowers its own ceiling where a palette
+cannot afford 35 %.
 
-## Order-flow DOM
+## Order-flow DOM ladder (fakes only)
 
-Not built yet — see the `order-flow-dom` feature commit.
+The DOM ladder (`components/orderflow/DomLadderPanel.tsx`, `lib/orderflow/depth.ts`,
+`lib/orderflow/depth-stream.ts`) is a read-only dock panel fed by Binance's
+**partial book depth** stream: `<symbol>@depth20@100ms` on the routed `/public`
+endpoint (levels 5/10/20; speeds 250/500/100 ms). Each message replaces the whole
+top-20 book, so there is no local book and no diff sync. **Top-of-book only** —
+nothing here knows about depth beyond the 20 received levels.
+
+Verified against fakes only:
+
+- normalizer (combined and raw payloads, best-first sorting, zero-quantity levels
+dropped, non-USDT symbols refused), the ordering gate (`u` must be strictly newer
+than the accepted frame), the crossed-book gate (never displayed; the panel reads
+`Resyncing` until a valid frame), the statistics (spread, mid, top-N imbalance,
+per-level cumulative size) — `tests/unit/orderflow-depth.test.ts`;
+- the socket manager's life cycle (open on the first subscriber, close on the
+last, stale after 5 s of silence, backoff reconnect, no write method at all) —
+same suite, fake transport and timers;
+- the disconnected allowlist, extended only for the new `/public` partial-depth
+stream family, with the /market variant, undocumented level counts and
+undocumented speeds still rejected — `tests/unit/disconnected-policy.test.ts`;
+- `e2e/dom-ladder.spec.ts` drives the real dock against the deterministic fake
+depth stream: live rows, the spread and imbalance text, the resyncing state for a
+crossed frame, the explicit stale state, and the socket count falling to zero when
+the dock entry is closed.
+
+Not verified: no real depth socket has been consumed, so the 100 ms cadence, the
+level counts actually returned and the ordering ids are assumed from the docs. A
+diff-synced full book (sequence numbers `U`/`u`/`pu`, local book maintenance) is a
+possible later extension; it is deliberately out of scope for v1.
+
+## Order-flow DOM live check
+
+1. Open the app, dock **DOM ladder**, chart `BTCUSDT.P`.
+2. Compare the first five asks and bids with Binance's website → Futures →
+`BTCUSDT` → **Order book** (choose "Both" / top 20). Prices and sizes should
+match within a second or two; the website is not tick-synchronised, so do not
+expect digit-for-digit equality on a busy market.
+3. The mid must sit between the best bid and best ask; the spread must equal
+best ask − best bid at those same prices.
+4. Hover a level: the tooltip's cumulative size must equal the sum of the sizes
+from the touch down to that level (over the received levels only — this is not a
+full book).
+5. Compare the imbalance with the same 20 levels on the website's order book:
+sign should agree with whichever side is heavier.
+6. Stop the feed (DevTools → Network → WS → close the depth socket, or block the
+host): the panel must read **Stale** within about five seconds and keep the old
+numbers labelled as not live.
+7. Close the dock entry and confirm no `/public/ws` socket stays open (DevTools →
+Network → WS), and that reopening starts a fresh one.
 
 ## Release rule
 
