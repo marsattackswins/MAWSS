@@ -45,15 +45,18 @@ export function useColumnWidths(tableId: string, defaults: number[]) {
 
 export function ColResize({
   onMouseDown,
+  onPointerDown,
   onDoubleClick,
 }: {
-  onMouseDown: (e: MouseEvent<HTMLSpanElement>) => void;
+  onMouseDown?: (e: MouseEvent<HTMLSpanElement>) => void;
+  onPointerDown?: (e: React.PointerEvent<HTMLSpanElement>) => void;
   onDoubleClick?: (e: MouseEvent<HTMLSpanElement>) => void;
 }) {
   return (
     <span
       className="col-resizer"
       onMouseDown={onMouseDown}
+      onPointerDown={onPointerDown}
       onDoubleClick={onDoubleClick}
       onClick={(e) => e.stopPropagation()}
     />

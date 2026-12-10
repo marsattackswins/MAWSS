@@ -88,7 +88,7 @@ export function SettingsModal() {
       role="dialog"
       aria-modal="true"
       aria-label="Keyboard shortcuts"
-      className="fixed z-[70] flex w-[620px] max-h-[calc(100vh-168px)] flex-col overflow-hidden rounded-[8px] bg-[var(--app-elevated)] shadow-[var(--app-shadow-menu)]"
+      className="fixed z-[70] flex w-[620px] max-h-[calc(100vh-168px)] flex-col overflow-hidden rounded-[8px] bg-[var(--app-elevated)] shadow-(--app-shadow-menu)"
       style={
         dragged
           ? { left: pos.x, top: pos.y }

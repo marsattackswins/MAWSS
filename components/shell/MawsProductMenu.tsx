@@ -34,8 +34,8 @@ export function MawsProductMenu() {
     <div className="relative z-[2] shrink-0" ref={menuRef}>
       <button
         type="button"
-        title={`${MAWS_FULL_NAME} — features`}
-        aria-label={`${MAWS_FULL_NAME} — features`}
+        title={MAWS_FULL_NAME}
+        aria-label={MAWS_FULL_NAME}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         onClick={() => setMenuOpen((v) => !v)}
@@ -48,7 +48,9 @@ export function MawsProductMenu() {
             : "text-(--app-muted) hover:text-white"
         }`}
       >
-        <MawsLogo size={18} mono title={MAWS_FULL_NAME} />
+        {/* The button owns the tooltip; suppress the nested SVG title so the browser
+            cannot show a second native tooltip over the Vela-styled one. */}
+        <MawsLogo size={18} mono title="" />
       </button>
 
       {menuOpen && (

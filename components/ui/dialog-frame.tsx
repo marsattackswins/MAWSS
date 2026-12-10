@@ -19,7 +19,7 @@ export const dialogFrame = {
   backdrop: "fixed inset-0 flex items-center justify-center bg-black/60",
   clearBackdrop: "fixed inset-0 flex items-center justify-center bg-transparent",
   panel:
-    "flex max-h-[calc(100vh-64px)] flex-col overflow-hidden rounded-[8px] border border-(--app-border) bg-(--app-elevated) shadow-[var(--app-shadow-dialog)]",
+    "flex max-h-[calc(100vh-64px)] flex-col overflow-hidden rounded-[8px] border border-(--app-border) bg-(--app-elevated) shadow-(--app-shadow-dialog)",
   // Alignment (centre for one-line titles, top for title + subtitle) is the
   // caller's job, so a header can never end up with both in one class list.
   header:

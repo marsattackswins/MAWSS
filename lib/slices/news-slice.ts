@@ -1,4 +1,9 @@
 import type { Store } from "@/lib/store";
+import {
+  CALENDAR_NEWS_DEFAULT_SPLIT,
+  CALENDAR_NEWS_MAX_SPLIT,
+  CALENDAR_NEWS_MIN_SPLIT,
+} from "@/lib/panel-layout";
 
 export type NewsSliceState = {
   /** Calendar (top) share of the News & Calendar dock (0–1). */
@@ -26,7 +31,7 @@ type RootGet = () => Store;
 
 export function createNewsSlice(set: RootSet, get: RootGet): NewsSlice {
   return {
-    calendarNewsSplit: 0.52,
+    calendarNewsSplit: CALENDAR_NEWS_DEFAULT_SPLIT,
     detailsCollapsed: false,
     newsCollapsed: false,
     performanceCollapsed: false,
@@ -34,7 +39,7 @@ export function createNewsSlice(set: RootSet, get: RootGet): NewsSlice {
 
     setCalendarNewsSplit: (ratio) =>
       set({
-        calendarNewsSplit: Math.min(0.78, Math.max(0.22, ratio)),
+        calendarNewsSplit: Math.min(CALENDAR_NEWS_MAX_SPLIT, Math.max(CALENDAR_NEWS_MIN_SPLIT, ratio)),
       }),
     toggleDetailsCollapsed: () =>
       set({ detailsCollapsed: !get().detailsCollapsed }),
@@ -52,6 +57,10 @@ export function normalizeNewsRehydrate(state: Store): void {
     typeof state.calendarNewsSplit !== "number" ||
     !Number.isFinite(state.calendarNewsSplit)
   ) {
-    state.calendarNewsSplit = 0.52;
+    state.calendarNewsSplit = CALENDAR_NEWS_DEFAULT_SPLIT;
   }
+  state.calendarNewsSplit = Math.min(
+    CALENDAR_NEWS_MAX_SPLIT,
+    Math.max(CALENDAR_NEWS_MIN_SPLIT, state.calendarNewsSplit),
+  );
 }

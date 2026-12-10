@@ -324,7 +324,7 @@ function PositionPill({
         }}
       >
         <div
-          className={`flex items-stretch overflow-hidden rounded-[4px] border bg-(--app-panel)/95 text-[11px] leading-none shadow-[var(--app-shadow-menu)] ${
+          className={`flex items-stretch overflow-hidden rounded-[4px] border bg-(--app-panel)/95 text-[11px] leading-none shadow-(--app-shadow-menu) ${
             long ? "border-(--app-up)/60" : "border-(--app-down)/60"
           }`}
         >

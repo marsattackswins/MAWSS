@@ -13,7 +13,7 @@ import { createPortal } from "react-dom";
 
 /** Match settings panel chrome (`settingsUi`). */
 const popoverShell =
-  "overflow-hidden rounded-[8px] border border-(--app-border) bg-(--app-elevated) shadow-[var(--app-shadow-menu)]";
+  "overflow-hidden rounded-[8px] border border-(--app-border) bg-(--app-elevated) shadow-(--app-shadow-menu)";
 const divider = "h-px bg-(--app-hover)";
 const labelClass = "text-[12px] text-(--app-muted)";
 const inputClass =
@@ -315,7 +315,7 @@ function CustomColorEditor({
           onPointerDown={(e) => bindDrag((ev) => pickSv(ev.clientX, ev.clientY), e)}
         >
           <div
-            className="pointer-events-none absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[var(--app-shadow-menu)]"
+            className="pointer-events-none absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-(--app-shadow-menu)"
             style={{ left: `${hsva.s}%`, top: `${100 - hsva.v}%` }}
           />
         </div>
@@ -329,7 +329,7 @@ function CustomColorEditor({
           onPointerDown={(e) => bindDrag((ev) => pickHue(ev.clientY), e)}
         >
           <div
-            className="pointer-events-none absolute left-1/2 h-2.5 w-[18px] -translate-x-1/2 -translate-y-1/2 rounded-[4px] border-2 border-white bg-transparent shadow-[var(--app-shadow-menu)]"
+            className="pointer-events-none absolute left-1/2 h-2.5 w-[18px] -translate-x-1/2 -translate-y-1/2 rounded-[4px] border-2 border-white bg-transparent shadow-(--app-shadow-menu)"
             style={{ top: `${(hsva.h / 360) * 100}%` }}
           />
         </div>

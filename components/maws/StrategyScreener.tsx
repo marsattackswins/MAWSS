@@ -18,11 +18,20 @@ const DEFAULT_COLUMN_WIDTHS = [80, 56]; // [lastWidth, changeWidth]
 
 // ─── digit-flash price ─────────────────────────────────────────────────────
 
-function DigitFlashPrice({ symbol, value }: { symbol: string; value: number }) {
+function DigitFlashPrice({
+  symbol,
+  value,
+  overlay = false,
+}: {
+  symbol: string;
+  value: number;
+  overlay?: boolean;
+}) {
   const formatted = formatPrice(symbol, value);
   const prevFormatted = useRef<string | null>(null);
   const prevValue    = useRef<number | null>(null);
   const flashRef     = useRef<{ text: string; from: number; color: string } | null>(null);
+  const [direction, setDirection] = useState<"up" | "down" | null>(null);
 
   const prevStr = prevFormatted.current;
   const prevNum = prevValue.current;
@@ -36,20 +45,43 @@ function DigitFlashPrice({ symbol, value }: { symbol: string; value: number }) {
         : null;
   }
   useEffect(() => {
+    const previous = prevValue.current;
     prevFormatted.current = formatted;
     prevValue.current     = value;
+    if (previous != null && previous !== value) {
+      setDirection(value > previous ? "up" : "down");
+    }
   }, [formatted, value]);
 
   const flash = flashRef.current?.text === formatted ? flashRef.current : null;
+  const overlayStyle =
+    overlay && direction
+      ? {
+          backgroundColor:
+            direction === "up"
+              ? "color-mix(in srgb, var(--app-up) 18%, transparent)"
+              : "color-mix(in srgb, var(--app-down) 18%, transparent)",
+          transition: "background-color 180ms ease",
+        }
+      : undefined;
+  const overlayClass = overlay && direction
+    ? "absolute inset-x-1 inset-y-[3px] flex items-center justify-end rounded-[3px] px-2"
+    : "inline-flex";
   if (!flash) {
     return (
-      <span className="tabular-nums text-[12px] font-semibold" style={{ color: "var(--app-text)" }}>
+      <span
+        className={`${overlayClass} tabular-nums text-[12px] font-semibold`}
+        style={{ color: "var(--app-text)", ...overlayStyle }}
+      >
         {formatted}
       </span>
     );
   }
   return (
-    <span className="tabular-nums text-[12px] font-semibold">
+    <span
+      className={`${overlayClass} tabular-nums text-[12px] font-semibold`}
+      style={overlayStyle}
+    >
       <span style={{ color: "var(--app-text)" }}>{formatted.slice(0, flash.from)}</span>
       <span style={{ color: flash.color }}>{formatted.slice(flash.from)}</span>
     </span>
@@ -274,29 +306,31 @@ function ColumnHeader({
 }: {
   lastWidth: number;
   changeWidth: number;
-  onResizeDivider1: (e: React.MouseEvent<HTMLSpanElement>) => void;
-  onResizeDivider2: (e: React.MouseEvent<HTMLSpanElement>) => void;
+  onResizeDivider1: (e: React.PointerEvent<HTMLSpanElement>) => void;
+  onResizeDivider2: (e: React.PointerEvent<HTMLSpanElement>) => void;
   onResetWidths: (e: React.MouseEvent<HTMLSpanElement>) => void;
 }) {
   return (
     <div
-      className="flex h-[28px] shrink-0 items-center border-b px-3 text-[11px] font-medium uppercase tracking-[0.05em]"
-      style={{ color: "var(--app-muted)", borderColor: "var(--app-border)" }}
+      className="grid h-[28px] shrink-0 items-center border-b px-3 text-[11px] font-medium uppercase tracking-[0.05em]"
+      style={{
+        color: "var(--app-muted)",
+        borderColor: "var(--app-border)",
+        gridTemplateColumns: `minmax(0, 1fr) ${lastWidth}px ${changeWidth}px`,
+      }}
     >
       <div className="relative flex min-w-0 flex-1 items-center h-full">
         <span className="truncate">Symbol</span>
-        <ColResize onMouseDown={onResizeDivider1} onDoubleClick={onResetWidths} />
+        <ColResize onPointerDown={onResizeDivider1} onDoubleClick={onResetWidths} />
       </div>
       <div
-        className="relative flex shrink-0 items-center justify-center h-full"
-        style={{ width: lastWidth }}
+        className="relative flex min-w-0 items-center justify-center h-full"
       >
         <span className="truncate">Last</span>
-        <ColResize onMouseDown={onResizeDivider2} onDoubleClick={onResetWidths} />
+        <ColResize onPointerDown={onResizeDivider2} onDoubleClick={onResetWidths} />
       </div>
       <div
-        className="flex shrink-0 items-center justify-center h-full"
-        style={{ width: changeWidth }}
+        className="flex min-w-0 items-center justify-center h-full"
       >
         <span className="truncate">Day %</span>
       </div>
@@ -609,40 +643,7 @@ const WatchlistRow = memo(function WatchlistRow({
         dragging ? "wl-row is-dragging" : selected ? "wl-row is-selected" : "",
       ].join(" ")}
     >
-      {bar != null ? (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-3 bottom-0 h-[3px] rounded-full bg-(--app-faint)/60"
-        >
-          <span
-            className="absolute inset-y-0 rounded-full"
-            style={{
-              left: `${bar.fillLeft}%`,
-              width: `${bar.fillWidth}%`,
-              background: chgColor,
-            }}
-          />
-          <span
-            className="absolute top-1/2 h-[5px] w-[2px] -translate-x-1/2 -translate-y-1/2 rounded-full"
-            style={{ left: "50%", background: "var(--app-text)" }}
-          />
-        </span>
-      ) : rangePos != null ? (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-3 bottom-0 h-[3px] overflow-hidden rounded-full bg-(--app-faint)/60"
-        >
-          <span
-            className="block h-full rounded-full"
-            style={{
-              width: `${Math.max(2, Math.round(rangePos * 100))}%`,
-              background: chgColor,
-            }}
-          />
-        </span>
-      ) : null}
-
-      {/* main clickable row — 36px tall to match Vela */}
+      {/* main clickable row — compact height */}
       <div
         ref={bodyRef}
         role="button"
@@ -678,25 +679,25 @@ const WatchlistRow = memo(function WatchlistRow({
           if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(symbol); }
         }}
         data-row-body
-        className={`flex h-[36px] w-full items-center gap-0 select-none px-3 ${dragging ? "cursor-grabbing" : "cursor-default"}`}
+        className={`grid h-[30px] w-full items-center gap-0 select-none px-3 ${dragging ? "cursor-grabbing" : "cursor-default"}`}
+        style={{ gridTemplateColumns: `minmax(0, 1fr) ${lastWidth}px ${changeWidth}px` }}
       >
-        {/* logo */}
-        <AssetLogo symbol={symbol} size={20} className="mr-2 shrink-0" />
-
-        {/* ticker — single line */}
-        <span
-          className="min-w-0 flex-1 truncate text-[12px] font-bold"
-          style={{ color: "var(--app-text)" }}
-        >
-          {formatTicker(symbol)}
-        </span>
+        <div className="flex min-w-0 items-center">
+          <AssetLogo symbol={symbol} size={20} className="mr-2 shrink-0" />
+          <span
+            className="min-w-0 truncate text-[12px] font-bold"
+            style={{ color: "var(--app-text)" }}
+          >
+            {formatTicker(symbol)}
+          </span>
+        </div>
 
         {/* last price */}
-        <div className="shrink-0 text-right pr-2" style={{ width: lastWidth }}>
+        <div className="relative h-full shrink-0 text-right pr-2" style={{ width: lastWidth }}>
           {last == null ? (
             <span className="text-[12px] tabular-nums" style={{ color: "var(--app-muted)" }}>—</span>
           ) : (
-            <DigitFlashPrice symbol={symbol} value={last!} />
+            <DigitFlashPrice symbol={symbol} value={last!} overlay />
           )}
         </div>
 
@@ -760,28 +761,29 @@ function PendingRow({
       tabIndex={0}
       onClick={() => onOpen(symbol)}
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(symbol); } }}
-      style={{ borderColor: "var(--app-border)" }}
+      style={{
+        borderColor: "var(--app-border)",
+        gridTemplateColumns: `minmax(0, 1fr) ${lastWidth}px ${changeWidth}px`,
+      }}
       className={[
-        "flex h-[36px] w-full cursor-default items-center select-none border-b px-3",
+        "grid h-[30px] w-full cursor-default items-center select-none border-b px-3",
         selected ? "wl-row is-selected" : "wl-row",
       ].join(" ")}
     >
-      {/* placeholder for logo alignment (was the signal dot) */}
-      <span className="mr-2 w-5 shrink-0" />
+      <div className="flex min-w-0 items-center">
+        <span className="mr-2 w-5 shrink-0" />
+        <AssetLogo symbol={symbol} size={20} className="mr-2 shrink-0" />
+        <span
+          className="min-w-0 truncate text-[12px] font-bold"
+          style={{ color: "var(--app-text)" }}
+        >
+          {formatTicker(symbol)}
+        </span>
+      </div>
 
-      <AssetLogo symbol={symbol} size={20} className="mr-2 shrink-0" />
-
-      {/* ticker — single line */}
-      <span
-        className="min-w-0 flex-1 truncate text-[12px] font-bold"
-        style={{ color: "var(--app-text)" }}
-      >
-        {formatTicker(symbol)}
-      </span>
-
-      <div className="shrink-0 text-right pr-2" style={{ width: lastWidth }}>
+      <div className="relative h-full shrink-0 text-right pr-2" style={{ width: lastWidth }}>
         {quote ? (
-          <DigitFlashPrice symbol={symbol} value={quote.last} />
+          <DigitFlashPrice symbol={symbol} value={quote.last} overlay />
         ) : (
           <span className="text-[12px] tabular-nums" style={{ color: "var(--app-muted)" }}>—</span>
         )}
@@ -801,6 +803,17 @@ function bareSymbol(symbol: string) {
   return symbol.replace(/\.P$/i, "").toUpperCase();
 }
 
+function measureColumnMinWidth(values: string[], extra: number): number {
+  if (typeof document === "undefined") return 0;
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  if (!context) return 0;
+  const fontFamily = getComputedStyle(document.body).fontFamily || "sans-serif";
+  context.font = `600 12px ${fontFamily}`;
+  const widest = values.reduce((max, value) => Math.max(max, context.measureText(value).width), 0);
+  return Math.ceil(widest + extra);
+}
+
 export function StrategyScreener() {
   const watchlist          = useAppStore((s) => s.watchlist);
   const rowDensity         = useAppStore((s) => s.rowDensity);
@@ -813,6 +826,33 @@ export function StrategyScreener() {
   const activeKey = active ? bareSymbol(active) : undefined;
   const storedWidths       = useAppStore((s) => s.columnWidths["watchlist"]);
   const setColumnWidths    = useAppStore((s) => s.setColumnWidths);
+  const quotes              = useScreenerQuotes();
+
+  const lastContentMinWidth = Math.max(
+    MIN_LAST_WIDTH,
+    measureColumnMinWidth(
+      watchlist.map((symbol) => {
+        const quote = quotes.get(bareSymbol(symbol));
+        return quote ? formatPrice(symbol, quote.last) : "—";
+      }),
+      12,
+    ),
+  );
+  const changeContentMinWidth = Math.max(
+    MIN_CHANGE_WIDTH,
+    measureColumnMinWidth(
+      watchlist.map((symbol) => {
+        const quote = quotes.get(bareSymbol(symbol));
+        if (!quote) return "—";
+        const dayChange =
+          quote.dayOpen != null && quote.dayOpen > 0
+            ? ((quote.last - quote.dayOpen) / quote.dayOpen) * 100
+            : quote.changePct;
+        return formatPct(dayChange);
+      }),
+      4,
+    ),
+  );
 
   const widths =
     storedWidths && storedWidths.length === 2
@@ -821,67 +861,98 @@ export function StrategyScreener() {
   const lastWidth = widths[0];
   const changeWidth = widths[1];
 
-  const onResizeDivider1 = (e: React.MouseEvent<HTMLSpanElement>) => {
+  useEffect(() => {
+    const safeLast = Math.max(lastWidth, lastContentMinWidth);
+    const safeChange = Math.max(changeWidth, changeContentMinWidth);
+    if (safeLast !== lastWidth || safeChange !== changeWidth) {
+      setColumnWidths("watchlist", [safeLast, safeChange]);
+    }
+  }, [
+    changeContentMinWidth,
+    changeWidth,
+    lastContentMinWidth,
+    lastWidth,
+    setColumnWidths,
+  ]);
+
+  const onResizeDivider1 = (e: React.PointerEvent<HTMLSpanElement>) => {
     e.preventDefault();
     e.stopPropagation();
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     const startX = e.clientX;
     const current = useAppStore.getState().columnWidths["watchlist"] ?? DEFAULT_COLUMN_WIDTHS;
-    const startLast = current[0] ?? DEFAULT_COLUMN_WIDTHS[0];
+    const startLast = Math.max(current[0] ?? DEFAULT_COLUMN_WIDTHS[0], lastContentMinWidth);
     const curChange = current[1] ?? DEFAULT_COLUMN_WIDTHS[1];
     const prevSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
     document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
       const dx = ev.clientX - startX;
-      const nextLast = Math.max(MIN_LAST_WIDTH, Math.min(220, Math.round(startLast - dx)));
+      const nextLast = Math.max(
+        lastContentMinWidth,
+        Math.min(Math.max(220, lastContentMinWidth), Math.round(startLast - dx)),
+      );
       setColumnWidths("watchlist", [nextLast, curChange]);
     };
 
-    const onUp = () => {
+    const cleanup = () => {
       document.body.style.userSelect = prevSelect;
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
     };
 
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
   };
 
-  const onResizeDivider2 = (e: React.MouseEvent<HTMLSpanElement>) => {
+  const onResizeDivider2 = (e: React.PointerEvent<HTMLSpanElement>) => {
     e.preventDefault();
     e.stopPropagation();
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     const startX = e.clientX;
     const current = useAppStore.getState().columnWidths["watchlist"] ?? DEFAULT_COLUMN_WIDTHS;
-    const startLast = current[0] ?? DEFAULT_COLUMN_WIDTHS[0];
-    const startChange = current[1] ?? DEFAULT_COLUMN_WIDTHS[1];
+    const startLast = Math.max(current[0] ?? DEFAULT_COLUMN_WIDTHS[0], lastContentMinWidth);
+    const startChange = Math.max(current[1] ?? DEFAULT_COLUMN_WIDTHS[1], changeContentMinWidth);
     const prevSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
     document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
       const dx = ev.clientX - startX;
       let nextLast = startLast + dx;
       let nextChange = startChange - dx;
 
-      if (nextLast < MIN_LAST_WIDTH) {
-        nextLast = MIN_LAST_WIDTH;
-        nextChange = startLast + startChange - MIN_LAST_WIDTH;
+      if (nextLast < lastContentMinWidth) {
+        nextLast = lastContentMinWidth;
+        nextChange = startLast + startChange - lastContentMinWidth;
       }
-      if (nextChange < MIN_CHANGE_WIDTH) {
-        nextChange = MIN_CHANGE_WIDTH;
-        nextLast = startLast + startChange - MIN_CHANGE_WIDTH;
+      if (nextChange < changeContentMinWidth) {
+        nextChange = changeContentMinWidth;
+        nextLast = startLast + startChange - changeContentMinWidth;
       }
 
       setColumnWidths("watchlist", [Math.round(nextLast), Math.round(nextChange)]);
     };
 
-    const onUp = () => {
+    const cleanup = () => {
       document.body.style.userSelect = prevSelect;
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
     };
 
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
   };
 
   const onResetWidths = (e: React.MouseEvent<HTMLSpanElement>) => {
@@ -892,7 +963,6 @@ export function StrategyScreener() {
 
   const boxRef  = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const quotes  = useScreenerQuotes();
 
   const [dragSymbol,   setDragSymbol]   = useState<string | null>(null);
   const [previewOrder, setPreviewOrder] = useState<string[] | null>(null);
@@ -902,16 +972,11 @@ export function StrategyScreener() {
 
   const displayOrder = previewOrder ?? watchlist;
 
-
   const [indicator, setIndicator] = useState<{
     top: number;
     height: number;
     ready: boolean;
-  }>({
-    top: 0,
-    height: 36,
-    ready: false,
-  });
+  }>({ top: 0, height: 30, ready: false });
 
   useLayoutEffect(() => {
     const listEl = listRef.current;
@@ -924,17 +989,10 @@ export function StrategyScreener() {
     }
 
     const top = selectedEl.offsetTop;
-    const height = selectedEl.clientHeight || 36;
-
+    const height = selectedEl.clientHeight || 30;
     setIndicator((prev) => {
-      if (prev.ready && prev.top === top && prev.height === height) {
-        return prev;
-      }
-      return {
-        top,
-        height,
-        ready: true,
-      };
+      if (prev.ready && prev.top === top && prev.height === height) return prev;
+      return { top, height, ready: true };
     });
   }, [activeKey, displayOrder]);
 
@@ -947,7 +1005,7 @@ export function StrategyScreener() {
       if (selectedEl) {
         setIndicator({
           top: selectedEl.offsetTop,
-          height: selectedEl.clientHeight || 36,
+          height: selectedEl.clientHeight || 30,
           ready: true,
         });
       }
@@ -956,6 +1014,7 @@ export function StrategyScreener() {
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, []);
+
 
   // ─── drag-to-reorder ────────────────────────────────────────────────────
 

@@ -1,5 +1,16 @@
 @import "tailwindcss";
 
+/* Never scan generated build/test output for class names. Tailwind reads any
+   non-ignored file as a candidate source, and a Turbopack cache file in one of
+   these folders once produced a garbage `bg-[...]` class that broke the CSS
+   parse ("Unexpected token Delim('!')"). */
+@source not "../../.next";
+@source not "../../.next-perf";
+@source not "../../.next-perf-dev";
+@source not "../../.next-e2e";
+@source not "../../.next-e2e-footprint";
+@source not "../../.next-csstest";
+
 :root {
   --app-bg: #000000;
   --app-panel: #000000;
@@ -764,6 +775,7 @@ html[data-theme="classic"] .toolbar-btn:active {
   width: 8px;
   height: 100%;
   cursor: col-resize;
+  touch-action: none;
 }
 
 .col-resizer::after {
@@ -904,7 +916,14 @@ html[data-theme="classic"] .toolbar-btn:active {
 .wl-row:hover {
   background: var(--app-hover);
 }
-/* Selected instrument: animated sliding marker bar and row background */
+.wl-row.is-dragging {
+  background: var(--app-elevated);
+  outline: 1px solid var(--app-accent);
+  outline-offset: -1px;
+  z-index: 10;
+}
+
+/* Selected instrument: animated sliding marker bar */
 .wl-selected-indicator {
   position: absolute;
   left: 0;
@@ -917,16 +936,6 @@ html[data-theme="classic"] .toolbar-btn:active {
 }
 .wl-selected-indicator.no-transition {
   transition: none !important;
-}
-
-.wl-row.is-selected {
-  background: var(--app-elevated);
-}
-.wl-row.is-dragging {
-  background: var(--app-elevated);
-  outline: 1px solid var(--app-accent);
-  outline-offset: -1px;
-  z-index: 10;
 }
 
 /* ── Watchlist range tooltip — the move bar, explained ────────────────────── */

@@ -364,7 +364,7 @@ export function BrokerDialog() {
       ) : null}
       {productionConfirmation ? (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60" onMouseDown={() => { setProductionConfirmation(false); setProductionChecked(false); }}>
-          <div role="dialog" aria-modal="true" aria-labelledby="production-confirm-title" className="w-[430px] max-w-[calc(100vw-32px)] rounded-[8px] border border-(--app-warn)/50 bg-(--app-warn)/10 p-5 shadow-[var(--app-shadow-dialog)]" onMouseDown={(event) => event.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-labelledby="production-confirm-title" className="w-[430px] max-w-[calc(100vw-32px)] rounded-[8px] border border-(--app-warn)/50 bg-(--app-warn)/10 p-5 shadow-(--app-shadow-dialog)" onMouseDown={(event) => event.stopPropagation()}>
             <div id="production-confirm-title" className="text-[16px] font-semibold text-[var(--app-warn)]">You are connecting to Binance Live.</div>
             <p className="mt-3 text-[13px] leading-5 text-(--app-text)">This uses the server’s production credentials.</p>
             <p className="text-[13px] leading-5 text-(--app-text)">Existing orders and positions will not be cancelled or closed.</p>

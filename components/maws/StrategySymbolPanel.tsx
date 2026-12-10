@@ -11,7 +11,7 @@ import { useTechnicalsReadout } from "@/lib/technicals-lean";
 import { useAppStore } from "@/lib/store";
 import { useQuote } from "@/lib/use-quotes";
 import { ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 /**
  * The card's dock control, drawn as a state arrow: `ChevronDown` folds the
@@ -273,6 +273,9 @@ function Divider() {
  *  30s tick serves names and count; the render reads the tick, never the wall clock. */
 function MarketStateLine() {
   const [at, setAt] = useState(() => Date.now());
+  const containerRef = useRef<HTMLSpanElement>(null);
+  const fullRef = useRef<HTMLSpanElement>(null);
+  const [compact, setCompact] = useState(false);
 
   useEffect(() => {
     const id = window.setInterval(() => setAt(Date.now()), 30_000);
@@ -282,15 +285,55 @@ function MarketStateLine() {
   const state = sessionState(at);
   const open = openSessions(at);
   const next = state.next;
+  const openNames = open.map((session) => session.name).join("|");
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const full = fullRef.current;
+    if (!container || !full) return;
+    const measure = () => {
+      setCompact(open.length > 0 && full.getBoundingClientRect().width > container.clientWidth + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    observer.observe(full);
+    return () => observer.disconnect();
+  }, [open.length, openNames]);
+
+  const fullOpenLabel = open.map((session) => session.name).join(" · ");
+  const tooltip = open.length > 0
+    ? `Open: ${fullOpenLabel}`
+    : next
+      ? `${next.session.name} opens in ${countdownLabel(state.nextInMinutes)}`
+      : "No active sessions";
+
   return (
-    <span className="flex min-w-0 shrink items-center gap-2">
-      {open.length > 0
-        ? open.map((s) => (
-            <SessionPip key={s.name} color={s.color} label={s.name} />
-          ))
-        : next
-          ? <SessionPip color={next.session.color} label={`${next.session.name} opens in ${countdownLabel(state.nextInMinutes)}`} muted />
-          : null}
+    <span
+      ref={containerRef}
+      className="relative flex min-w-0 max-w-full flex-1 items-center gap-2 overflow-hidden"
+      data-app-tip={tooltip}
+    >
+      <span ref={fullRef} className="pointer-events-none absolute w-max whitespace-nowrap opacity-0">
+        {open.length > 0
+          ? open.map((s) => s.name).join(" · ")
+          : next
+            ? `${next.session.name} opens in ${countdownLabel(state.nextInMinutes)}`
+            : ""}
+      </span>
+      {open.length > 0 && compact ? (
+        <>
+          {open.map((session) => (
+            <span key={session.name} className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: session.color }} />
+          ))}
+          <span className="truncate text-[12px] leading-none text-(--app-text)">Open</span>
+        </>
+      ) : open.length > 0 ? (
+        open.map((s) => <SessionPip key={s.name} color={s.color} label={s.name} />)
+      ) : next ? (
+        <SessionPip color={next.session.color} label={`${next.session.name} opens in ${countdownLabel(state.nextInMinutes)}`} muted />
+      ) : null}
     </span>
   );
 }

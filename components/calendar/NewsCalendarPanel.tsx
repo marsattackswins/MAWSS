@@ -3,10 +3,13 @@
 import { EconomicCalendar } from "@/components/calendar/EconomicCalendar";
 import { NewsPanel } from "@/components/news/NewsPanel";
 import { useAppStore } from "@/lib/store";
+import { PanelResizeHandle } from "@/components/ui/PanelResizeHandle";
+import {
+  CALENDAR_NEWS_DEFAULT_SPLIT,
+  CALENDAR_NEWS_MAX_SPLIT,
+  CALENDAR_NEWS_MIN_SPLIT,
+} from "@/lib/panel-layout";
 import { useRef } from "react";
-
-const MIN_RATIO = 0.22;
-const MAX_RATIO = 0.78;
 
 /** Combined Calendar + News dock with a vertical resize split (Calendar on top). */
 export function NewsCalendarPanel() {
@@ -23,28 +26,17 @@ export function NewsCalendarPanel() {
         <EconomicCalendar />
       </div>
 
-      <div
-        className="relative z-10 h-1.5 shrink-0 cursor-row-resize border-y border-[var(--maws-border)] bg-[var(--maws-panel)] hover:bg-[var(--maws-elevated)]"
+      <PanelResizeHandle
+        axis="vertical"
+        className="border-y border-[var(--maws-border)] bg-[var(--maws-panel)] hover:bg-[var(--maws-elevated)]"
         title="Drag to resize Calendar / News"
-        onMouseDown={(e) => {
-          e.preventDefault();
+        onResize={(delta) => {
           const el = rootRef.current;
           if (!el) return;
-          const rect = el.getBoundingClientRect();
-          const prev = document.body.style.userSelect;
-          document.body.style.userSelect = "none";
-          const move = (ev: MouseEvent) => {
-            const next = (ev.clientY - rect.top) / Math.max(1, rect.height);
-            setCalendarNewsSplit(Math.min(MAX_RATIO, Math.max(MIN_RATIO, next)));
-          };
-          const up = () => {
-            document.body.style.userSelect = prev;
-            window.removeEventListener("mousemove", move);
-            window.removeEventListener("mouseup", up);
-          };
-          window.addEventListener("mousemove", move);
-          window.addEventListener("mouseup", up);
+          const next = calendarRatio + delta / Math.max(1, el.clientHeight);
+          setCalendarNewsSplit(Math.min(CALENDAR_NEWS_MAX_SPLIT, Math.max(CALENDAR_NEWS_MIN_SPLIT, next)));
         }}
+        onReset={() => setCalendarNewsSplit(CALENDAR_NEWS_DEFAULT_SPLIT)}
       />
 
       <div

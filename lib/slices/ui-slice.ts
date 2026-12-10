@@ -8,15 +8,9 @@ import {
   normalizeAppSettings,
   type AppSettings,
 } from "@/lib/app-theme";
-import {
-  DEFAULT_SHORTCUTS,
-  mergeShortcuts,
-  type ShortcutChord,
-  type ShortcutId,
-  type ShortcutMap,
-} from "@/lib/shortcuts";
 import type { BuySellMenuState, ContextMenuState, DockId } from "@/types";
 import type { Store } from "@/lib/store";
+import { clampRightPanelWidth, RIGHT_PANEL_DEFAULT_WIDTH } from "@/lib/panel-layout";
 
 export type BottomTab =
   | "positions"
@@ -28,6 +22,9 @@ export type BottomTab =
 
 /** List row height preference for the watchlist, positions and orders. */
 export type RowDensity = "comfortable" | "compact";
+
+/** Shared display unit for the Tape, Liquidations, and DOM order-flow views. */
+export type OrderflowSizeUnit = "usd" | "base";
 
 /** The three fold-out blocks of the symbol card, addressed by the dock. */
 export type SymbolPanelBlock = "news" | "sessions" | "technicals";
@@ -41,6 +38,7 @@ export const RIGHT_DOCK_IDS: DockId[] = [
   "alerts",
   "journal",
   "tape",
+  "depth",
   "admin",
 ];
 
@@ -103,12 +101,10 @@ export function sameDockOrder(a: readonly DockId[], b: readonly DockId[]): boole
 }
 
 export type UiSliceState = {
-  shortcuts: ShortcutMap;
   /** Whole-side switch kept for persisted documents and API compat — the shell
    *  never folds the rail itself, so this only ever governs the initial body state. */
   rightOpen: boolean;
-  /** The panel body beside the rail is showing. BOTH the top-bar arrow and a
-   *  rail icon fold this — session-local, never persisted. */
+  /** The panel body beside the rail is showing. Saved independently per workspace. */
   rightPanelOpen: boolean;
   bottomOpen: boolean;
   bottomTab: BottomTab;
@@ -132,6 +128,8 @@ export type UiSliceState = {
   symbolPanelNewsOpen: boolean;
   symbolPanelSessionsOpen: boolean;
   symbolPanelTechnicalsOpen: boolean;
+  /** Expanded active-symbol panel height, persisted per workspace. */
+  symbolPanelHeight: number;
   buySellMenu: BuySellMenuState;
   contextMenu: ContextMenuState;
   appSettings: AppSettings;
@@ -141,11 +139,10 @@ export type UiSliceState = {
   rowDensity: RowDensity;
   /** "Less movement": turns off every transition/animation in the shell. */
   reduceMotion: boolean;
+  orderflowSizeUnit: OrderflowSizeUnit;
 };
 
 export type UiSliceActions = {
-  setShortcut: (id: ShortcutId, chord: ShortcutChord | null) => void;
-  resetShortcuts: () => void;
   setRightOpen: (value: boolean) => void;
   setRightPanelOpen: (value: boolean) => void;
   setBottomOpen: (value: boolean) => void;
@@ -164,6 +161,7 @@ export type UiSliceActions = {
   setAccountSettingsOpen: (value: boolean) => void;
   setJournalOverlayOpen: (value: boolean) => void;
   setSymbolPanelDocked: (value: boolean) => void;
+  setSymbolPanelHeight: (height: number) => void;
   setSymbolPanelBlock: (block: SymbolPanelBlock, open: boolean) => void;
   toggleSymbolPanelBlock: (block: SymbolPanelBlock) => void;
   /** Undock and expand just this block, folding the other two (a dock readout click). */
@@ -179,6 +177,7 @@ export type UiSliceActions = {
   setStrategyCardsHeight: (height: number) => void;
   setRowDensity: (density: RowDensity) => void;
   setReduceMotion: (enabled: boolean) => void;
+  setOrderflowSizeUnit: (unit: OrderflowSizeUnit) => void;
 };
 
 export type UiSlice = UiSliceState & UiSliceActions;
@@ -196,14 +195,13 @@ export function applyReduceMotion(enabled: boolean): void {
 
 export function createUiSlice(set: RootSet, get: RootGet): UiSlice {
   return {
-    shortcuts: { ...DEFAULT_SHORTCUTS },
     rightOpen: true,
     rightPanelOpen: true,
     bottomOpen: false,
     bottomTab: "positions",
     rightDock: "strategy",
     rightDockOrder: [...RIGHT_DOCK_IDS],
-    rightWidth: 360,
+    rightWidth: RIGHT_PANEL_DEFAULT_WIDTH,
     bottomHeight: 220,
     searchOpen: false,
     indicatorMenuOpen: false,
@@ -216,6 +214,7 @@ export function createUiSlice(set: RootSet, get: RootGet): UiSlice {
     symbolPanelNewsOpen: false,
     symbolPanelSessionsOpen: true,
     symbolPanelTechnicalsOpen: true,
+    symbolPanelHeight: 280,
     buySellMenu: null,
     contextMenu: null,
     appSettings: { ...DEFAULT_APP_SETTINGS },
@@ -223,10 +222,8 @@ export function createUiSlice(set: RootSet, get: RootGet): UiSlice {
     strategyCardsHeight: 320,
     rowDensity: "comfortable",
     reduceMotion: false,
+    orderflowSizeUnit: "usd",
 
-    setShortcut: (id, chord) =>
-      set({ shortcuts: { ...get().shortcuts, [id]: chord } }),
-    resetShortcuts: () => set({ shortcuts: { ...DEFAULT_SHORTCUTS } }),
     // Compat path: on “show”, restore the panel body as well, so old collapsed documents
     // open with a full right side; on “hide” only the side flag moves — the rail stays.
     setRightOpen: (value) =>
@@ -247,7 +244,7 @@ export function createUiSlice(set: RootSet, get: RootGet): UiSlice {
         rightPanelOpen: true,
       }),
     setRightDockOrder: (order) => set({ rightDockOrder: normalizeDockOrder(order) }),
-    setRightWidth: (width) => set({ rightWidth: width }),
+    setRightWidth: (width) => set({ rightWidth: clampRightPanelWidth(width) }),
     setBottomHeight: (height) => set({ bottomHeight: height }),
     setSearchOpen: (value) =>
       set({
@@ -299,6 +296,7 @@ export function createUiSlice(set: RootSet, get: RootGet): UiSlice {
           }
         : { journalOverlayOpen: false }),
     setSymbolPanelDocked: (value) => set({ symbolPanelDocked: value }),
+    setSymbolPanelHeight: (height) => set({ symbolPanelHeight: Math.max(120, Math.round(height)) }),
     setSymbolPanelBlock: (block, open) =>
       set(
         block === "news"
@@ -359,6 +357,7 @@ export function createUiSlice(set: RootSet, get: RootGet): UiSlice {
       applyReduceMotion(enabled);
       set({ reduceMotion: enabled });
     },
+    setOrderflowSizeUnit: (unit) => set({ orderflowSizeUnit: unit }),
   };
 }
 
@@ -373,7 +372,6 @@ export function normalizeUiRehydrate(state: Store): void {
     ),
   );
   applyAppTheme(state.appSettings);
-  state.shortcuts = mergeShortcuts(state.shortcuts);
   // Density and motion are user preferences, but a stale or hand-edited document
   // may carry anything: heal to known values before the shell paints.
   state.rowDensity = state.rowDensity === "compact" ? "compact" : "comfortable";
@@ -396,6 +394,10 @@ export function normalizeUiRehydrate(state: Store): void {
   // The rail never folds anymore: any persisted "whole side hidden" from an older
   // build is healed so the body/arrow state can't be born inconsistent.
   state.rightOpen = true;
+  state.rightWidth = clampRightPanelWidth(state.rightWidth);
+  state.symbolPanelHeight = Number.isFinite(state.symbolPanelHeight)
+    ? Math.max(120, Math.round(state.symbolPanelHeight))
+    : 280;
   state.rightDockOrder = normalizeDockOrder(state.rightDockOrder);
   state.buySellMenu = null;
   state.accountSettingsOpen = false;

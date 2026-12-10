@@ -121,7 +121,7 @@ export function FreezeBanner() {
 
       {dialogOpen ? (
         <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/50" data-testid="freeze-dialog">
-          <div role="dialog" aria-modal="true" aria-labelledby="freeze-dialog-title" className="w-[440px] rounded-[6px] border border-(--app-border) bg-(--app-elevated) p-4 text-[13px] text-(--app-text) shadow-[var(--app-shadow-menu)]">
+          <div role="dialog" aria-modal="true" aria-labelledby="freeze-dialog-title" className="w-[440px] rounded-[6px] border border-(--app-border) bg-(--app-elevated) p-4 text-[13px] text-(--app-text) shadow-(--app-shadow-menu)">
             <h2 id="freeze-dialog-title" className="mb-2 text-[14px] font-semibold">
               Clear submission freezes?
             </h2>

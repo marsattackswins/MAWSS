@@ -6,6 +6,7 @@ import type { ThemeName } from "@/lib/charting";
 import { CHART_STYLES } from "@/lib/chart-style";
 import { VelaDrawingBar } from "@/components/drawings/VelaDrawingBar";
 import { MawsProductMenu } from "@/components/shell/MawsProductMenu";
+import { WorkspaceSwitcher } from "@/components/shell/WorkspaceSwitcher";
 import { formatPrice, mawsFeed } from "@/lib/maws/feed";
 import { formatTicker } from "@/lib/maws/universe";
 import { useActivePane, useAppStore } from "@/lib/store";
@@ -577,7 +578,7 @@ function BuySellStrip({
             role="dialog"
             aria-modal="true"
             aria-labelledby="production-confirm-title"
-            className="w-[430px] max-w-[calc(100vw-32px)] rounded-[8px] border border-(--app-warn)/50 bg-(--app-warn)/10 p-5 shadow-[var(--app-shadow-dialog)]"
+            className="w-[430px] max-w-[calc(100vw-32px)] rounded-[8px] border border-(--app-warn)/50 bg-(--app-warn)/10 p-5 shadow-(--app-shadow-dialog)"
             onMouseDown={(event) => event.stopPropagation()}
           >
             <div id="production-confirm-title" className="text-[16px] font-semibold text-[var(--app-warn)]">
@@ -940,6 +941,8 @@ export function TopBar() {
   return (
     <header className="relative z-40 flex min-h-[40px] shrink-0 flex-wrap items-center gap-1 overflow-visible bg-[var(--app-bg)] px-2 py-1 text-[var(--app-text)]">
       <MawsProductMenu />
+      <span className="relative z-[2] top-sep" />
+      <WorkspaceSwitcher />
       <span className="relative z-[2] top-sep" />
 
       <button

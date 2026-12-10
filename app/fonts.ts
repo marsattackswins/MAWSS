@@ -1,4 +1,5 @@
 import { Inconsolata, JetBrains_Mono, Roboto_Mono, Ubuntu } from "next/font/google";
+import localFont from "next/font/local";
 import {
   APP_FONT_LEGACY_ALIASES,
   APP_FONT_STACKS,
@@ -24,6 +25,32 @@ const inconsolata = Inconsolata({
   variable: "--font-inconsolata",
   display: "swap",
 });
+const iosevka = localFont({
+  src: [
+    {
+      path: "../node_modules/@fontsource/iosevka/files/iosevka-latin-400-normal.woff2",
+      weight: "400",
+      style: "normal",
+    },
+    {
+      path: "../node_modules/@fontsource/iosevka/files/iosevka-latin-500-normal.woff2",
+      weight: "500",
+      style: "normal",
+    },
+    {
+      path: "../node_modules/@fontsource/iosevka/files/iosevka-latin-600-normal.woff2",
+      weight: "600",
+      style: "normal",
+    },
+    {
+      path: "../node_modules/@fontsource/iosevka/files/iosevka-latin-700-normal.woff2",
+      weight: "700",
+      style: "normal",
+    },
+  ],
+  variable: "--font-iosevka",
+  display: "swap",
+});
 const ubuntu = Ubuntu({
   subsets: ["latin"],
   weight: ["400", "500", "700"],
@@ -35,6 +62,7 @@ export const appFontVariableClassName = [
   jetBrainsMono.variable,
   robotoMono.variable,
   inconsolata.variable,
+  iosevka.variable,
   ubuntu.variable,
 ].join(" ");
 

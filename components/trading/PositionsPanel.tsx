@@ -480,7 +480,7 @@ export function PositionsPanel() {
           </button>
           {brokerMenuOpen && (
             <div
-              className="absolute top-full left-0 z-50 mt-1 w-[210px] rounded-[8px] border border-(--app-border) bg-(--app-menu) py-1 shadow-[var(--app-shadow-menu)]"
+              className="absolute top-full left-0 z-50 mt-1 w-[210px] rounded-[8px] border border-(--app-border) bg-(--app-menu) py-1 shadow-(--app-shadow-menu)"
               role="menu"
               onMouseDown={(e) => e.stopPropagation()}
             >

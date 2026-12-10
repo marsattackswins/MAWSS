@@ -11,7 +11,7 @@ import {
   shiftDockId,
 } from "@/lib/slices/ui-slice";
 import type { DockId } from "@/types";
-import { Activity, Bell, CalendarDays, Code2, Layers, List, ShieldCheck } from "lucide-react";
+import { Bell, CalendarDays, ChartNoAxesCombined, Code2, Layers, List, ShieldCheck } from "lucide-react";
 
 type DockItem = { id: DockId; label: string; icon: ComponentType<{ size?: number; className?: string }> };
 
@@ -22,7 +22,7 @@ const ITEMS: DockItem[] = [
   { id: "scripts", label: "Pine scripts", icon: Code2 },
   { id: "alerts", label: "Alerts", icon: Bell },
   { id: "journal", label: "Journal", icon: JournalIcon },
-  { id: "tape", label: "Tape", icon: Activity },
+  { id: "tape", label: "Order Flow", icon: ChartNoAxesCombined },
   { id: "admin", label: "Admin console", icon: ShieldCheck },
 ];
 
@@ -97,7 +97,7 @@ export function RightDock() {
             key={item.id}
             type="button"
             draggable
-            title={isNavigation ? `${item.label} — open full page` : `${item.label} — drag to reorder`}
+            title={isNavigation ? `${item.label} — open full page` : item.label}
             aria-label={item.label}
             onClick={() => {
               if (draggedRef.current) return;

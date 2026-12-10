@@ -5,6 +5,7 @@ export const APP_FONT_OPTIONS = [
   ["jetbrains-mono", "JetBrains Mono"],
   ["roboto-mono", "Roboto Mono"],
   ["inconsolata", "Inconsolata"],
+  ["iosevka", "Iosevka"],
   ["ubuntu", "Ubuntu"],
 ] as const satisfies ReadonlyArray<readonly [string, string]>;
 
@@ -40,6 +41,11 @@ export const APP_FONT_STACKS: Record<
     css: 'var(--font-inconsolata), Inconsolata, monospace',
     fallback: "Inconsolata, monospace",
     variable: "--font-inconsolata",
+  },
+  iosevka: {
+    css: 'var(--font-iosevka), Iosevka, monospace',
+    fallback: "Iosevka, monospace",
+    variable: "--font-iosevka",
   },
   ubuntu: {
     css: 'var(--font-ubuntu), Ubuntu, sans-serif',

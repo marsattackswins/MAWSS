@@ -224,7 +224,7 @@ export function CrosshairPlus({ pane, suppress }: { pane: ChartPaneState; suppre
       <button
         type="button"
         data-crosshair-plus
-        className="fixed z-[35] flex h-6 w-6 items-center justify-center rounded-[4px] border border-(--app-border) bg-(--app-elevated) text-(--app-text) shadow-[var(--app-shadow-menu)] hover:bg-(--app-hover)"
+        className="fixed z-[35] flex h-6 w-6 items-center justify-center rounded-[4px] border border-(--app-border) bg-(--app-elevated) text-(--app-text) shadow-(--app-shadow-menu) hover:bg-(--app-hover)"
         style={{ left: plus.left, top: plus.top }}
         onMouseEnter={() => {
           overPlusRef.current = true;
@@ -243,7 +243,7 @@ export function CrosshairPlus({ pane, suppress }: { pane: ChartPaneState; suppre
         <div
           ref={wrapRef}
           data-crosshair-plus
-          className="fixed z-[80] w-[220px] rounded-[8px] border border-(--app-border) bg-(--app-menu) py-1 shadow-[var(--app-shadow-menu)]"
+          className="fixed z-[80] w-[220px] rounded-[8px] border border-(--app-border) bg-(--app-menu) py-1 shadow-(--app-shadow-menu)"
           style={{ left: menuLeft, top: menuTop }}
           onMouseDown={(e) => e.stopPropagation()}
           onMouseEnter={() => {

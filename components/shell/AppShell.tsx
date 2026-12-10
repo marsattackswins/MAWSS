@@ -9,7 +9,6 @@ import { DrawingSettingsModal } from "@/components/settings/DrawingSettingsModal
 import { BrokerDialog } from "@/components/trading/BrokerDialog";
 import { FreezeBanner } from "@/components/trading/FreezeBanner";
 import { BuySellContextMenu } from "@/components/trading/BuySellContextMenu";
-import { OrderflowFooter } from "@/components/orderflow/OrderflowFooter";
 import { ReplayBar } from "@/components/replay/ReplayBar";
 import { BottomPanel } from "@/components/shell/BottomPanel";
 import { RightDock } from "@/components/shell/RightDock";
@@ -20,16 +19,26 @@ import { restoreServerProfile } from "@/lib/live/bridge";
 import { useLiveStore } from "@/lib/live/store";
 import { mawsFeed } from "@/lib/maws/feed";
 import { loadUniverseFromBinance } from "@/lib/maws/universe";
-import { eventMatchesShortcut, type ShortcutId } from "@/lib/shortcuts";
+import { matchCommand, type CommandContext } from "@/lib/commands";
+import { getCommandShortcuts } from "@/lib/shortcut-bindings";
+
+import { getWorkspaceDocument, switchWorkspace } from "@/lib/workspaces";
 import { useActivePane, useAppStore } from "@/lib/store";
 import { timeframeSeconds } from "@/lib/timeframes";
 import { newClientOrderId, submitOrderFromUi } from "@/lib/trading/ui-orders";
-import { resolveOrderQty } from "@/lib/trading/symbol-settings";
+import {
+  dispatchCancelOrder,
+  dispatchClosePosition,
+} from "@/lib/trading/dispatch";
+import {
+  formatMarginLabel,
+  resolveOrderQty,
+  resolveSymbolTrading,
+} from "@/lib/trading/symbol-settings";
 import { useSyncHotSymbols } from "@/lib/use-quotes";
 import { useAlertWatcher } from "@/lib/use-alert-watcher";
 import { applyAppTheme } from "@/lib/app-theme";
 import { orderflowAutoStart } from "@/lib/orderflow/feature";
-import { MAWS_JOURNAL_URL } from "@/lib/maws/journal";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -113,7 +122,7 @@ function LiveNotices() {
         <div
           key={n.id}
           role="status"
-          className={`flex items-start gap-2 rounded-[4px] border px-3 py-2 text-[12px] shadow-[var(--app-shadow-menu)] ${
+          className={`flex items-start gap-2 rounded-[4px] border px-3 py-2 text-[12px] shadow-(--app-shadow-menu) ${
             n.tone === "error"
               ? "border-[var(--app-down)] bg-(--app-down)/10 text-[var(--app-down)]"
               : n.tone === "success"
@@ -139,7 +148,6 @@ function LiveNotices() {
 export function AppShell() {
   const [ready, setReady] = useState(false);
   const appSettings = useAppStore((s) => s.appSettings);
-  const setDrawingTool = useAppStore((s) => s.setDrawingTool);
   const closeMenus = useAppStore((s) => s.closeMenus);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const setIndicatorSettingsOpen = useAppStore((s) => s.setIndicatorSettingsOpen);
@@ -186,108 +194,52 @@ export function AppShell() {
   }, []);
 
   useEffect(() => {
-    const run = (id: ShortcutId) => {
-      const s = useAppStore.getState();
-      const pane = s.panes.find((p) => p.id === s.activePaneId);
-      const cross = getLastCrosshair();
-      const price = cross?.price ?? s.contextMenu?.price ?? s.clipboardPrice;
+    // Read the global bindings as soon as the shell mounts — before the store's
+    // debounced first write can drop the legacy `shortcuts` field — so the
+    // one-time migration from the old workspace document never races it.
+    getCommandShortcuts();
 
-      switch (id) {
-        case "openSearch":
-          // Vela's own dialog (the same one the symbol button and bare typing open);
-          // the shell popover it used to raise no longer exists.
-          getWorkspace()?.openSymbolSearch();
-          break;
-        case "toggleJournal":
-          // The journal is its own page; open it rather than stacking an iframe
-          // over the chart, so the address bar and history agree with what is on
-          // screen and there is only one journal URL (/journal).
-          router.push(MAWS_JOURNAL_URL);
-          break;
-        case "fitChart": {
-          if (!pane) return;
-          getChart(pane.id)?.vela.setVisibleRangePreset("ALL");
-          try {
-            getChart(pane.id)?.vela.renderer.set("autoScale", true);
-          } catch {
-            /* ignore */
-          }
-          s.setRange("All");
-          break;
-        }
-        case "addAlert": {
-          if (!pane || price == null) return;
-          s.addAlert({ symbol: pane.symbol, price, side: "above", enabled: true });
-          s.setRightDock("alerts");
-          break;
-        }
-        case "buyLimit":
-        case "buyLimitAtCross": {
-          if (!pane || price == null) return;
-          submitOrderFromUi({
-            symbol: pane.symbol,
-            side: "buy",
-            type: "limit",
-            price,
-            qty: resolveOrderQty(pane.symbol, price),
-            clientOrderId: newClientOrderId(),
-          });
-          break;
-        }
-        case "sellStopAtCross": {
-          if (!pane || price == null) return;
-          submitOrderFromUi({
-            symbol: pane.symbol,
-            side: "sell",
-            type: "stop",
-            price,
-            qty: resolveOrderQty(pane.symbol, price),
-            clientOrderId: newClientOrderId(),
-          });
-          break;
-        }
-        case "drawHorizontalRay": {
-          if (!pane || price == null) return;
-          const from = getChart(pane.id)?.vela.getVisibleRange()?.from;
-          const time =
-            typeof from === "number" ? Math.floor(from / 1000) : (cross?.time ?? Math.floor(Date.now() / 1000));
-          s.addDrawing(pane.id, {
-            id: Math.random().toString(36).slice(2, 10),
-            tool: "hray",
-            points: [{ time, price }],
-            color: "var(--app-muted)",
-          });
-          break;
-        }
-        case "pastePriceRay": {
-          if (s.clipboardPrice == null || !pane) return;
-          s.addDrawing(pane.id, {
-            id: Math.random().toString(36).slice(2, 10),
-            tool: "hray",
-            points: [{ time: Math.floor(Date.now() / 1000), price: s.clipboardPrice }],
-            color: "var(--app-accent)",
-          });
-          break;
-        }
-        case "openChartSettings":
-          // Open Vela's native settings dialog (the unified settings panel).
-          (getChart(s.activePaneId)?.renderer as unknown as { openSettings?: (s?: string) => void }).openSettings?.();
-          break;
-        case "cursorTool":
-          setDrawingTool("cursor");
-          break;
-        case "toggleMagnet":
-          s.setMagnet(!s.magnet);
-          break;
-      }
-    };
+    /** Runtime handles the registry actions receive — wired once, in one place. */
+    const commandContext = (): CommandContext => ({
+      get: () => useAppStore.getState(),
+      chart: (paneId) => getChart(paneId),
+      workspace: () => getWorkspace(),
+      crosshair: () => getLastCrosshair(),
+      workspaces: () => {
+        const doc = getWorkspaceDocument();
+        return { activeId: doc.activeId, ids: doc.items.map((item) => item.id) };
+      },
+      switchWorkspace,
+      navigate: (path) => router.push(path),
+      notify: (tone, text) => useLiveStore.getState().notify(tone, text),
+      confirm: (message) => window.confirm(message),
+      submitOrder: (input) => submitOrderFromUi(input),
+      newClientOrderId,
+      orderQty: (symbol, price) => resolveOrderQty(symbol, price),
+      marginLabel: (symbol) => formatMarginLabel(symbol),
+      tradingFor: (symbol) => resolveSymbolTrading(symbol),
+      lastPrice: (symbol) => mawsFeed.getQuote(symbol).last || null,
+      orders: () =>
+        useLiveStore.getState().orders.map((order) => ({
+          id: order.id,
+          symbol: order.symbol,
+        })),
+      positions: () =>
+        useLiveStore.getState().positions.map((position) => ({
+          id: position.id,
+          symbol: position.symbol,
+          side: position.side,
+          qty: position.qty,
+        })),
+      cancelOrder: (id) => {
+        void dispatchCancelOrder(id);
+      },
+      closePosition: (idOrSymbol) => {
+        void dispatchClosePosition(idOrSymbol);
+      },
+    });
 
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      const typing =
-        tag === "INPUT" ||
-        tag === "TEXTAREA" ||
-        Boolean((e.target as HTMLElement | null)?.isContentEditable);
       const s = useAppStore.getState();
 
       if (e.key === "Escape") {
@@ -332,21 +284,20 @@ export function AppShell() {
         }
       }
 
-      if (typing || s.settingsOpen) return;
+      // Typing guard: a keystroke inside a form control, a contenteditable or a
+      // role=textbox editor is TEXT. Esc in a field must never re-arm the cursor
+      // tool either; the dismissal stack above still owns dialog Escape.
+      if (s.settingsOpen) return;
 
-      const ids = Object.keys(s.shortcuts) as ShortcutId[];
-      for (const id of ids) {
-        if (!eventMatchesShortcut(e, s.shortcuts[id])) continue;
-        e.preventDefault();
-        run(id);
-        return;
-      }
+      const command = matchCommand(e, getCommandShortcuts());
+      if (!command) return;
+      e.preventDefault();
+      command.run(commandContext());
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
     closeMenus,
-    setDrawingTool,
     setSettingsOpen,
     setIndicatorSettingsOpen,
     setBrokerDialogOpen,
@@ -372,7 +323,6 @@ export function AppShell() {
           <div className="min-h-0 flex-1">
             <VelaWorkspaceHost />
           </div>
-          <OrderflowFooter />
           <ChartRangeSync />
           <BottomPanel />
           <ReplayBar />

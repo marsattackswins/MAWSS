@@ -275,7 +275,7 @@ function StatsMultiSelect({
         <span className="shrink-0 text-[11px] text-(--app-muted)">▾</span>
       </button>
       {open ? (
-        <div className="absolute top-[calc(100%+4px)] right-0 z-20 max-h-[240px] w-[240px] overflow-y-auto rounded-[4px] border border-[var(--app-border)] bg-(--app-menu) py-1 shadow-[var(--app-shadow-menu)]">
+        <div className="absolute top-[calc(100%+4px)] right-0 z-20 max-h-[240px] w-[240px] overflow-y-auto rounded-[4px] border border-[var(--app-border)] bg-(--app-menu) py-1 shadow-(--app-shadow-menu)">
           {ALL_POSITION_STATS.map((key) => {
             const on = selected.has(key);
             return (

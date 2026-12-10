@@ -75,8 +75,8 @@ export const workspacePartialize = (state: Store) => ({
   magnet: state.magnet,
   drawingsHidden: state.drawingsHidden,
   indicatorsHidden: state.indicatorsHidden,
-  shortcuts: state.shortcuts,
   rightOpen: state.rightOpen,
+  rightPanelOpen: state.rightPanelOpen,
   bottomOpen: state.bottomOpen,
   bottomTab: state.bottomTab,
   journalOverlayOpen: state.journalOverlayOpen,
@@ -100,6 +100,7 @@ export const workspacePartialize = (state: Store) => ({
   strategyCardsHeight: state.strategyCardsHeight,
   rowDensity: state.rowDensity,
   reduceMotion: state.reduceMotion,
+  orderflowSizeUnit: state.orderflowSizeUnit,
   autoScaleByPane: state.autoScaleByPane,
   paneStretchFactors: state.paneStretchFactors,
   columnWidths: state.columnWidths,
@@ -107,6 +108,11 @@ export const workspacePartialize = (state: Store) => ({
   indicatorTemplates: state.indicatorTemplates,
   activeIndicatorTemplateId: state.activeIndicatorTemplateId,
   symbolTrading: state.symbolTrading,
+  symbolPanelDocked: state.symbolPanelDocked,
+  symbolPanelNewsOpen: state.symbolPanelNewsOpen,
+  symbolPanelSessionsOpen: state.symbolPanelSessionsOpen,
+  symbolPanelTechnicalsOpen: state.symbolPanelTechnicalsOpen,
+  symbolPanelHeight: state.symbolPanelHeight,
 });
 
 function createAppStore() {

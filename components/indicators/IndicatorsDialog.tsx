@@ -192,7 +192,7 @@ export function IndicatorsDialog() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="indicators-dialog-title"
-        className="mt-[10vh] flex max-h-[76vh] w-[560px] flex-col overflow-hidden rounded-[8px] bg-(--app-menu) shadow-[var(--app-shadow-dialog)]"
+        className="mt-[10vh] flex max-h-[76vh] w-[560px] flex-col overflow-hidden rounded-[8px] bg-(--app-menu) shadow-(--app-shadow-dialog)"
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
