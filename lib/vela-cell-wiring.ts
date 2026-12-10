@@ -16,6 +16,7 @@ import {
   syncVelaIndicators,
   removeManagedIndicators,
   isManagedHandle,
+  isManagedId,
   studyIdForHandle,
   velaInputsToStudySettings,
 } from "@/lib/vela-indicators";
@@ -64,15 +65,16 @@ function wireIndicatorMirroring(chart: Vela, paneId: string): () => void {
   const persistNatives = () => {
     const natives = chart
       .indicators()
-      .filter(
-        (h) =>
-          h.nativeType &&
-          h.nativeType !== "volume" &&
-          !isManagedHandle(chart, h.id),
-      )
+      .filter((h) => h.nativeType && !isManagedHandle(chart, h.id) && !isManagedId(h.id))
       .map((h) => ({
         type: h.nativeType!,
         inputs: { ...h.inputValues() } as Record<string, number | string | boolean>,
+        // Declaration props (colors/widths/behaviour a script or native exposes as
+        // props) are part of the indicator's state — dropping them here lost them
+        // on the next template save/apply.
+        ...(Object.keys(h.propValues()).length > 0
+          ? { props: { ...h.propValues() } as Record<string, number | string | boolean> }
+          : {}),
         hidden: !h.visible,
       }));
     useAppStore.getState().setPaneNatives(paneId, natives);

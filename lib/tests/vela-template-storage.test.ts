@@ -48,6 +48,7 @@ describe("Vela chart template storage", () => {
       {
         id: "saved",
         name: "Saved layout",
+        templateVersion: 1,
         config: { version: 1 },
         indicators: { studies: [], natives: [] },
         prefs: {

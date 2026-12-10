@@ -170,7 +170,8 @@ describe("hotSymbols persistence boundary", () => {
 
       const persisted = workspacePartialize(useAppStore.getState());
       expect(persisted).not.toHaveProperty("hotSymbols");
-      expect(Object.keys(persisted)).toHaveLength(46);
+      // Same approved key set as tests/persistence-compat.test.ts.
+      expect(Object.keys(persisted)).toHaveLength(52);
     } finally {
       spy.mockRestore();
     }

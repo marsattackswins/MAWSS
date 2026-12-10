@@ -5,6 +5,11 @@
  * OWN template core (lib/vela-templates.ts): each template includes renderer
  * config and the pane's indicator set.
  *
+ * The menu also shows the pane's ACTIVE template and whether the chart has
+ * drifted from it (a "modified" dot), and offers Update / Restore previous
+ * version / auto-update. The active template id lives in the pane state, so it
+ * survives reload.
+ *
  * Visual language matches the TopBar's other dropdowns (`menu` rows, token
  * colors) so it reads as native chart chrome.
  */
@@ -14,27 +19,61 @@ import { ChevronDown, FolderOpen, Star, Trash2 } from "lucide-react";
 import {
   applyTemplate,
   getTemplates,
+  hasPreviousVersion,
+  isTemplateModified,
   removeTemplate,
+  restorePreviousVersion,
   saveTemplate,
+  setTemplateAutoUpdate,
+  startTemplateAutoUpdate,
   subscribeTemplates,
   templateIndicatorSummary,
+  templateNeedsAttention,
   toggleTemplateFavorite,
+  updateTemplate,
   type VelaChartTemplate,
 } from "@/lib/vela-templates";
 import { forEachChart } from "@/lib/chart-registry";
+import { useAppStore } from "@/lib/store";
+import type { ChartPaneState } from "@/types";
 
 const EMPTY: readonly VelaChartTemplate[] = [];
+const EMPTY_PANES: readonly ChartPaneState[] = [];
 function getServerTemplates(): readonly VelaChartTemplate[] {
   return EMPTY;
+}
+function getServerPanes(): readonly ChartPaneState[] {
+  return EMPTY_PANES;
+}
+function getServerPaneId(): string {
+  return "";
 }
 
 export function VelaTemplateMenu() {
   const templates = useSyncExternalStore(subscribeTemplates, getTemplates, getServerTemplates);
+  const panes = useSyncExternalStore(
+    useAppStore.subscribe,
+    () => useAppStore.getState().panes,
+    getServerPanes,
+  );
+  const paneId = useSyncExternalStore(
+    useAppStore.subscribe,
+    () => useAppStore.getState().activePaneId,
+    getServerPaneId,
+  );
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  /** Which template patch most recently landed on this pane (actor highlight). */
-  const [activeName, setActiveName] = useState<string | null>(null);
+  // One store watcher for the whole shell: writes an active template after a
+  // burst of edits when that template has auto-update ON.
+  useEffect(() => startTemplateAutoUpdate(), []);
+
+  const pane = panes.find((entry) => entry.id === paneId);
+  const activeTemplate = pane?.activeTemplateId
+    ? templates.find((tpl) => tpl.id === pane.activeTemplateId)
+    : undefined;
+  const modified = activeTemplate ? isTemplateModified(paneId, activeTemplate.id) : false;
+
   const sortedTemplates = [...templates].sort(
     (a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)),
   );
@@ -52,18 +91,17 @@ export function VelaTemplateMenu() {
   }, [open]);
 
   const save = () => {
-    const name = window.prompt("Name this chart template", activeName ?? "My template");
+    const name = window.prompt("Name this chart template", activeTemplate?.name ?? "My template");
     if (!name?.trim()) return;
     if (!saveTemplate(name.trim())) {
       window.alert("Could not save the chart template. Make sure a chart is open and browser storage is available.");
       return;
     }
-    setActiveName(name.trim());
     setOpen(false);
   };
 
   /** Apply chart styling and the saved indicator set to every open chart. */
-  const applyToAll = (id: string, name: string) => {
+  const applyToAll = (id: string) => {
     let applied = true;
     forEachChart((pid) => {
       if (!applyTemplate(id, pid)) applied = false;
@@ -72,15 +110,45 @@ export function VelaTemplateMenu() {
       window.alert("Could not apply the chart template to every open chart.");
       return;
     }
-    setActiveName(name);
     setOpen(false);
+  };
+
+  const updateActive = () => {
+    if (!activeTemplate) return;
+    if (templateNeedsAttention(activeTemplate)) {
+      const overwrite = window.confirm(
+        `"${activeTemplate.name}" had problems when it was loaded. Overwrite it with the current chart settings?`,
+      );
+      if (!overwrite) return;
+    }
+    if (!updateTemplate(activeTemplate.id, paneId)) {
+      window.alert("Could not update the chart template. Make sure a chart is open and browser storage is available.");
+    }
+  };
+
+  const restoreActive = () => {
+    if (!activeTemplate) return;
+    const restore = window.confirm(
+      `Replace "${activeTemplate.name}" with its previous version?`,
+    );
+    if (!restore) return;
+    if (!restorePreviousVersion(activeTemplate.id)) {
+      window.alert("Could not restore the previous template version.");
+    }
+  };
+
+  const toggleAutoUpdate = (enabled: boolean) => {
+    if (!activeTemplate) return;
+    if (!setTemplateAutoUpdate(activeTemplate.id, enabled)) {
+      window.alert("Could not change the auto-update setting. Make sure browser storage is available.");
+    }
   };
 
   return (
     <div className="relative" ref={ref}>
       <button
         type="button"
-        title="Chart templates"
+        title={modified ? "Chart template (modified)" : "Chart templates"}
         aria-label="Chart templates"
         aria-expanded={open}
         role="button"
@@ -89,7 +157,15 @@ export function VelaTemplateMenu() {
         className={`toolbar-btn gap-1 px-2 text-[12px] ${open ? "is-active" : ""}`}
       >
         <TemplateGlyph />
-        <span className="max-w-[140px] truncate">{activeName ?? defaultTemplate?.name ?? "Template"}</span>
+        <span className="max-w-[140px] truncate">
+          {activeTemplate?.name ?? defaultTemplate?.name ?? "Template"}
+        </span>
+        {modified ? (
+          <span
+            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--app-warn)]"
+            aria-label="Template modified"
+          />
+        ) : null}
         <ChevronDown size={11} className="text-inherit" />
       </button>
       {open && (
@@ -98,6 +174,33 @@ export function VelaTemplateMenu() {
             <SaveGlyph />
             Save current…
           </button>
+          {activeTemplate ? (
+            <div className="border-t border-(--app-border) px-3 py-2">
+              <div className="text-[11px] leading-[15px] text-(--app-muted)">
+                Template:{" "}
+                <span className="font-semibold text-(--app-text)">{activeTemplate.name}</span>
+                {modified ? " · modified" : ""}
+              </div>
+              {modified ? (
+                <button type="button" className="menu-row mt-1 w-full" onClick={updateActive}>
+                  Update template
+                </button>
+              ) : null}
+              {hasPreviousVersion(activeTemplate.id) ? (
+                <button type="button" className="menu-row mt-1 w-full" onClick={restoreActive}>
+                  Restore previous version
+                </button>
+              ) : null}
+              <label className="mt-1 flex items-center gap-2 px-2 py-1 text-[12px] text-(--app-text)">
+                <input
+                  type="checkbox"
+                  checked={Boolean(activeTemplate.autoUpdate)}
+                  onChange={(event) => toggleAutoUpdate(event.target.checked)}
+                />
+                Auto-update after changes
+              </label>
+            </div>
+          ) : null}
           {templates.length > 0 ? (
             <>
               <div className="my-1 border-t border-(--app-border)" />
@@ -113,13 +216,12 @@ export function VelaTemplateMenu() {
                           window.alert("Could not apply the chart template. Make sure a chart is open.");
                           return;
                         }
-                        setActiveName(tpl.name);
                         setOpen(false);
                       }}
                     >
                       <div
                         className={`truncate text-[13px] font-semibold ${
-                          activeName === tpl.name ? "text-(--app-text)" : "text-(--app-text)"
+                          activeTemplate?.id === tpl.id ? "text-(--app-text)" : "text-(--app-text)"
                         }`}
                       >
                         {tpl.name}
@@ -127,6 +229,22 @@ export function VelaTemplateMenu() {
                       <div className="mt-1 line-clamp-2 text-[11px] leading-[15px] text-(--app-muted)">
                         {templateIndicatorSummary(tpl)}
                       </div>
+                      {(tpl.readOnly || tpl.issues?.length || tpl.unsupportedIndicators?.length) ? (
+                        <div
+                          className="mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--app-warn)]"
+                          title={[
+                            ...(tpl.readOnly
+                              ? ["Saved by a newer version of MAWS. This build will not overwrite it."]
+                              : []),
+                            ...(tpl.issues ?? []),
+                            ...(tpl.unsupportedIndicators?.length
+                              ? [`Cannot apply: ${tpl.unsupportedIndicators.join(", ")}`]
+                              : []),
+                          ].join("\n")}
+                        >
+                          {tpl.readOnly ? "Read only" : "Needs attention"}
+                        </div>
+                      ) : null}
                     </button>
                     <button
                       type="button"
@@ -148,7 +266,7 @@ export function VelaTemplateMenu() {
                       type="button"
                       title="Apply to all charts"
                       className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px] text-(--app-muted) hover:bg-(--app-hover) hover:text-(--app-text)"
-                      onClick={() => applyToAll(tpl.id, tpl.name)}
+                      onClick={() => applyToAll(tpl.id)}
                     >
                       <FolderOpen size={14} strokeWidth={1.6} />
                     </button>

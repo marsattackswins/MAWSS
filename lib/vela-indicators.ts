@@ -14,6 +14,7 @@
  * change adds only what is new and removes only what is gone.
  */
 import type { Vela } from "@/lib/charting";
+import { DEFAULT_INDICATOR_SETTINGS } from "@/types";
 import type { IndicatorInstance, PaneNative } from "@/types";
 
 /**
@@ -104,72 +105,221 @@ function velaVwapAnchor(s: string): string {
   return map[s] ?? "Session";
 }
 
-/** MAWS line color → hex (MAWS colors may carry alpha; Vela inputs take plain colors). */
-function colorOf(s: string | undefined, fallback: string): string {
-  const c = (s ?? "").trim();
-  return c.length > 0 ? c : fallback;
+const LINE_STYLE_TO_VELA: Record<string, string> = {
+  solid: "Solid",
+  dashed: "Dashed",
+  dotted: "Dotted",
+};
+
+/** MAWS line style → the Vela catalog's dropdown label. */
+function velaLineStyle(style: unknown, fallback = "Solid"): string {
+  const key = typeof style === "string" ? style.toLowerCase() : "";
+  return LINE_STYLE_TO_VELA[key] ?? fallback;
+}
+
+/** The Vela catalog's dropdown label → MAWS line style (undefined when unrecognized). */
+function mawsLineStyle(style: unknown): "solid" | "dashed" | "dotted" | undefined {
+  const key = typeof style === "string" ? style.toLowerCase() : "";
+  return key === "solid" || key === "dashed" || key === "dotted" ? key : undefined;
+}
+
+function clampWidth(value: unknown, fallback = 1): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(1, Math.min(5, Math.round(value)))
+    : fallback;
+}
+
+function opacityAlpha(opacity: unknown): number {
+  const pct =
+    typeof opacity === "number" && Number.isFinite(opacity)
+      ? Math.max(0, Math.min(100, opacity))
+      : 100;
+  return Math.round((pct / 100) * 255);
+}
+
+/**
+ * MAWS color + opacity (0–100) → one Vela color input value.
+ *
+ * The Vela catalog takes color inputs as CSS colors and encodes opacity in the
+ * color's alpha (its own `transp` helper writes 8-digit hex), so a captured MAWS
+ * `opacity` only survives the trip to the chart when it rides the color.
+ */
+function velaColor(color: unknown, opacity: unknown): string | undefined {
+  if (typeof color !== "string" || color.trim() === "") return undefined;
+  const raw = color.trim();
+  const alpha = opacityAlpha(opacity);
+  const hex = /^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(raw);
+  if (hex) return `#${hex[1]}${alpha.toString(16).padStart(2, "0")}`;
+  const rgba = /^rgba?\(([^)]+)\)$/i.exec(raw);
+  if (rgba) {
+    const parts = rgba[1].split(",").map((part) => part.trim());
+    if (parts.length >= 3) {
+      return `rgba(${parts[0]}, ${parts[1]}, ${parts[2]}, ${(alpha / 255).toFixed(3)})`;
+    }
+  }
+  return raw;
+}
+
+/** The inverse of {@link velaColor}: split a Vela color input into MAWS color + opacity. */
+function mawsColor(value: unknown): { color?: string; opacity?: number } {
+  if (typeof value !== "string" || value.trim() === "") return {};
+  const raw = value.trim();
+  const hex = /^#([0-9a-f]{6})([0-9a-f]{2})$/i.exec(raw);
+  if (hex) {
+    return { color: `#${hex[1]}`, opacity: Math.round((parseInt(hex[2], 16) / 255) * 100) };
+  }
+  const rgba = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)$/i.exec(raw);
+  if (rgba) {
+    return {
+      color: `rgb(${rgba[1]}, ${rgba[2]}, ${rgba[3]})`,
+      opacity: Math.round(Number.parseFloat(rgba[4]) * 100),
+    };
+  }
+  return { color: raw };
+}
+
+/** One MAWS line style block (color + opacity + width + style) → Vela line inputs. */
+function lineInputs(
+  line: unknown,
+  fallback: { color: string; opacity: number; lineWidth: number; lineStyle: string },
+): { color: string; width: number; style: string } {
+  const value = (line ?? {}) as Record<string, unknown>;
+  return {
+    color: velaColor(value["color"], value["opacity"]) ?? velaColor(fallback.color, fallback.opacity) ?? fallback.color,
+    width: clampWidth(value["lineWidth"], fallback.lineWidth),
+    style: velaLineStyle(value["lineStyle"], velaLineStyle(fallback.lineStyle)),
+  };
 }
 
 /**
  * Map a MAWS study's settings onto the Vela native spec's input keys
  * (verified against vela/src/core/native-indicators/classics/*).
  */
-function nativeInputs(study: IndicatorInstance): Record<string, number | string | boolean> {
+export function nativeInputs(study: IndicatorInstance): Record<string, number | string | boolean> {
   const s = study.settings as Record<string, unknown>;
   const num = (k: string, d: number): number =>
     typeof s[k] === "number" && Number.isFinite(s[k]) ? (s[k] as number) : d;
   const str = (k: string, d: string): string =>
     typeof s[k] === "string" && s[k].length > 0 ? (s[k] as string) : d;
-  const line = (colorKey: string, widthKey: string, dColor: string): Record<string, unknown> => ({
-    color: colorOf(s[colorKey] as string | undefined, dColor),
-    lineWidth: typeof s[widthKey] === "number" ? (s[widthKey] as number) : 2,
-  });
 
   switch (study.type) {
-    case "ema":
+    case "ema": {
+      const d = DEFAULT_INDICATOR_SETTINGS.ema;
       return {
         maType: velaMaType(str("smoothingType", "ema")),
-        length: num("period", 9),
+        length: num("period", d.period),
         source: velaSource(str("source", "close")),
         offset: num("offset", 0),
-        ...line("color", "lineWidth", "#2962ff"),
+        color: velaColor(s["color"], s["opacity"]) ?? d.color,
+        lineWidth: clampWidth(s["lineWidth"], d.lineWidth),
       };
-    case "bb":
+    }
+    case "bb": {
+      const d = DEFAULT_INDICATOR_SETTINGS.bb;
+      const basis = lineInputs(s["basis"], d.basis);
+      const upper = lineInputs(s["upper"], d.upper);
+      const lower = lineInputs(s["lower"], d.lower);
+      const fill =
+        s["backgroundVisible"] === false
+          ? velaColor(s["backgroundColor"], 0)
+          : velaColor(s["backgroundColor"], s["backgroundOpacity"]);
       return {
-        length: num("period", 20),
+        length: num("period", d.period),
         source: velaSource(str("source", "close")),
-        mult: num("mult", 2),
+        mult: num("mult", d.mult),
         offset: num("offset", 0),
+        basisColor: basis.color,
+        basisWidth: basis.width,
+        basisStyle: basis.style,
+        upperColor: upper.color,
+        upperWidth: upper.width,
+        upperStyle: upper.style,
+        lowerColor: lower.color,
+        lowerWidth: lower.width,
+        lowerStyle: lower.style,
+        fillColor: fill ?? velaColor(d.backgroundColor, d.backgroundOpacity) ?? d.backgroundColor,
       };
-    case "rsi":
+    }
+    case "rsi": {
+      const d = DEFAULT_INDICATOR_SETTINGS.rsi;
       return {
-        length: num("period", 14),
-        source: "Close",
-        ...line("color", "lineWidth", "#7e57c2"),
+        length: num("period", d.period),
+        source: velaSource(str("source", "close")),
+        overbought: num("upperLevel", d.upperLevel),
+        oversold: num("lowerLevel", d.lowerLevel),
+        color: velaColor(s["color"], s["opacity"]) ?? d.color,
+        lineWidth: clampWidth(s["lineWidth"], d.lineWidth),
       };
-    case "stoch":
-      return {
-        kLength: num("length", 14),
-        kSmoothing: num("kSmoothing", 1),
-        dLength: num("dSmoothing", 3),
+    }
+    case "stoch": {
+      const d = DEFAULT_INDICATOR_SETTINGS.stoch;
+      const k = lineInputs(s["k"], d.k);
+      const dLine = lineInputs(s["d"], d.d);
+      const upper = lineInputs(s["upper"], d.upper);
+      const middle = lineInputs(s["middle"], d.middle);
+      const lower = lineInputs(s["lower"], d.lower);
+      const bandLevel = (band: unknown, fallback: number): number => {
+        const value = (band ?? {}) as Record<string, unknown>;
+        return typeof value["level"] === "number" && Number.isFinite(value["level"])
+          ? (value["level"] as number)
+          : fallback;
       };
-    case "atr":
+      const bandVisible = (band: unknown): boolean =>
+        (band as Record<string, unknown> | undefined)?.["visible"] !== false;
       return {
-        length: num("period", 14),
-        ...line("color", "lineWidth", "#ff9800"),
+        kLength: num("length", d.length),
+        kSmoothing: num("kSmoothing", d.kSmoothing),
+        dLength: num("dSmoothing", d.dSmoothing),
+        kColor: k.color,
+        kStyle: k.style,
+        kVisible: s["kVisible"] !== false,
+        dColor: dLine.color,
+        dStyle: dLine.style,
+        dVisible: s["dVisible"] !== false,
+        overbought: bandLevel(s["upper"], d.upper.level),
+        overboughtColor: upper.color,
+        overboughtStyle: upper.style,
+        obVisible: bandVisible(s["upper"]),
+        middle: bandLevel(s["middle"], d.middle.level),
+        middleColor: middle.color,
+        middleStyle: middle.style,
+        midVisible: bandVisible(s["middle"]),
+        oversold: bandLevel(s["lower"], d.lower.level),
+        oversoldColor: lower.color,
+        oversoldStyle: lower.style,
+        osVisible: bandVisible(s["lower"]),
+        fillColor:
+          s["backgroundVisible"] === false
+            ? (velaColor(s["backgroundColor"], 0) ?? d.backgroundColor)
+            : (velaColor(s["backgroundColor"], s["backgroundOpacity"]) ?? d.backgroundColor),
       };
-    case "adx":
+    }
+    case "atr": {
+      const d = DEFAULT_INDICATOR_SETTINGS.atr;
       return {
-        diLength: num("period", 14),
-        adxLength: num("period", 14),
-        ...line("color", "lineWidth", "#26a69a"),
+        length: num("period", d.period),
+        color: velaColor(s["color"], s["opacity"]) ?? d.color,
+      };
+    }
+    case "adx": {
+      const d = DEFAULT_INDICATOR_SETTINGS.adx;
+      return {
+        diLength: num("period", d.period),
+        adxLength: num("period", d.period),
+        color: velaColor(s["color"], s["opacity"]) ?? d.color,
         showMidline: s["showMidline"] !== false,
       };
-    case "vwap":
+    }
+    case "vwap": {
+      const d = DEFAULT_INDICATOR_SETTINGS.vwap;
+      const color = velaColor(s["color"], s["opacity"]) ?? d.color;
       return {
         anchor: velaVwapAnchor(str("anchorPeriod", "session")),
         source: velaSource(str("source", "hlc3")),
+        ...(color ? { bullColor: color, bearColor: color } : {}),
+        hideDwm: s["hideOn1DOrAbove"] !== false,
       };
+    }
     default:
       return {};
   }
@@ -186,6 +336,24 @@ const MA_BACK: Record<string, string> = {
   WMA: "wma",
   "RMA (SMMA)": "smma",
 };
+
+/** One Vela line-input trio → a complete MAWS `IndicatorLineStyleSettings`. */
+function reverseLine(
+  inputs: Record<string, unknown>,
+  keys: { color: string; width?: string; style?: string },
+  fallback: { color: string; opacity: number; lineWidth: number; lineStyle: string },
+): Record<string, unknown> {
+  const color = mawsColor(inputs[keys.color]);
+  const widthKey = keys.width ?? "";
+  const width = typeof inputs[widthKey] === "number" ? clampWidth(inputs[widthKey]) : fallback.lineWidth;
+  const style = keys.style ? mawsLineStyle(inputs[keys.style]) ?? fallback.lineStyle : fallback.lineStyle;
+  return {
+    color: color.color ?? fallback.color,
+    opacity: color.opacity ?? fallback.opacity,
+    lineWidth: width,
+    lineStyle: style,
+  };
+}
 
 /**
  * Translate a managed handle's live Vela inputs back into MAWS study-setting
@@ -212,45 +380,99 @@ export function velaInputsToStudySettings(
   };
 
   switch (type) {
-    case "ema":
+    case "ema": {
+      const d = DEFAULT_INDICATOR_SETTINGS.ema;
+      const color = mawsColor(inputs["color"]);
       put("period", num("length"));
       put("smoothingType", MA_BACK[str("maType") ?? ""]);
       put("source", str("source")?.toLowerCase());
       put("offset", num("offset"));
-      put("color", str("color"));
-      put("lineWidth", num("lineWidth"));
+      put("color", color.color);
+      put("opacity", color.opacity);
+      put("lineWidth", num("lineWidth") === undefined ? undefined : clampWidth(inputs["lineWidth"], d.lineWidth));
       break;
-    case "bb":
+    }
+    case "bb": {
+      const d = DEFAULT_INDICATOR_SETTINGS.bb;
       put("period", num("length"));
       put("source", str("source")?.toLowerCase());
       put("mult", num("mult"));
       put("offset", num("offset"));
+      put("basis", reverseLine(inputs, { color: "basisColor", width: "basisWidth", style: "basisStyle" }, d.basis));
+      put("upper", reverseLine(inputs, { color: "upperColor", width: "upperWidth", style: "upperStyle" }, d.upper));
+      put("lower", reverseLine(inputs, { color: "lowerColor", width: "lowerWidth", style: "lowerStyle" }, d.lower));
+      const fill = mawsColor(inputs["fillColor"]);
+      put("backgroundColor", fill.color);
+      put("backgroundOpacity", fill.opacity);
+      if (fill.opacity !== undefined) put("backgroundVisible", fill.opacity > 0);
       break;
-    case "rsi":
+    }
+    case "rsi": {
+      const color = mawsColor(inputs["color"]);
       put("period", num("length"));
-      put("color", str("color"));
-      put("lineWidth", num("lineWidth"));
+      put("source", str("source")?.toLowerCase());
+      put("upperLevel", num("overbought"));
+      put("lowerLevel", num("oversold"));
+      put("color", color.color);
+      put("opacity", color.opacity);
+      put("lineWidth", num("lineWidth") === undefined ? undefined : clampWidth(inputs["lineWidth"]));
       break;
-    case "stoch":
+    }
+    case "stoch": {
+      const d = DEFAULT_INDICATOR_SETTINGS.stoch;
       put("length", num("kLength"));
       put("kSmoothing", num("kSmoothing"));
       put("dSmoothing", num("dLength"));
+      put("k", reverseLine(inputs, { color: "kColor", style: "kStyle" }, d.k));
+      put("d", reverseLine(inputs, { color: "dColor", style: "dStyle" }, d.d));
+      put("kVisible", inputs["kVisible"] as boolean | undefined);
+      put("dVisible", inputs["dVisible"] as boolean | undefined);
+      const band = (
+        colorKey: string,
+        styleKey: string,
+        levelKey: string,
+        visibleKey: string,
+        fallback: typeof d.upper,
+      ): Record<string, unknown> => ({
+        ...reverseLine(inputs, { color: colorKey, style: styleKey }, fallback),
+        level: typeof inputs[levelKey] === "number" ? inputs[levelKey] : fallback.level,
+        visible: inputs[visibleKey] === undefined ? fallback.visible : inputs[visibleKey] !== false,
+      });
+      put("upper", band("overboughtColor", "overboughtStyle", "overbought", "obVisible", d.upper));
+      put("middle", band("middleColor", "middleStyle", "middle", "midVisible", d.middle));
+      put("lower", band("oversoldColor", "oversoldStyle", "oversold", "osVisible", d.lower));
+      const fill = mawsColor(inputs["fillColor"]);
+      put("backgroundColor", fill.color);
+      put("backgroundOpacity", fill.opacity);
+      if (fill.opacity !== undefined) put("backgroundVisible", fill.opacity > 0);
       break;
-    case "atr":
+    }
+    case "atr": {
+      const color = mawsColor(inputs["color"]);
       put("period", num("length"));
-      put("color", str("color"));
-      put("lineWidth", num("lineWidth"));
+      put("color", color.color);
+      put("opacity", color.opacity);
+      put("lineWidth", num("lineWidth") === undefined ? undefined : clampWidth(inputs["lineWidth"]));
       break;
-    case "adx":
+    }
+    case "adx": {
+      const color = mawsColor(inputs["color"]);
       put("period", num("diLength") ?? num("adxLength"));
-      put("color", str("color"));
-      put("lineWidth", num("lineWidth"));
+      put("color", color.color);
+      put("opacity", color.opacity);
+      put("lineWidth", num("lineWidth") === undefined ? undefined : clampWidth(inputs["lineWidth"]));
       put("showMidline", inputs["showMidline"] as boolean | undefined);
       break;
-    case "vwap":
+    }
+    case "vwap": {
+      const color = mawsColor(inputs["bullColor"] ?? inputs["color"]);
       put("anchorPeriod", str("anchor")?.toLowerCase());
       put("source", str("source")?.toLowerCase());
+      put("color", color.color);
+      put("opacity", color.opacity);
+      put("hideOn1DOrAbove", inputs["hideDwm"] as boolean | undefined);
       break;
+    }
     default:
       break;
   }
@@ -417,7 +639,14 @@ function pruneStrayDuplicates(chart: Vela): void {
     const twin = h.nativeType !== undefined ? owned.get(h.nativeType) : undefined;
     if (!twin || twin.id === h.id) continue;
     try {
-      if (JSON.stringify(h.inputValues()) !== JSON.stringify(twin.inputValues())) continue;
+      // A stray restored before a mapping expansion can lack the newer keys the
+      // owned twin just received; treat a matching subset as the same copy.
+      const stray = h.inputValues() as Record<string, unknown>;
+      const ownedInputs = twin.inputValues() as Record<string, unknown>;
+      const same = Object.entries(stray).every(
+        ([key, value]) => JSON.stringify(ownedInputs[key]) === JSON.stringify(value),
+      );
+      if (!same) continue;
       h.remove();
     } catch {
       /* already gone */
@@ -426,13 +655,32 @@ function pruneStrayDuplicates(chart: Vela): void {
 }
 
 /**
+ * Per-chart queue of reconciliations. Two quick applies (or an apply racing the
+ * store subscription) must not interleave their awaits: each runs to completion
+ * in call order, so the LAST requested state is the one left mounted.
+ */
+const syncQueue = new WeakMap<Vela, Promise<void>>();
+
+/**
  * Reconcile the chart's MAWS studies with what is mounted:
  * add new scripts, remove scripts whose study disappeared.
+ *
+ * Serialized per chart — see {@link syncQueue}.
  */
-export async function syncVelaIndicators(
-  chart: Vela,
-  studies: IndicatorInstance[],
-): Promise<void> {
+export function syncVelaIndicators(chart: Vela, studies: IndicatorInstance[]): Promise<void> {
+  latestStudies.set(chart, studies);
+  const previous = syncQueue.get(chart) ?? Promise.resolve();
+  const next = previous.then(() => reconcileIndicators(chart, studies));
+  syncQueue.set(chart, next.catch(() => undefined));
+  return next;
+}
+
+/** Wait for the chart's pending managed-indicator reconciliation (tests/teardown). */
+export function whenIndicatorSyncSettles(chart: Vela): Promise<void> {
+  return syncQueue.get(chart) ?? Promise.resolve();
+}
+
+async function reconcileIndicators(chart: Vela, studies: IndicatorInstance[]): Promise<void> {
   latestStudies.set(chart, studies);
   watchIndicatorErrors(chart);
 
@@ -442,19 +690,41 @@ export async function syncVelaIndicators(
   const desired = new Map<string, IndicatorInstance>();
   for (const study of studies) {
     if (study.hidden) continue;
+    // A study whose MAWS settings say `visible: false` is not drawn either — the
+    // setting had no consumer before, so templates saved an invisible plot that
+    // came back visible on the next apply.
+    if ((study.settings as { visible?: boolean }).visible === false) continue;
     if (!NATIVE_SPEC[study.type]) continue;
     desired.set(managedIndicatorId(study.id), study);
   }
 
   const current = idsOf(chart);
+  const reverse = reverseOf(chart);
+  const desiredStudyIds = new Set([...desired.values()].map((study) => study.id));
+  /** The live handle the bridge mapped to `studyId`, if it still exists. */
+  const liveHandleFor = (studyId: string) => {
+    for (const [handleId, mapped] of reverse) {
+      if (mapped !== studyId) continue;
+      const handle = chart.indicators().find((h) => h.id === handleId);
+      if (handle) return handle;
+    }
+    return undefined;
+  };
+  const forgetStudy = (studyId: string): void => {
+    for (const [handleId, mapped] of [...reverse]) {
+      if (mapped !== studyId) continue;
+      reverse.delete(handleId);
+      current.delete(handleId);
+    }
+  };
 
   // Remove studies that are gone (or now hidden).
-  for (const id of [...current]) {
-    if (desired.has(id)) continue;
-    current.delete(id);
-    reverseOf(chart).delete(id);
+  for (const [handleId, studyId] of [...reverse]) {
+    if (desiredStudyIds.has(studyId)) continue;
+    reverse.delete(handleId);
+    current.delete(handleId);
     try {
-      chart.indicators().find((h) => h.id === id)?.remove();
+      chart.indicators().find((h) => h.id === handleId)?.remove();
     } catch {
       /* already torn down */
     }
@@ -463,23 +733,26 @@ export async function syncVelaIndicators(
   // Add newly enabled studies as Vela natives (no scripting engine).
   let failed = false;
   for (const [id, study] of desired) {
-    if (current.has(id)) {
+    const mounted = liveHandleFor(study.id);
+    if (mounted) {
       // Already mounted: push changed inputs so an edit made on either surface
       // (MAWS settings modal → store, or Vela's in-chart dialog → write-back)
       // reaches the live handle without a remove/re-add cycle. Compare only
       // the keys MAWS owns so Vela-side extras don't oscillate.
       try {
-        const handle = chart.indicators().find((h) => h.id === id);
         const wanted = nativeInputs(study);
-        const live = handle?.inputValues() as Record<string, unknown> | undefined;
-        if (handle && Object.entries(wanted).some(([k, v]) => live?.[k] !== v)) {
-          handle.setInputs(wanted);
+        const live = mounted.inputValues() as Record<string, unknown>;
+        if (Object.entries(wanted).some(([k, v]) => live[k] !== v)) {
+          mounted.setInputs(wanted);
         }
       } catch {
         /* handle without the inputs seam — the next remount applies the store state */
       }
       continue;
     }
+    // A mapping whose handle is gone (removed outside the bridge) is stale — drop
+    // it so the study is re-mounted once instead of on every sync.
+    forgetStudy(study.id);
     const nativeType = NATIVE_SPEC[study.type]!;
     // Restored ledger handle for this study? Adopt it rather than duplicating it.
     if (adoptRestored(chart, nativeType, current, study)) continue;
@@ -496,7 +769,7 @@ export async function syncVelaIndicators(
         current.add(actualId);
       }
       // Map Vela's actual handle id back to the MAWS study id for reverse lookup.
-      reverseOf(chart).set(actualId, study.id);
+      reverse.set(actualId, study.id);
     } catch (err) {
       current.delete(id);
       failed = true;
@@ -518,22 +791,50 @@ export async function syncVelaIndicators(
   }
 }
 
-/** Replace user-managed native indicators on a live chart with the pane's saved set. */
-export function syncPaneNativeIndicators(chart: Vela, natives: PaneNative[]): void {
+/** One native's full captured shape, with absent props normalized to `{}`. */
+function nativeShape(native: {
+  type: string;
+  inputs: Record<string, unknown>;
+  props?: Record<string, unknown>;
+  hidden?: boolean;
+}): { type: string; inputs: Record<string, unknown>; props: Record<string, unknown>; hidden: boolean } {
+  return {
+    type: native.type,
+    inputs: native.inputs,
+    props: native.props ?? {},
+    hidden: Boolean(native.hidden),
+  };
+}
+
+/**
+ * Replace user-managed native indicators on a live chart with the pane's saved
+ * set. Returns the types the chart refused, so a caller (a template apply) can
+ * tell the user which indicators were left out instead of only logging it.
+ */
+export function syncPaneNativeIndicators(chart: Vela, natives: PaneNative[]): string[] {
+  const skipped: string[] = [];
   const existing = chart.indicators().filter(
     (handle) =>
       handle.nativeType != null &&
-      handle.nativeType !== "volume" &&
-      !isManagedHandle(chart, handle.id),
+      !isManagedHandle(chart, handle.id) &&
+      !(typeof handle.id === "string" && isManagedId(handle.id)),
   );
-  const current = existing.map((handle) => ({
-    type: handle.nativeType!,
-    inputs: handle.inputValues(),
-    hidden: !handle.visible,
-  }));
-  if (JSON.stringify(current) === JSON.stringify(natives)) return;
+  const current = existing.map((handle) =>
+    nativeShape({
+      type: handle.nativeType!,
+      inputs: handle.inputValues(),
+      props: handle.propValues(),
+      hidden: !handle.visible,
+    }),
+  );
+  const wanted = natives.map((native) => nativeShape(native));
+  if (JSON.stringify(current) === JSON.stringify(wanted)) return skipped;
 
+  // Volume is the workspace's auto-indicator: an entry in the template restores
+  // its styling, but its ABSENCE must not remove the chart's volume layer.
+  const hasVolume = wanted.some((native) => native.type === "volume");
   for (const handle of existing) {
+    if (handle.nativeType === "volume" && !hasVolume) continue;
     try {
       handle.remove();
     } catch (error) {
@@ -546,13 +847,26 @@ export function syncPaneNativeIndicators(chart: Vela, natives: PaneNative[]): vo
       const handle = chart.addNativeIndicator(native.type, { inputs: native.inputs });
       if (handle.nativeType !== native.type) {
         console.error(`[vela-indicators] Could not add native indicator "${native.type}".`);
+        skipped.push(native.type);
         continue;
+      }
+      // A single-instance type (volume) can come back as the handle that was
+      // already mounted, so push the captured values onto it explicitly.
+      if (JSON.stringify(handle.inputValues()) !== JSON.stringify(native.inputs)) {
+        handle.setInputs(native.inputs);
+      }
+      if (native.props && Object.keys(native.props).length > 0 && typeof handle.setProps === "function") {
+        if (JSON.stringify(handle.propValues()) !== JSON.stringify(native.props)) {
+          handle.setProps(native.props);
+        }
       }
       handle.setVisible(!native.hidden);
     } catch (error) {
       console.error(`[vela-indicators] Could not add native indicator "${native.type}".`, error);
+      skipped.push(native.type);
     }
   }
+  return skipped;
 }
 
 /** Remove every indicator this bridge mounted (chart teardown). */

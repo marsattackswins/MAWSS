@@ -337,6 +337,38 @@ export function serializePineScripts(chart: Vela): { scripts: PersistedPineScrip
   return scripts.length > 0 ? { scripts } : undefined;
 }
 
+/**
+ * Replace the chart's script indicators with a saved set — the template apply path.
+ *
+ * Scripts are NOT part of Vela's indicator ledger (their names never resolve against
+ * a manifest), so `renderer.getConfig()`/the cell ledger never carry them; chart
+ * templates capture them through {@link serializePineScripts} and restore them here.
+ * Existing scripts are removed first so a template fully determines the script set.
+ */
+export function applyPineScripts(chart: Vela, scripts: readonly PersistedPineScript[]): void {
+  for (const handle of scriptIndicators(chart)) {
+    try {
+      handle.remove();
+    } catch {
+      /* already torn down */
+    }
+  }
+  for (const script of scripts) {
+    try {
+      const handle = chart.addIndicator(script.script, {
+        id: script.id,
+        language: "pine",
+        title: script.name,
+        ...(script.inputs ? { inputs: script.inputs } : {}),
+        ...(script.props ? { props: script.props } : {}),
+      });
+      if (script.hidden) handle.setVisible(false);
+    } catch (error) {
+      console.warn(`[maws] Could not restore chart template script \"${script.name}\".`, error);
+    }
+  }
+}
+
 /** Turn one persisted script into the shell's add entry. */
 export function toExternalEntry(script: PersistedPineScript): ExternalIndicatorEntry {
   return {

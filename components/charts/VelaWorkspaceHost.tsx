@@ -45,7 +45,12 @@ import {
 } from "@/lib/vela-chart-settings";
 import { registerChartVisibilityActions } from "@/lib/vela-context-actions";
 import { registerMawsSymbolSearch } from "@/lib/vela-symbol-search";
-import { ensurePineStatePersistence, watchPineSources } from "@/lib/vela-pine-scripts";
+import {
+  applyPineScripts,
+  ensurePineStatePersistence,
+  serializePineScripts,
+  watchPineSources,
+} from "@/lib/vela-pine-scripts";
 import { applyTemplate, getTemplates } from "@/lib/vela-templates";
 import { VelaWorkspaceOverlays } from "@/components/charts/VelaWorkspaceOverlays";
 import type { ChartPaneState } from "@/types";
@@ -205,9 +210,11 @@ export function VelaWorkspaceHost() {
       screenshot: () => ws.screenshot(),
       downloadScreenshot: () => ws.downloadScreenshot(),
       maximizeCell: (id) => ws.maximizeCell(id),
+      zoom: (direction) => ws.zoom(direction),
       // The shell's symbol button opens Vela's own search dialog (the picker bare
       // typing reaches) — one search UI, futures-only rows, watchlist stars.
       openSymbolSearch: (query) => ws.context().openSymbolSearch(query),
+      openIndicators: () => ws.openIndicators(),
       // Vela's own layout picker, mounted on the shell's Layouts button — picks route
       // through the store so the bridge below (store → ws.setLayout) stays the only
       // order-flow, and sync switches ride the persisted `layoutSync`.
@@ -321,6 +328,14 @@ export function VelaWorkspaceHost() {
         el: cell.host,
         getTemplatePrefs: () => cell.templatePrefs(),
         applyTemplatePrefs: (prefs) => cell.applyTemplatePrefs(prefs),
+        // Script indicators live in the cell's `ext` bag, never in the ledger —
+        // templates capture and restore them through these seams.
+        getTemplateScripts: () => serializePineScripts(cell.chart)?.scripts ?? [],
+        applyTemplateScripts: (scripts) =>
+          cell.history.silently(() => applyPineScripts(cell.chart, scripts)),
+        // A template that names indicators this build cannot apply must say so
+        // where the user looks, not only in the console.
+        showTemplateWarning: (message) => ws.toast(message, "error", 6000),
       });
       // All per-cell MAWS wiring rides one disposer keyed by cell.
       cellWiring.set(id, wireCell(ws, id));

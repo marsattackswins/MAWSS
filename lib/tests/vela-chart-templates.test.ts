@@ -154,9 +154,10 @@ describe("vela-templates target resolution", () => {
 
     expect(toggleTemplateFavorite(template!.id)).toBe(true);
     expect(getTemplates().find((entry) => entry.id === template!.id)?.favorite).toBe(true);
-    expect(JSON.parse(templateStorage.get("maws.vela-templates") ?? "[]")).toContainEqual(
-      expect.objectContaining({ id: template!.id, favorite: true }),
-    );
+    const stored = (
+      JSON.parse(templateStorage.get("maws.vela-templates") ?? "{}") as { templates?: unknown[] }
+    ).templates;
+    expect(stored).toContainEqual(expect.objectContaining({ id: template!.id, favorite: true }));
   });
 
   it("saves and applies the chart's managed and native indicators to a selected pane", () => {
@@ -183,17 +184,28 @@ describe("vela-templates target resolution", () => {
     };
     const addedNative: PaneNative[] = [];
     const visibleChanges: boolean[] = [];
-    const liveNativeHandles: Array<{
+    type LiveNative = {
       nativeType: string;
       visible: boolean;
+      inputs: Record<string, unknown>;
+      props: Record<string, unknown>;
       inputValues: () => Record<string, unknown>;
+      propValues: () => Record<string, unknown>;
+      setInputs: (inputs: Record<string, unknown>) => void;
+      setProps: (props: Record<string, unknown>) => void;
       setVisible: (visible: boolean) => void;
       remove: () => void;
-    }> = [];
-    const oldNative = {
+    };
+    const liveNativeHandles: LiveNative[] = [];
+    const oldNative: LiveNative = {
       nativeType: "rsi",
       visible: true,
+      inputs: { length: 14 },
+      props: {},
       inputValues: () => ({ length: 14 }),
+      propValues: () => ({}),
+      setInputs: () => {},
+      setProps: () => {},
       setVisible: () => {},
       remove: jest.fn(() => liveNativeHandles.splice(liveNativeHandles.indexOf(oldNative), 1)),
     };
@@ -207,10 +219,19 @@ describe("vela-templates target resolution", () => {
         indicators: () => liveNativeHandles,
         addNativeIndicator: (type: string, options: { inputs: PaneNative["inputs"] }) => {
           addedNative.push({ type, inputs: options.inputs });
-          const handle = {
+          const handle: LiveNative = {
             nativeType: type,
             visible: true,
-            inputValues: () => options.inputs,
+            inputs: options.inputs,
+            props: {},
+            inputValues: () => handle.inputs,
+            propValues: () => handle.props,
+            setInputs: (inputs: Record<string, unknown>) => {
+              handle.inputs = inputs;
+            },
+            setProps: (props: Record<string, unknown>) => {
+              handle.props = props;
+            },
             setVisible: (visible: boolean) => {
               visibleChanges.push(visible);
               handle.visible = visible;

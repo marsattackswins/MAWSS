@@ -11,13 +11,13 @@ import {
  * Automated persistence-compatibility guard for the single workspace key
  * (maws.workspace.v6). Replaces "diff the persisted schema by eye":
  *
- *   1. partialize output must contain EXACTLY the approved 46-key set;
+ *   1. partialize output must contain EXACTLY the approved 52-key set;
  *   2. runtime-only fields (feed values, menus, drawing session state) must
  *      never be persisted — hotSymbols included, from the moment it exists;
  *   3. partialize output must be JSON-serializable;
  *   4. hydrating the REAL root store from a representative legacy V6 fixture
  *      must restore the normalized state (renames, merges, migrations);
- *   5. the debounced write path must persist exactly the same 46-key set;
+ *   5. the debounced write path must persist exactly the same 52-key set;
  *
  * The store is imported fresh via jest.isolateModules with a minimal
  * window/localStorage stub (jest env is "node"). zustand's persist hydration
@@ -52,6 +52,7 @@ const EXPECTED_PERSISTED_KEYS = [
   "layoutTracks",
   "magnet",
   "newsCollapsed",
+  "orderflowSizeUnit",
   "orientation",
   "paneStretchFactors",
   "panes",
@@ -62,11 +63,16 @@ const EXPECTED_PERSISTED_KEYS = [
   "rightDock",
   "rightDockOrder",
   "rightOpen",
+  "rightPanelOpen",
   "rightWidth",
   "rowDensity",
-  "shortcuts",
   "stayInDrawingMode",
   "strategyCardsHeight",
+  "symbolPanelDocked",
+  "symbolPanelHeight",
+  "symbolPanelNewsOpen",
+  "symbolPanelSessionsOpen",
+  "symbolPanelTechnicalsOpen",
   "symbolTrading",
   "technicalsCollapsed",
   "watchlist",
@@ -75,8 +81,8 @@ const EXPECTED_PERSISTED_KEYS = [
   "watchlistGroups",
   "watchlistHeight",
 ].sort();
-if (EXPECTED_PERSISTED_KEYS.length !== 46) {
-  throw new Error("Approved persisted key set must contain exactly 46 keys");
+if (EXPECTED_PERSISTED_KEYS.length !== 52) {
+  throw new Error("Approved persisted key set must contain exactly 52 keys");
 }
 
 /** Fields that must NEVER be persisted (runtime-only by design). */
@@ -93,7 +99,6 @@ const RUNTIME_ONLY_KEYS = [
   "brokerDialogOpen",
   "indicatorSettingsId",
   "drawingSettingsTarget",
-  "rightPanelOpen", // panel-body fold (arrow + rail icons), session-local by design
   "selectedDrawingId",
   "drawingHistory",
   "drawingHistoryIndex",
@@ -198,6 +203,7 @@ describe("persistence compatibility (maws.workspace.v6)", () => {
   it("normalizes persisted font choices and defaults legacy settings", () => {
     expect(normalizeAppSettings({}).fontFamily).toBe("trebuchet-ms");
     expect(normalizeAppSettings({ fontFamily: "jetbrains-mono" }).fontFamily).toBe("jetbrains-mono");
+    expect(normalizeAppSettings({ fontFamily: "iosevka" }).fontFamily).toBe("iosevka");
     expect(normalizeAppFontFamily("current")).toBe("trebuchet-ms");
     expect(normalizeAppFontFamily("ibm-plex-mono")).toBe("roboto-mono");
     expect(normalizeAppFontFamily("fira-code")).toBe("inconsolata");
@@ -211,7 +217,7 @@ describe("persistence compatibility (maws.workspace.v6)", () => {
     expect(readPersistedAppFontFamily()).toBe("ubuntu");
   });
 
-  it("partialize outputs exactly the approved 46-key set", () => {
+  it("partialize outputs exactly the approved 52-key set", () => {
     installWindow();
     const { useAppStore, workspacePartialize } = freshStore();
     const out = workspacePartialize(useAppStore.getState());
@@ -273,6 +279,7 @@ describe("persistence compatibility (maws.workspace.v6)", () => {
       "journal",
       // Order-flow tape joined the rail; persisted order is migrated on hydrate.
       "tape",
+      "depth",
       "admin",
     ]);
     expect(s.bottomTab).toBe("positions");
@@ -340,7 +347,7 @@ describe("persistence compatibility (maws.workspace.v6)", () => {
     expect(useAppStore.getState().connectedBroker).toBeNull();
   });
 
-  it("debounced write path persists exactly the 46-key set", () => {
+  it("debounced write path persists exactly the 52-key set", () => {
     jest.useFakeTimers();
     const map = installWindow();
     const { useAppStore } = freshStore();

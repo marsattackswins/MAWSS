@@ -18,6 +18,12 @@ export type ChartHandle = {
   getTemplatePrefs?: () => ChartTemplatePrefs;
   /** Apply host-owned display preferences captured by chart templates. */
   applyTemplatePrefs?: (prefs: ChartTemplatePrefs) => void;
+  /** Live script/Pine indicators captured by chart templates (from the cell's ext bag). */
+  getTemplateScripts?: () => ChartTemplateScript[];
+  /** Replace the chart's script/Pine indicators with a template's snapshot. */
+  applyTemplateScripts?: (scripts: ChartTemplateScript[]) => void;
+  /** Show a visible warning when a template apply had to skip indicators. */
+  showTemplateWarning?: (message: string) => void;
 };
 
 export type ChartTemplatePrefs = {
@@ -25,6 +31,16 @@ export type ChartTemplatePrefs = {
   replayWatermark: boolean;
   indicatorTitles: boolean;
   indicatorValues: boolean;
+};
+
+/** One script (Pine / external) indicator captured by a chart template. */
+export type ChartTemplateScript = {
+  id: string;
+  name: string;
+  script: string;
+  inputs?: Record<string, number | string | boolean>;
+  props?: Record<string, number | string | boolean>;
+  hidden?: boolean;
 };
 
 /**
@@ -72,7 +88,7 @@ if (process.env.NODE_ENV !== "production" && typeof window !== "undefined") {
 // ── workspace engine handle (VelaWorkspace migration) ──────────────────────
 // When the workspace engine hosts the grid, shell surfaces (TopBar screenshot,
 // AppShell shortcuts) reach the shared VelaWorkspace through this accessor.
-type WorkspaceHandle = {
+export type WorkspaceHandle = {
   /** Shared replay controller for all live workspace cells. */
   replay: WorkspaceReplay;
   /** Composite screenshot of the whole grid → PNG data URL (null when empty). */
@@ -81,12 +97,20 @@ type WorkspaceHandle = {
   downloadScreenshot(): void;
   /** Maximize one cell over the grid (null restores). */
   maximizeCell(id: string | null): void;
+  /** Zoom the ACTIVE chart in/out through the workspace's own glider. */
+  zoom(direction: "in" | "out"): void;
   /**
    * Open VELA's symbol search dialog for the ACTIVE cell — the same picker a bare
    * keystroke over the grid reaches (the shell's symbol button calls this instead of
    * drawing a picker of its own). An optional query seeds the field.
    */
   openSymbolSearch(query?: string): void;
+  /**
+   * Open the indicator picker for the ACTIVE cell — the command registry owns the
+   * `/` chord, so it dispatches here instead of leaving the key to the chart's own
+   * focus-scoped keymap. Returns false when the layout has no picker.
+   */
+  openIndicators(): boolean;
   /**
    * Mount VELA's layout picker on a shell trigger (the workspace root is the panel's
    * token/positioning host, so the picker itself lives with the workspace). Returns

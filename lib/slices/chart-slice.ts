@@ -122,10 +122,19 @@ export type ChartSliceActions = {
   /** Replaces the pane's persisted Vela-native indicator instances. */
   setPaneNatives: (
     paneId: string,
-    natives: Array<{ type: string; inputs: Record<string, number | string | boolean>; hidden?: boolean }> | undefined,
+    natives:
+      | Array<{
+          type: string;
+          inputs: Record<string, number | string | boolean>;
+          props?: Record<string, number | string | boolean>;
+          hidden?: boolean;
+        }>
+      | undefined,
   ) => void;
   /** Bridges the Vela cell's dehydrated state doc into the persisted store. */
   setPaneVelaState: (paneId: string, velaState: Record<string, unknown> | undefined) => void;
+  /** Remember which chart template this pane last applied or saved. */
+  setPaneActiveTemplate: (paneId: string, templateId: string | null) => void;
   /** Replaces a pane's drawings WHOLESALE — the drawings bridge's settle step
    *  (`lib/vela-drawings.ts`), which must mirror Vela's live set without the undo
    *  history entries the per-drawing actions record. */
@@ -399,6 +408,14 @@ export function createChartSlice(set: RootSet, get: RootGet): ChartSlice {
       set({
         panes: get().panes.map((p) =>
           p.id === paneId && p.velaState !== velaState ? { ...p, velaState } : p,
+        ),
+      }),
+    setPaneActiveTemplate: (paneId, templateId) =>
+      set({
+        panes: get().panes.map((p) =>
+          p.id === paneId && (p.activeTemplateId ?? null) !== templateId
+            ? { ...p, activeTemplateId: templateId ?? undefined }
+            : p,
         ),
       }),
     setPaneDrawings: (paneId, drawings) =>

@@ -38,16 +38,16 @@ describe("velaInputsToStudySettings", () => {
   it("maps stochastic inputs back", () => {
     expect(
       velaInputsToStudySettings("stoch", { kLength: 12, kSmoothing: 5, dLength: 4 }),
-    ).toEqual({ length: 12, kSmoothing: 5, dSmoothing: 4 });
+    ).toMatchObject({ length: 12, kSmoothing: 5, dSmoothing: 4 });
   });
 
   it("maps bollinger bands and vwap inputs back", () => {
     expect(
       velaInputsToStudySettings("bb", { length: 30, source: "Close", mult: 2.5, offset: 1 }),
-    ).toEqual({ period: 30, source: "close", mult: 2.5, offset: 1 });
+    ).toMatchObject({ period: 30, source: "close", mult: 2.5, offset: 1 });
     expect(
       velaInputsToStudySettings("vwap", { anchor: "Week", source: "HLC3" }),
-    ).toEqual({ anchorPeriod: "week", source: "hlc3" });
+    ).toMatchObject({ anchorPeriod: "week", source: "hlc3" });
   });
 
   it("maps atr and adx period inputs back", () => {

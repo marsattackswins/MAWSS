@@ -457,6 +457,7 @@ export type DockId =
   | "scripts" // Pine script editor (Vela scripting engine)
   | "journal" // Trade Journal preview (expand opens the full suite)
   | "tape" // Order-flow tape (display-only aggregate trades)
+  | "depth" // DOM ladder (display-only partial book depth)
   | "admin"; // Operations Console preview (expand opens /admin)
 
 export type PriceAlert = {
@@ -1021,6 +1022,8 @@ export type PaneNative = {
   /** Vela native-indicator type (registry id, e.g. "macd", "order-blocks"). */
   type: string;
   inputs: Record<string, number | string | boolean>;
+  /** Declaration-prop overrides (script/native props Vela exposes separately from inputs). */
+  props?: Record<string, number | string | boolean>;
   hidden?: boolean;
 };
 
@@ -1040,6 +1043,8 @@ export type ChartPaneState = {
    *  display prefs) bridged from the workspace's `state:changed` — the
    *  chart-side persistence when the workspace runs headless (`persist:false`). */
   velaState?: Record<string, unknown>;
+  /** Chart template this pane last applied or saved (survives reload). */
+  activeTemplateId?: string;
 };
 
 export type WorkspaceState = {
