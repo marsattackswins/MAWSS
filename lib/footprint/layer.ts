@@ -265,6 +265,14 @@ function tooltipLines(
   return { lines, x: cursor.x, y: cursor.y };
 }
 
+function dbg(message: string): void {
+  if (typeof window === "undefined") return;
+  const w = window as unknown as { __fpDbg?: string[] };
+  if (!w.__fpDbg) w.__fpDbg = [];
+  w.__fpDbg.push(message);
+  if (w.__fpDbg.length > 400) w.__fpDbg.shift();
+}
+
 function createFootprintLayer(): RendererLayerInstance {
   let canvas: HTMLCanvasElement | null = null;
   let surface: HTMLCanvasElement | null = null;
@@ -308,6 +316,7 @@ function createFootprintLayer(): RendererLayerInstance {
       const data = args.data as FootprintLayerData | undefined;
       const active = args.priceStyle === "footprint" && data?.kind === "footprint";
       if (!active || !data) {
+        dbg(`inactive style=${String(args.priceStyle)} data=${data?.kind ?? "none"} w=${args.coords.width} h=${args.coords.height}`);
         clear();
         if (chrome) {
           chrome.notice.style.display = "none";
@@ -318,6 +327,7 @@ function createFootprintLayer(): RendererLayerInstance {
       }
 
       if (footprintScaleFallsBack() || args.scale.log) {
+        dbg(`fallback mode=${footprintScaleFallsBack()} log=${String(args.scale.log)}`);
         clear();
         if (chrome) {
           chrome.notice.style.display = "block";
@@ -330,6 +340,7 @@ function createFootprintLayer(): RendererLayerInstance {
       const settings = footprintSettings(args.settings);
       const run = visibleRun(args);
       if (run.to < run.from) {
+        dbg(`empty-run from=${run.from} to=${run.to} bars=${args.bars.length}`);
         clear();
         return;
       }
@@ -387,6 +398,7 @@ function createFootprintLayer(): RendererLayerInstance {
       });
       const next: FootprintPaintFrame = { content, originX, originY: geometry.topPx };
       const plan = planFootprintPaint(frame, next);
+      dbg(`paint plan=${plan.kind} run=${run.from}..${run.to} bars=${bars.length} w=${args.coords.width} h=${args.coords.height} mode=${settings.mode} cells=${layout.bars.reduce((n, b) => n + b.cells.length, 0)}`);
       const target = ensureSurface(args.coords.width, args.coords.height, dpr);
       if (target) {
         if (plan.kind === "recompute") {
