@@ -18,6 +18,9 @@ import { registerFootprintLayer } from "./layer";
 export const FOOTPRINT_STYLE_ID = "footprint";
 
 export function registerFootprintChartType(): void {
+  // A unit test may mock the chart seam with a partial module: registration is
+  // then a no-op instead of an import-time crash in an unrelated suite.
+  if (typeof registerChartType !== "function" || typeof registerFootprintLayer !== "function") return;
   registerChartType({
     id: FOOTPRINT_STYLE_ID,
     label: "Footprint",
