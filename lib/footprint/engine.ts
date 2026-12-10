@@ -40,6 +40,19 @@ import {
   type FootprintSettings,
 } from "./settings";
 
+/**
+ * Dev-only lifecycle trace (same read-only pattern as `window.__mawsOrderflow`).
+ * The e2e run uses it to tell whether the style was selected AND whether the
+ * engine actually ran.
+ */
+export function noteDev(message: string): void {
+  if (process.env.NODE_ENV === "production" || typeof window === "undefined") return;
+  const host = window as unknown as { __mawsFootprintEngine?: { events: string[] } };
+  if (!host.__mawsFootprintEngine) host.__mawsFootprintEngine = { events: [] };
+  host.__mawsFootprintEngine.events.push(message);
+  if (host.__mawsFootprintEngine.events.length > 60) host.__mawsFootprintEngine.events.shift();
+}
+
 /** Bars pushed per frame — the visible window plus a little slack. */
 export const MAX_PUSH_BARS = 400;
 /** Minutes of REST backfill behind the forming bar (bounded weight). */
@@ -78,6 +91,7 @@ export class FootprintEngine implements SeriesDataEngine {
 
   start(host: SeriesDataEngineHost): void {
     this.host = host;
+    noteDev(`start symbol=${host.symbol} timeframe=${host.timeframe} live=${host.live}`);
     this.activate();
   }
 
@@ -87,6 +101,7 @@ export class FootprintEngine implements SeriesDataEngine {
   }
 
   suspend(): void {
+    noteDev("suspend");
     this.teardownSocket();
   }
 
@@ -120,6 +135,7 @@ export class FootprintEngine implements SeriesDataEngine {
     const host = this.host;
     if (!host) return;
     const symbol = appSymbolForStreams(host.symbol);
+    noteDev(`activate raw=${host.symbol} symbol=${symbol || "<empty>"}`);
     if (!symbol) return;
     if (!this.model || this.modelSymbol !== symbol) {
       const bars = host.bars();
@@ -136,6 +152,7 @@ export class FootprintEngine implements SeriesDataEngine {
 
   private subscribe(symbol: string): void {
     if (this.unsubscribe) return;
+    noteDev(`subscribe ${symbol}`);
     const stream = aggTradeStreamName(toBinanceSymbol(symbol));
     this.unsubscribe = orderflowStreams.subscribe(stream, (frame) => {
       const event = normalizeAggTradeEvent(frame.data);

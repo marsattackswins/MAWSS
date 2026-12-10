@@ -10,8 +10,8 @@
  * only when the style is selected on a chart (EngineOrchestrator) and stops when
  * it is left.
  */
-import { registerChartType } from "@/lib/charting";
-import { FootprintEngine } from "./engine";
+import { chartType, chartTypes, registerChartType } from "@/lib/charting";
+import { FootprintEngine, noteDev } from "./engine";
 import { registerFootprintLayer } from "./layer";
 
 /** The price-style id, also the renderer-layer id and the data channel name. */
@@ -23,7 +23,10 @@ export function registerFootprintChartType(): void {
     label: "Footprint",
     // The candle stays: it is the bar's own outline and wick under the grid.
     basePainting: "candles",
-    dataEngine: () => new FootprintEngine(),
+    dataEngine: () => {
+      noteDev("factory");
+      return new FootprintEngine();
+    },
     settings: {
       title: "Footprint",
       rows: [
@@ -57,6 +60,28 @@ export function registerFootprintChartType(): void {
     },
   });
   registerFootprintLayer();
+}
+
+// Register at IMPORT time, exactly like the Volume Heat layer: a renderer only
+// instantiates the layers that already exist when it mounts, so a registration
+// that waits for a caller would silently never draw.
+registerFootprintChartType();
+
+// Dev-only, read-only probe (same pattern as `window.__mawsOrderflow`): the e2e
+// run must tell whether the type is registered, separately from whether the
+// style is selected.
+if (typeof window !== "undefined" && process.env.NODE_ENV !== "production") {
+  const w = window as unknown as {
+    __mawsFootprintType?: () => { registered: boolean; settings: boolean; ids: string[] };
+  };
+  w.__mawsFootprintType = () => {
+    const def = chartType(FOOTPRINT_STYLE_ID);
+    return {
+      registered: def != null,
+      settings: def?.settings != null,
+      ids: chartTypes().map((t) => t.id),
+    };
+  };
 }
 
 export { FootprintEngine } from "./engine";
