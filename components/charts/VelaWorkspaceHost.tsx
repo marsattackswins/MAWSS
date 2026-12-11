@@ -56,6 +56,10 @@ import { VelaWorkspaceOverlays } from "@/components/charts/VelaWorkspaceOverlays
 import type { ChartPaneState } from "@/types";
 import "@/lib/vela-native-indicators";
 import "@/lib/volume-heat";
+// The Footprint chart type + renderer layer register on import (public
+// chart-type and renderer-layer seams), next to Volume Heat and before any
+// chart cell mounts.
+import "@/lib/footprint";
 
 let layoutsRegistered = false;
 

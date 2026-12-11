@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures";
-import { FakeBinanceFeed, aggTradeEvent, klineEvent, miniTickerEvent } from "./fake-feed";
+import { FakeBinanceFeed, aggTradeEvent, miniTickerEvent } from "./fake-feed";
 
 /**
  * E2E: the Footprint chart type actually draws.
@@ -193,7 +193,14 @@ async function footprintSignature(page: import("@playwright/test").Page): Promis
   });
 }
 
-/** Painted-pixel centroid on the footprint layer (the pan/alignment signature). */
+/**
+ * Painted-pixel centroid on the footprint layer (the pan/alignment signature).
+ *
+ * Returns PAGE coordinates (CSS px): the canvas is dpr-scaled, so its pixel
+ * grid is converted with its own bounding rect instead of assuming a dpr. The
+ * hover test feeds these straight to `page.mouse`, which is why an assumed 2×
+ * scale used to send the pointer off the cells.
+ */
 async function footprintCentroid(page: import("@playwright/test").Page): Promise<{ x: number; y: number; n: number }> {
   return page.evaluate(() => {
     const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-layer="ext-footprint"]');
@@ -213,7 +220,11 @@ async function footprintCentroid(page: import("@playwright/test").Page): Promise
         }
       }
     }
-    return n === 0 ? { x: 0, y: 0, n: 0 } : { x: sx / n / 2, y: sy / n / 2, n };
+    if (n === 0) return { x: 0, y: 0, n: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+    return { x: rect.left + sx / n / scaleX, y: rect.top + sy / n / scaleY, n };
   });
 }
 
@@ -255,10 +266,7 @@ async function closeSettings(page: import("@playwright/test").Page): Promise<voi
   await expect(page.locator(".vela-sd-tab").first()).toBeHidden({ timeout: 5_000 });
 }
 
-// OPEN (see the run report): a chart-type settings edit made in the dialog leaves
-// the layer blank — Delta/Total and the log-scale notice are asserted below but
-// parked until the settings→layer channel keeps its last paint.
-test.fixme("the footprint grid draws in Split, Delta and Total", async ({ page }) => {
+test("the footprint grid draws in Split, Delta and Total", async ({ page }) => {
   const feed = new FakeBinanceFeed(8787);
   try {
     await boot(page, feed);
@@ -273,12 +281,13 @@ test.fixme("the footprint grid draws in Split, Delta and Total", async ({ page }
     expect(Number(split.split(":")[0])).toBeGreaterThan(2_000);
     await chooseRowOption(page, "Mode", "Delta");
     await expect.poll(() => footprintSignature(page), { timeout: 10_000 }).not.toBe(split);
+    // A settings edit must not leave the layer blank: both the canvas pixels and
+    // the bitmap cache have to come back without waiting for a new print.
+    await expect.poll(() => footprintPixels(page), { timeout: 10_000 }).toBeGreaterThan(200);
     const delta = await footprintSignature(page);
-    // Delta inks only the rows that carry a net side, so it paints fewer pixels
-    // than Split — but a grid still has to be there.
-    expect(Number(delta.split(":")[0])).toBeGreaterThan(200);
     await chooseRowOption(page, "Mode", "Total volume");
     await expect.poll(() => footprintSignature(page), { timeout: 10_000 }).not.toBe(delta);
+    await expect.poll(() => footprintPixels(page), { timeout: 10_000 }).toBeGreaterThan(200);
     await closeSettings(page);
 
     // Negative control: the same probe finds nothing once the style leaves.
@@ -289,7 +298,7 @@ test.fixme("the footprint grid draws in Split, Delta and Total", async ({ page }
   }
 });
 
-test.fixme("the large detail draws cell text, and a thinner detail paints less", async ({ page }) => {
+test("the large detail draws cell text, and a thinner detail paints less", async ({ page }) => {
   const feed = new FakeBinanceFeed(8787);
   try {
     await boot(page, feed);
@@ -340,17 +349,18 @@ test("the grid keeps alignment through a pan and passes pointer events through",
 
     // The layer must never swallow the pointer: the element under a painted cell
     // is the chart surface, not the footprint canvas.
+    // `after` is already in page coordinates (see footprintCentroid).
     const hit = await page.evaluate(({ x, y }) => {
       const el = document.elementFromPoint(x, y);
       return el ? (el.closest("canvas")?.getAttribute("data-layer") ?? el.tagName) : "none";
-    }, { x: Math.round(after.x + box.x), y: Math.round(after.y + box.y) });
+    }, { x: Math.round(after.x), y: Math.round(after.y) });
     expect(hit).not.toBe("ext-footprint");
   } finally {
     await feed.close();
   }
 });
 
-test.fixme("a log price scale shows the notice and falls back to candles", async ({ page }) => {
+test("a log price scale shows the notice and falls back to candles", async ({ page }) => {
   const feed = new FakeBinanceFeed(8787);
   try {
     await boot(page, feed);
@@ -411,7 +421,7 @@ test("switching away from Footprint releases the trade socket", async ({ page })
   }
 });
 
-test.fixme("hovering a cell shows buy, sell and delta as text", async ({ page }) => {
+test("hovering a cell shows buy, sell and delta as text", async ({ page }) => {
   const feed = new FakeBinanceFeed(8787);
   try {
     await boot(page, feed);
@@ -420,18 +430,16 @@ test.fixme("hovering a cell shows buy, sell and delta as text", async ({ page })
     await frameLastBars(page, openSec);
     await expect.poll(() => footprintPixels(page), { timeout: 20_000 }).toBeGreaterThan(2_000);
 
-    const host = page.locator("[data-chart-host]").first();
-    const box = await host.boundingBox();
-    if (!box) throw new Error("no chart host");
     const centroid = await footprintCentroid(page);
     const tooltip = page.locator('[data-testid="footprint-tooltip"]');
     // Walk the painted column until a hovered ROW resolves (merged rows are not
-    // hit by every Y), then assert the tip's own text.
+    // hit by every Y), then assert the tip's own text. The centroid is in page
+    // coordinates and the canvas scales by dpr, so no offset is needed.
     let shown = false;
     for (const dx of [0, 6]) {
       for (let dy = -90; dy <= 90 && !shown; dy += 3) {
-        await page.mouse.move(box.x + centroid.x + dx, box.y + centroid.y + dy);
-        await page.mouse.move(box.x + centroid.x + dx + 1, box.y + centroid.y + dy);
+        await page.mouse.move(centroid.x + dx, centroid.y + dy);
+        await page.mouse.move(centroid.x + dx + 1, centroid.y + dy);
         const text = (await tooltip.textContent()) ?? "";
         shown = text.trim().length > 0;
       }

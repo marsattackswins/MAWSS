@@ -72,6 +72,44 @@ export function toDisplayRows(
     .sort((a, b) => a.row - b.row);
 }
 
+/** One display row's totals, without a price (see `rowPrice`). */
+export type FootprintDisplayRow = {
+  row: number;
+  buy: number;
+  sell: number;
+  total: number;
+  delta: number;
+};
+
+/**
+ * Group a payload's BASE-grid rows into display rows of `multiple` base rows.
+ *
+ * The engine always records and pushes base rows (multiple 1), because the grid
+ * is stored with the data and must never migrate. The layer chooses its display
+ * multiple from the visible price range, so this is the one conversion between
+ * the two — layout and the hover tooltip both read its output.
+ */
+export function foldBaseRows(
+  rows: ReadonlyArray<readonly [number, number, number]>,
+  multiple: number,
+): FootprintDisplayRow[] {
+  const step = Number.isFinite(multiple) && multiple >= 1 ? Math.floor(multiple) : 1;
+  const out = new Map<number, { row: number; buy: number; sell: number }>();
+  for (const [baseRow, buy, sell] of rows) {
+    const row = Math.floor(baseRow / step);
+    const into = out.get(row);
+    if (into) {
+      into.buy += buy;
+      into.sell += sell;
+    } else {
+      out.set(row, { row, buy, sell });
+    }
+  }
+  return [...out.values()]
+    .map((cell) => ({ ...cell, total: cell.buy + cell.sell, delta: cell.buy - cell.sell }))
+    .sort((a, b) => a.row - b.row);
+}
+
 /** A display row's lower price. */
 export function rowPrice(row: number, grid: FootprintGrid): number {
   return unitsToPrice(rowLowerUnits(row, grid), grid.digits);

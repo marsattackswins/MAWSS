@@ -25,7 +25,13 @@
 import { registerRendererLayer } from "@/lib/charting";
 import type { RendererLayerArgs, RendererLayerInstance } from "@/lib/charting";
 import { footprintContentKey, planFootprintPaint, type FootprintPaintFrame } from "./cache";
-import { rowPriceText, type FootprintBarData, type FootprintBarRow } from "./fold";
+import {
+  foldBaseRows,
+  rowPrice,
+  rowPriceText,
+  type FootprintBarData,
+  type FootprintBarRow,
+} from "./fold";
 import { makeGrid, multipleForRange, rowIndexForUnits } from "./grid";
 import { formatDelta, formatVolume, layoutFootprint, type FootprintLayout } from "./layout";
 import { footprintScaleFallsBack } from "./scale-mode";
@@ -53,9 +59,12 @@ function createChrome(canvas: HTMLCanvasElement): Chrome | null {
   notice.setAttribute("role", "status");
   notice.textContent = "Footprint needs a linear price scale — showing candles.";
   Object.assign(notice.style, {
+    // Bottom-left of the plot: the top-left corner carries the status line and
+    // the OHLC readout, and a notice there covers them.
     position: "absolute",
     left: "8px",
-    top: "6px",
+    bottom: "10px",
+    maxWidth: "320px",
     padding: "2px 7px",
     borderRadius: "4px",
     border: "1px solid var(--app-border)",
@@ -98,19 +107,21 @@ function visibleRun(args: RendererLayerArgs): { from: number; to: number } {
   return { from: Math.min(from, to), to };
 }
 
+/**
+ * One bar's payload as the layer needs it: payload rows are BASE-grid rows, so
+ * they are folded onto the display grid the layer chose for this frame. Layout
+ * and the tooltip therefore speak the same row numbers.
+ */
 function barDataFor(
   payload: FootprintLayerData,
   timeSeconds: number,
+  grid: ReturnType<typeof makeGrid>,
 ): FootprintBarData | null {
   const bar = payload.bars.find((entry) => entry.time === timeSeconds);
   if (!bar) return null;
-  const rows: FootprintBarRow[] = bar.rows.map(([row, buy, sell]) => ({
-    row,
-    price: row,
-    buy,
-    sell,
-    total: buy + sell,
-    delta: buy - sell,
+  const rows: FootprintBarRow[] = foldBaseRows(bar.rows, grid.multiple).map((row) => ({
+    ...row,
+    price: rowPrice(row.row, grid),
   }));
   return {
     time: bar.time,
@@ -244,7 +255,7 @@ function tooltipLines(
   if (index < 0 || index >= args.bars.length) return null;
   const bar = args.bars[index];
   if (!bar) return null;
-  const data = barDataFor(payload, Math.floor(bar.time / 1000));
+  const data = barDataFor(payload, Math.floor(bar.time / 1000), geometry.grid);
   if (!data) return null;
   const price = args.coords.yToPrice(cursor.y, args.scale, args.bounds);
   const units = priceToUnits(price, payload.digits);
@@ -265,32 +276,40 @@ function tooltipLines(
   return { lines, x: cursor.x, y: cursor.y };
 }
 
-function dbg(message: string): void {
-  if (typeof window === "undefined") return;
-  const w = window as unknown as { __fpDbg?: string[] };
-  if (!w.__fpDbg) w.__fpDbg = [];
-  w.__fpDbg.push(message);
-  if (w.__fpDbg.length > 400) w.__fpDbg.shift();
-}
-
 function createFootprintLayer(): RendererLayerInstance {
   let canvas: HTMLCanvasElement | null = null;
   let surface: HTMLCanvasElement | null = null;
   let chrome: Chrome | null = null;
   let frame: FootprintPaintFrame | null = null;
+  /** Bumped whenever the offscreen bitmap loses its pixels (see cache.ts). */
+  let generation = 0;
 
+  /**
+   * The offscreen bitmap. It is cleared ONLY when it is (re)allocated: on a
+   * resize the browser gives a blank canvas, and a blit of that blank canvas is
+   * exactly what used to blank the grid on any cached-reuse frame (a pixel pan,
+   * a cursor repaint, the dialog opening).
+   */
   const ensureSurface = (width: number, height: number, dpr: number): CanvasRenderingContext2D | null => {
-    if (!surface) surface = document.createElement("canvas");
     const bw = Math.max(1, Math.round(width * dpr));
     const bh = Math.max(1, Math.round(height * dpr));
+    let fresh = false;
+    if (!surface) {
+      surface = document.createElement("canvas");
+      fresh = true;
+    }
     if (surface.width !== bw || surface.height !== bh) {
       surface.width = bw;
       surface.height = bh;
+      fresh = true;
     }
     const ctx = surface.getContext("2d");
     if (!ctx) return null;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, surface.width, surface.height);
+    if (fresh) {
+      generation += 1;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, surface.width, surface.height);
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     return ctx;
   };
@@ -298,6 +317,9 @@ function createFootprintLayer(): RendererLayerInstance {
   return {
     mount(el: HTMLCanvasElement) {
       canvas = el;
+      // A different canvas may be blank: nothing painted before is usable.
+      generation += 1;
+      frame = null;
     },
 
     render(args: RendererLayerArgs) {
@@ -316,7 +338,6 @@ function createFootprintLayer(): RendererLayerInstance {
       const data = args.data as FootprintLayerData | undefined;
       const active = args.priceStyle === "footprint" && data?.kind === "footprint";
       if (!active || !data) {
-        dbg(`inactive style=${String(args.priceStyle)} data=${data?.kind ?? "none"} w=${args.coords.width} h=${args.coords.height}`);
         clear();
         if (chrome) {
           chrome.notice.style.display = "none";
@@ -327,7 +348,6 @@ function createFootprintLayer(): RendererLayerInstance {
       }
 
       if (footprintScaleFallsBack() || args.scale.log) {
-        dbg(`fallback mode=${footprintScaleFallsBack()} log=${String(args.scale.log)}`);
         clear();
         if (chrome) {
           chrome.notice.style.display = "block";
@@ -340,7 +360,6 @@ function createFootprintLayer(): RendererLayerInstance {
       const settings = footprintSettings(args.settings);
       const run = visibleRun(args);
       if (run.to < run.from) {
-        dbg(`empty-run from=${run.from} to=${run.to} bars=${args.bars.length}`);
         clear();
         return;
       }
@@ -351,7 +370,7 @@ function createFootprintLayer(): RendererLayerInstance {
       for (let i = run.from; i <= run.to; i += 1) {
         const bar = args.bars[i];
         if (!bar) continue;
-        const entry = barDataFor(data, Math.floor(bar.time / 1000));
+        const entry = barDataFor(data, Math.floor(bar.time / 1000), geometry.grid);
         if (entry) bars.push(entry);
       }
 
@@ -396,16 +415,18 @@ function createFootprintLayer(): RendererLayerInstance {
         priceRange: args.scale.max - args.scale.min,
         theme: args.theme.name ?? "theme",
       });
-      const next: FootprintPaintFrame = { content, originX, originY: geometry.topPx };
-      const plan = planFootprintPaint(frame, next);
-      dbg(`paint plan=${plan.kind} run=${run.from}..${run.to} bars=${bars.length} w=${args.coords.width} h=${args.coords.height} mode=${settings.mode} cells=${layout.bars.reduce((n, b) => n + b.cells.length, 0)}`);
       const target = ensureSurface(args.coords.width, args.coords.height, dpr);
-      if (target) {
-        if (plan.kind === "recompute") {
-          target.clearRect(0, 0, args.coords.width, args.coords.height);
-          paintLayout(target, layout, args, settings.mode);
-          frame = next;
-        }
+      const next: FootprintPaintFrame = {
+        content,
+        generation,
+        originX,
+        originY: geometry.topPx,
+      };
+      const plan = planFootprintPaint(frame, next);
+      if (target && plan.kind === "recompute") {
+        target.clearRect(0, 0, args.coords.width, args.coords.height);
+        paintLayout(target, layout, args, settings.mode);
+        frame = next;
       }
       clear();
       if (surface) {
@@ -432,7 +453,10 @@ function createFootprintLayer(): RendererLayerInstance {
       }
     },
 
-    modulateBase(): { candleBodyScale?: number; candleBodyAlpha?: number } | null {
+    modulateBase(args: RendererLayerArgs): { candleBodyScale?: number; candleBodyAlpha?: number } | null {
+      // On a scale the grid cannot draw, the layer paints no cells: leave the
+      // candles alone so the fallback reads as a plain candle chart.
+      if (footprintScaleFallsBack() || args.scale.log) return null;
       // The candle stays under the grid as a thin outline and its own wick.
       return { candleBodyScale: 0.34, candleBodyAlpha: 0.5 };
     },
@@ -447,15 +471,27 @@ function createFootprintLayer(): RendererLayerInstance {
   };
 }
 
+/**
+ * True when this frame owes the layer pixels.
+ *
+ * The scale fallback is INCLUDED on purpose: `render()` is what shows the
+ * "needs a linear price scale" notice, so gating the layer off here made the
+ * notice unreachable — the renderer blanked the layer instead of calling it.
+ */
+export function footprintLayerHasContent(args: {
+  priceStyle?: string;
+  data?: unknown;
+}): boolean {
+  const data = args.data as FootprintLayerData | undefined;
+  return args.priceStyle === "footprint" && data?.kind === "footprint";
+}
+
 export function registerFootprintLayer(): void {
   registerRendererLayer({
     id: "footprint",
     placement: "above-data",
     repaintOnCursor: true,
-    hasContent: (args) => {
-      const data = args.data as FootprintLayerData | undefined;
-      return args.priceStyle === "footprint" && data?.kind === "footprint" && !footprintScaleFallsBack();
-    },
+    hasContent: (args) => footprintLayerHasContent(args),
     create: () => createFootprintLayer(),
   });
 }

@@ -9,11 +9,9 @@ import {
   themeStudySettings,
 } from "@/lib/app-theme";
 import type { ChartSettings } from "@/types";
-// The Footprint chart type and its renderer layer register themselves on
-// import (public chart-type + renderer-layer seams). This module is imported by
-// every mount path that also syncs chart settings, so registration happens
-// before any chart is constructed.
-import "@/lib/footprint";
+// Only the scale-mode flag is imported here: this module has many unit-test
+// importers, and the chart type's registration belongs to the component that
+// mounts charts (components/charts/VelaWorkspaceHost, like Volume Heat).
 import { setFootprintScaleMode } from "@/lib/footprint/scale-mode";
 
 /**

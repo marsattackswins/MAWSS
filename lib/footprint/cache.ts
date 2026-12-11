@@ -61,6 +61,12 @@ export function footprintContentKey(input: FootprintContentInput): string {
 
 export type FootprintPaintFrame = {
   content: string;
+  /**
+   * Bitmap generation: the layer bumps it whenever the offscreen bitmap loses
+   * its pixels (first allocation, a resize, a remount). A bitmap that was
+   * cleared cannot be blitted, so a newer generation always forces a repaint.
+   */
+  generation: number;
   /** x of the first painted bar (sub-pixel stable to 0.1 px). */
   originX: number;
   /** y of the top painted row. */
@@ -76,6 +82,7 @@ export function planFootprintPaint(
   next: FootprintPaintFrame,
 ): FootprintPaintPlan {
   if (!previous || previous.content !== next.content) return { kind: "recompute" };
+  if (previous.generation !== next.generation) return { kind: "recompute" };
   const rawDx = next.originX - previous.originX;
   const rawDy = next.originY - previous.originY;
   const dx = Math.round(rawDx);

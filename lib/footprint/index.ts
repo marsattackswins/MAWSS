@@ -1,9 +1,10 @@
 /**
  * Footprint chart type — registration entry point.
  *
- * Imported once by the Vela workspace host, next to the MAWS native indicators
- * and Volume Heat, so the chart type and its renderer layer exist before any
- * chart mounts. Nothing here touches `lib/charting`: the type rides the public
+ * Imported once for its side effect by `components/charts/VelaWorkspaceHost`, the
+ * one client component that mounts charts, next to the MAWS native indicators and
+ * Volume Heat — so the chart type and its renderer layer exist before any chart
+ * mounts. Nothing here touches `lib/charting`: the type rides the public
  * `registerChartType` / `registerRendererLayer` seams.
  *
  * Display only: registering a type never creates a socket. The engine starts
@@ -18,9 +19,6 @@ import { registerFootprintLayer } from "./layer";
 export const FOOTPRINT_STYLE_ID = "footprint";
 
 export function registerFootprintChartType(): void {
-  // A unit test may mock the chart seam with a partial module: registration is
-  // then a no-op instead of an import-time crash in an unrelated suite.
-  if (typeof registerChartType !== "function" || typeof registerFootprintLayer !== "function") return;
   registerChartType({
     id: FOOTPRINT_STYLE_ID,
     label: "Footprint",
@@ -67,7 +65,9 @@ export function registerFootprintChartType(): void {
 
 // Register at IMPORT time, exactly like the Volume Heat layer: a renderer only
 // instantiates the layers that already exist when it mounts, so a registration
-// that waits for a caller would silently never draw.
+// that waits for a caller would silently never draw. The app shell is the only
+// importer, so no unit suite pulls this module (and the chart seam it needs)
+// into an unrelated test.
 registerFootprintChartType();
 
 // Dev-only, read-only probe (same pattern as `window.__mawsOrderflow`): the e2e
