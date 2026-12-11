@@ -30,6 +30,13 @@ import { fetchAggTrades } from "@/lib/orderflow/agg-trades-rest";
 import { aggTradeStreamName, orderflowStreams } from "@/lib/orderflow/streams";
 import { coverageRatio, isPartialCoverage, toDisplayRows } from "./fold";
 import { makeGrid } from "./grid";
+import {
+  historyKey,
+  loadFootprintHistory,
+  saveFootprintHistory,
+  subscribeFootprintHistory,
+  type HistoryBar,
+} from "./history";
 import { FootprintModel } from "./model";
 import {
   barPayload,
@@ -88,6 +95,11 @@ export class FootprintEngine implements SeriesDataEngine {
   private readonly pushed = new Map<number, FootprintBarPayload>();
   private readonly dirtyMinutes = new Set<number>();
   private backfilledFor = "";
+  /** History series this engine reads and writes (`symbol|barSeconds`). */
+  private historyKeyFor = "";
+  /** Newest closed bar already handed to the store (seconds). */
+  private lastSavedClosed = 0;
+  private unsubHistory: (() => void) | null = null;
 
   start(host: SeriesDataEngineHost): void {
     this.host = host;
@@ -111,6 +123,8 @@ export class FootprintEngine implements SeriesDataEngine {
 
   stop(): void {
     this.teardownSocket();
+    this.unsubHistory?.();
+    this.unsubHistory = null;
     this.pushed.clear();
     this.dirtyMinutes.clear();
     this.model = null;
@@ -147,7 +161,41 @@ export class FootprintEngine implements SeriesDataEngine {
     }
     this.subscribe(symbol);
     void this.backfill(symbol);
+    this.watchHistory(symbol, host.bars());
     this.requestPush();
+  }
+
+  /**
+   * Local history: seed the pushed window from the store, and follow other
+   * tabs' writes for the same series. Display only — the store keeps bars this
+   * engine already drew.
+   */
+  private watchHistory(symbol: string, bars: ReadonlyArray<{ time: number }>): void {
+    const key = historyKey({ symbol, barSeconds: barIntervalSeconds(bars) });
+    if (key === this.historyKeyFor) return;
+    this.historyKeyFor = key;
+    this.lastSavedClosed = 0;
+    this.unsubHistory?.();
+    this.unsubHistory = subscribeFootprintHistory((written) => {
+      if (written === this.historyKeyFor) void this.restoreHistory();
+    });
+    void this.restoreHistory();
+  }
+
+  /** Load one series from the store and merge it into the pushed window. */
+  private async restoreHistory(): Promise<void> {
+    const key = this.historyKeyFor;
+    if (!key || !this.model) return;
+    const stored = await loadFootprintHistory(key);
+    if (stored.length === 0 || key !== this.historyKeyFor) return;
+    let added = false;
+    for (const bar of stored) {
+      const timeMs = bar.time * 1000;
+      if (this.pushed.has(timeMs)) continue;
+      this.pushed.set(timeMs, bar);
+      added = true;
+    }
+    if (added) this.requestPush();
   }
 
   private subscribe(symbol: string): void {
@@ -260,6 +308,7 @@ export class FootprintEngine implements SeriesDataEngine {
       const entry = this.pushed.get(bar.time);
       if (entry) payload.push(entry);
     }
+    this.persistClosed(payload, seconds);
     if (!changed && payload.length > 0) return;
     this.dirtyMinutes.clear();
     this.rev += 1;
@@ -274,6 +323,26 @@ export class FootprintEngine implements SeriesDataEngine {
       bars: payload,
     };
     host.pushData(data);
+  }
+
+  /**
+   * Hand finished bars to the local store, once each. A bar is finished when
+   * its window has closed; the forming bar is never written, or a reload would
+   * replay a half-filled column as a whole one.
+   */
+  private persistClosed(payload: ReadonlyArray<FootprintBarPayload>, seconds: number): void {
+    const key = this.historyKeyFor;
+    if (!key) return;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const closed: HistoryBar[] = [];
+    for (const bar of payload) {
+      if (bar.time + seconds > nowSec) continue;
+      if (bar.time <= this.lastSavedClosed) continue;
+      closed.push(bar);
+    }
+    if (closed.length === 0) return;
+    this.lastSavedClosed = Math.max(...closed.map((bar) => bar.time));
+    void saveFootprintHistory(key, closed);
   }
 
   private barTouched(openSec: number, seconds: number): boolean {

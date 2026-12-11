@@ -393,6 +393,62 @@ test("a log price scale shows the notice and falls back to candles", async ({ pa
   }
 });
 
+test("a closed bar comes back from local history after a reload", async ({ page }) => {
+  const feed = new FakeBinanceFeed(8787);
+  try {
+    await boot(page, feed);
+    await chooseChartStyle(page, "Footprint");
+    // A CLOSED minute bar with prints inside it: the engine hands it to the
+    // local store, which is the only source after a reload (no new prints).
+    const closedSec = Math.floor(Date.now() / 60_000) * 60 - 60;
+    feed.broadcast({
+      stream: "btcusdt@kline_1m",
+      data: {
+        e: "kline",
+        s: "BTCUSDT",
+        k: {
+          t: closedSec * 1000,
+          T: closedSec * 1000 + 59_999,
+          s: "BTCUSDT",
+          i: "1m",
+          o: String(BASE_PRICE),
+          h: String(BASE_PRICE + 1),
+          l: String(BASE_PRICE - 1),
+          c: String(BASE_PRICE + 0.2),
+          v: "800",
+          x: true,
+        },
+      },
+    });
+    for (let i = 0; i < 40; i++) {
+      const price = Math.round((BASE_PRICE - 1 + (i % 10) * 0.1) * 10) / 10;
+      feed.broadcast(
+        aggTradeEvent(
+          "btcusdt@aggTrade",
+          "BTCUSDT",
+          900 + i,
+          price,
+          1 + (i % 4),
+          i % 2 === 0,
+          (closedSec + 2) * 1000 + i * 100,
+        ),
+      );
+    }
+    await expect.poll(() => footprintPixels(page), { timeout: 20_000 }).toBeGreaterThan(0);
+    // Let the IndexedDB write settle before the reload.
+    await page.waitForTimeout(1500);
+
+    await page.reload();
+    await expect.poll(() => visibleRange(page), { timeout: 25_000 }).not.toBeNull();
+    // No new prints after the reload: only stored history can paint these cells.
+    await frameLastBars(page, closedSec);
+    await expect.poll(() => footprintPixels(page), { timeout: 20_000 }).toBeGreaterThan(200);
+  } finally {
+    await feed.close();
+  }
+});
+
+
 test("switching away from Footprint releases the trade socket", async ({ page }) => {
   const feed = new FakeBinanceFeed(8787);
   const streams = () =>
