@@ -23,6 +23,7 @@ export type FootprintContentInput = {
   barSeconds: number;
   mode: string;
   lod: string;
+  view: string;
   maxTextDraws: number;
   minPrint: number;
   /** First and last visible bar index. */
@@ -47,6 +48,7 @@ export function footprintContentKey(input: FootprintContentInput): string {
     input.barSeconds,
     input.mode,
     input.lod,
+    input.view,
     input.maxTextDraws,
     input.minPrint,
     input.fromBar,

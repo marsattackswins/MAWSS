@@ -7,12 +7,15 @@
  */
 import type { FootprintBarData } from "./fold";
 import type { FootprintLod, FootprintMode } from "./layout";
+import { asView, type FootprintView } from "./view";
 
 export type FootprintRowSize = "auto" | number;
 
 export type FootprintSettings = {
   mode: FootprintMode;
   lod: FootprintLod;
+  /** Columns (default), Cluster or Ladder — the same data, three readings. */
+  view: FootprintView;
   /** Display row size as a multiple of the base row, or auto. */
   rowSize: FootprintRowSize;
   /** Hard cap on text cells per frame. */
@@ -26,6 +29,7 @@ export type FootprintSettings = {
 export const FOOTPRINT_DEFAULTS: FootprintSettings = {
   mode: "split",
   lod: "auto",
+  view: "columns",
   rowSize: "auto",
   maxTextDraws: 480,
   minPrint: 0,
@@ -56,6 +60,7 @@ export function footprintSettings(bag: Record<string, unknown> | undefined): Foo
   return {
     mode: asMode(source.mode),
     lod: asLod(source.lod),
+    view: asView(source.view),
     rowSize: numericRowSize,
     maxTextDraws:
       typeof maxText === "number" && Number.isFinite(maxText) && maxText >= 0

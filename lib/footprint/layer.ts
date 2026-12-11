@@ -37,6 +37,7 @@ import { formatDelta, formatVolume, layoutFootprint, type FootprintLayout } from
 import { footprintScaleFallsBack } from "./scale-mode";
 import { footprintSettings, type FootprintLayerData, type FootprintSettings } from "./settings";
 import { priceToUnits } from "./tick";
+import { clusterWidth, layoutLadder, type FootprintView, type LadderBand } from "./view";
 
 /** Minimum display-row height in auto mode — readable blocks, not a smear. */
 const MIN_ROW_PX = 14;
@@ -175,10 +176,14 @@ function paintLayout(
   layout: FootprintLayout,
   args: RendererLayerArgs,
   mode: string,
+  view: FootprintView,
 ): void {
   const { bounds, theme } = args;
   for (const bar of layout.bars) {
     if (bar.asCandle) continue;
+    // Cluster: a row's box is only as wide as its share of this bar's busiest
+    // row, so a bar reads as a profile instead of a filled wall.
+    const busiest = bar.cells.reduce((max, cell) => Math.max(max, cell.total), 0);
     const columnTop = bar.cells.length
       ? Math.min(...bar.cells.map((cell) => cell.y))
       : bounds.top;
@@ -190,7 +195,9 @@ function paintLayout(
       const clippedTop = Math.max(bounds.top, cell.y);
       const clippedBottom = Math.min(bounds.top + bounds.height, cell.y + cell.h);
       const height = Math.max(0.6, clippedBottom - clippedTop);
-      if (cell.text && !cell.lowContrast) {
+      const w =
+        view === "cluster" ? clusterWidth(cell.total, busiest, cell.w) : cell.w;
+      if (view === "columns" && cell.text && !cell.lowContrast) {
         // Text mode: the whole cell carries one ink, the numbers sit on it.
         g.globalAlpha = 1;
         g.fillStyle = cell.fill;
@@ -208,16 +215,16 @@ function paintLayout(
         const total = cell.buy + cell.sell;
         const sellShare = total > 0 ? cell.sell / total : 0;
         g.fillStyle = cell.fillLeft;
-        g.fillRect(cell.x, clippedTop, cell.w * sellShare, height);
+        g.fillRect(cell.x, clippedTop, w * sellShare, height);
         g.fillStyle = cell.fillRight;
-        g.fillRect(cell.x + cell.w * sellShare, clippedTop, cell.w * (1 - sellShare), height);
+        g.fillRect(cell.x + w * sellShare, clippedTop, w * (1 - sellShare), height);
       } else {
         g.fillStyle = cell.fill;
-        g.fillRect(cell.x, clippedTop, cell.w, height);
+        g.fillRect(cell.x, clippedTop, w, height);
       }
     }
 
-    if (bar.partial) {
+    if (bar.partial && view !== "cluster") {
       // Coverage below 99 %: a dashed outline and a small tag, never a solid bar.
       g.save();
       g.globalAlpha = 0.9;
@@ -238,6 +245,37 @@ function paintLayout(
       g.textBaseline = "top";
       g.fillText("partial", bar.x + 1, Math.max(bounds.top, columnTop) - 9);
       g.restore();
+    }
+  }
+}
+
+/** The ladder view: one band per price level across the visible bars. */
+function paintLadder(
+  g: CanvasRenderingContext2D,
+  bands: ReadonlyArray<LadderBand>,
+  args: RendererLayerArgs,
+): void {
+  const { bounds, theme } = args;
+  g.font = TEXT_FONT;
+  g.textAlign = "left";
+  g.textBaseline = "middle";
+  for (const band of bands) {
+    if (band.y + band.h < bounds.top || band.y > bounds.top + bounds.height) continue;
+    const clippedTop = Math.max(bounds.top, band.y);
+    const height = Math.max(0.6, Math.min(bounds.top + bounds.height, band.y + band.h) - clippedTop);
+    // The price sits in its own gutter on the left, over the plot background:
+    // drawn over the band it would vanish whenever the band is pale.
+    g.fillStyle = theme.textColor;
+    g.fillText(band.label, 4, clippedTop + height / 2);
+    const barLeft = 78;
+    g.fillStyle = band.ink.fill;
+    g.fillRect(barLeft, clippedTop, band.width, height);
+    if (band.sellWidth > 0) {
+      // SELL portion on the left of the level's bar, BUY on the right.
+      g.fillStyle = theme.downColor;
+      g.globalAlpha = 0.55;
+      g.fillRect(barLeft, clippedTop, band.sellWidth, height);
+      g.globalAlpha = 1;
     }
   }
 }
@@ -374,26 +412,38 @@ function createFootprintLayer(): RendererLayerInstance {
         if (entry) bars.push(entry);
       }
 
+      const barGeometry = {
+        leftPx: args.coords.logicalToX(run.from) - barWidth / 2,
+        pitchPx: pitch,
+        barWidthPx: barWidth,
+        topPx: geometry.topPx,
+        rowPx: geometry.rowPx,
+        topRow: geometry.topRow,
+      };
+      const layerInk = {
+        background: args.theme.background,
+        up: args.theme.upColor,
+        down: args.theme.downColor,
+        muted: args.theme.textColor,
+      };
       const layout = layoutFootprint({
         bars,
         mode: settings.mode,
         lod: settings.lod,
-        geometry: {
-          leftPx: args.coords.logicalToX(run.from) - barWidth / 2,
-          pitchPx: pitch,
-          barWidthPx: barWidth,
-          topPx: geometry.topPx,
-          rowPx: geometry.rowPx,
-          topRow: geometry.topRow,
-        },
-        ink: {
-          background: args.theme.background,
-          up: args.theme.upColor,
-          down: args.theme.downColor,
-          muted: args.theme.textColor,
-        },
+        geometry: barGeometry,
+        ink: layerInk,
         maxTextDraws: settings.maxTextDraws,
       });
+      const ladderBands =
+        settings.view === "ladder"
+          ? layoutLadder({
+              bars,
+              geometry: barGeometry,
+              grid: geometry.grid,
+              ink: layerInk,
+              widthPx: Math.max(40, args.coords.width - 110),
+            })
+          : [];
 
       const originX = args.coords.logicalToX(run.from);
       const content = footprintContentKey({
@@ -405,6 +455,7 @@ function createFootprintLayer(): RendererLayerInstance {
         barSeconds: data.barSeconds,
         mode: settings.mode,
         lod: settings.lod,
+        view: settings.view,
         maxTextDraws: settings.maxTextDraws,
         minPrint: settings.minPrint,
         fromBar: run.from,
@@ -425,7 +476,8 @@ function createFootprintLayer(): RendererLayerInstance {
       const plan = planFootprintPaint(frame, next);
       if (target && plan.kind === "recompute") {
         target.clearRect(0, 0, args.coords.width, args.coords.height);
-        paintLayout(target, layout, args, settings.mode);
+        if (settings.view === "ladder") paintLadder(target, ladderBands, args);
+        else paintLayout(target, layout, args, settings.mode, settings.view);
         frame = next;
       }
       clear();

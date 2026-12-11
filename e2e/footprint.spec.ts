@@ -448,6 +448,30 @@ test("a closed bar comes back from local history after a reload", async ({ page 
   }
 });
 
+test("the Cluster and Ladder views redraw without blanking", async ({ page }) => {
+  const feed = new FakeBinanceFeed(8787);
+  try {
+    await boot(page, feed);
+    await chooseChartStyle(page, "Footprint");
+    const { openSec } = await feedBar(feed);
+    await frameLastBars(page, openSec);
+    await expect.poll(() => footprintPixels(page), { timeout: 20_000 }).toBeGreaterThan(2_000);
+    const columns = await footprintSignature(page);
+
+    await openFootprintSettings(page);
+    await chooseRowOption(page, "View", "Cluster");
+    await expect.poll(() => footprintSignature(page), { timeout: 10_000 }).not.toBe(columns);
+    await expect.poll(() => footprintPixels(page), { timeout: 10_000 }).toBeGreaterThan(200);
+    const cluster = await footprintSignature(page);
+
+    await chooseRowOption(page, "View", "Ladder");
+    await expect.poll(() => footprintSignature(page), { timeout: 10_000 }).not.toBe(cluster);
+    await expect.poll(() => footprintPixels(page), { timeout: 10_000 }).toBeGreaterThan(200);
+    await closeSettings(page);
+  } finally {
+    await feed.close();
+  }
+});
 
 test("switching away from Footprint releases the trade socket", async ({ page }) => {
   const feed = new FakeBinanceFeed(8787);

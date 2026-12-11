@@ -54,6 +54,17 @@ export function registerFootprintChartType(): void {
             ["candle", "Candle only"],
           ],
         },
+        {
+          kind: "select",
+          key: "view",
+          label: "View",
+          defval: "columns",
+          options: [
+            ["columns", "Columns"],
+            ["cluster", "Cluster"],
+            ["ladder", "Ladder"],
+          ],
+        },
         { kind: "number", key: "maxTextDraws", label: "Text cells per frame", defval: 480 },
         { kind: "number", key: "minPrint", label: "Minimum print (base)", defval: 0 },
         { kind: "number", key: "rowSize", label: "Row size (x base, 0 = auto)", defval: 0 },
