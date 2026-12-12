@@ -49,9 +49,29 @@ function memoryBackend(): HistoryBackend & { writes: number; prunes: number } {
   return backend;
 }
 
+/** A BroadcastChannel stand-in: instances with one name share their messages. */
+class FakeBroadcastChannel {
+  static readonly hubs = new Map<string, FakeBroadcastChannel[]>();
+  onmessage: ((event: MessageEvent<{ key?: unknown }>) => void) | null = null;
+  closed = false;
+  constructor(readonly name: string) {
+    FakeBroadcastChannel.hubs.set(name, [...(FakeBroadcastChannel.hubs.get(name) ?? []), this]);
+  }
+  postMessage(data: { key?: unknown }) {
+    for (const peer of FakeBroadcastChannel.hubs.get(this.name) ?? []) {
+      if (peer !== this && !peer.closed) peer.onmessage?.({ data } as MessageEvent<{ key?: unknown }>);
+    }
+  }
+  close() {
+    this.closed = true;
+  }
+}
+
 afterEach(() => {
   setHistoryBackend(undefined);
   delete (navigator as unknown as { locks?: unknown }).locks;
+  FakeBroadcastChannel.hubs.clear();
+  delete (globalThis as unknown as { BroadcastChannel?: unknown }).BroadcastChannel;
 });
 
 describe("history key", () => {
@@ -75,6 +95,12 @@ describe("mergeHistoryBars", () => {
     const stored = Array.from({ length: 10 }, (_, i) => bar(i));
     const merged = mergeHistoryBars(stored, [], 4);
     expect(merged.map((entry) => entry.time)).toEqual([6, 7, 8, 9]);
+  });
+
+  test("a stale, emptier incoming bar never wipes a fuller stored one", () => {
+    const merged = mergeHistoryBars([bar(60, 180, 120)], [bar(60, 0, 0)]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({ buy: 180, sell: 120 });
   });
 
   test("ignores malformed entries instead of failing the merge", () => {
@@ -162,5 +188,62 @@ describe("cross-tab coordination", () => {
     const unsubscribe = subscribeFootprintHistory(() => {});
     expect(typeof unsubscribe).toBe("function");
     expect(() => unsubscribe()).not.toThrow();
+  });
+
+  test("a write announces its key, and a subscriber in another tab receives it", async () => {
+    (globalThis as unknown as { BroadcastChannel?: unknown }).BroadcastChannel = FakeBroadcastChannel;
+    setHistoryBackend(memoryBackend());
+    const heard: string[] = [];
+    const unsubscribe = subscribeFootprintHistory((key) => heard.push(key));
+
+    const key = historyKey({ symbol: "BTCUSDT", barSeconds: 60 });
+    await saveFootprintHistory(key, [bar(60)]);
+    await saveFootprintHistory(historyKey({ symbol: "ETHUSDT", barSeconds: 60 }), [bar(60)]);
+
+    expect(heard).toEqual([key, "ETHUSDT|60"]);
+    unsubscribe();
+  });
+
+  test("two writers of one key never overlap: the lock serialises the bodies", async () => {
+    const backend = memoryBackend();
+    setHistoryBackend(backend);
+    let active = 0;
+    let peak = 0;
+    const read = backend.read.bind(backend);
+    backend.read = async (key: string, limit: number) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      try {
+        return await read(key, limit);
+      } finally {
+        active -= 1;
+      }
+    };
+    // A real queue: the second request waits for the first body to finish.
+    const waiting: Array<() => void> = [];
+    let held = false;
+    (navigator as unknown as { locks: unknown }).locks = {
+      request: async (_name: string, fn: () => Promise<unknown>) => {
+        while (held) await new Promise<void>((resolve) => waiting.push(resolve));
+        held = true;
+        try {
+          return await fn();
+        } finally {
+          held = false;
+          waiting.shift()?.();
+        }
+      },
+    };
+
+    const key = historyKey({ symbol: "BTCUSDT", barSeconds: 60 });
+    await Promise.all([
+      saveFootprintHistory(key, [bar(60)]),
+      saveFootprintHistory(key, [bar(120)]),
+    ]);
+
+    expect(peak).toBe(1);
+    const stored = await loadFootprintHistory(key);
+    expect(stored.map((entry) => entry.time)).toEqual([60, 120]);
   });
 });

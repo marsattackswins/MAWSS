@@ -15,7 +15,9 @@ import { FakeBinanceFeed, aggTradeEvent, miniTickerEvent } from "./fake-feed";
 
 const OUT = path.join(process.env.USERPROFILE ?? ".", "maws-reports");
 const RUN_MS = 5000;
-const RUNS = 5;
+const RUNS = process.env.PERF_RUNS ? Math.max(1, Number(process.env.PERF_RUNS)) : 5;
+/** `PERF_STYLES=candles` measures the OFF baseline alone (used on an old tree). */
+const STYLES = (process.env.PERF_STYLES ?? "candles,footprint").split(",").filter(Boolean);
 const SOAK_MS = 10 * 60_000;
 
 const SYMBOLS = {
@@ -142,11 +144,71 @@ async function boot(
   await page.reload();
   await page.locator("[data-chart-host]").first().waitFor({ state: "visible", timeout: 30_000 });
   await expect.poll(() => cellCount(page), { timeout: 30_000 }).toBe(panes);
+  if (panes > 1) {
+    // A 240-bar window in a 757 px cell gives a ~3 px pitch, and the layer's own
+    // level-of-detail rule then paints the plain candle (barWidthPx < 3): the
+    // footprint canvas stays empty. Frame 40 bars per cell so the grid is what
+    // is measured, in every pane.
+    await page.evaluate((bars) => {
+      const now = Date.now();
+      const to = Math.floor(now / 60_000) * 60_000;
+      const from = to - (bars - 1) * 60_000;
+      const hosts = (
+        window as unknown as {
+          __mawsCharts?: Map<string, { vela?: { setVisibleRange?: (r: { from: number; to: number }) => void } }>;
+        }
+      ).__mawsCharts;
+      hosts?.forEach((handle) => handle.vela?.setVisibleRange?.({ from, to }));
+    }, 40);
+    await page.waitForTimeout(1200);
+    // The programmatic zoom can be ignored by a freshly mounted cell: fall back
+    // to the user's own gesture (a wheel zoom over each cell) until every pane
+    // shows few enough bars for the grid.
+    // The chart-handle registry is dev-only, so the production build is zoomed
+    // with the user's own gesture: three wheel steps over each cell.
+    for (let round = 0; round < 3; round += 1) {
+      const cells = page.locator("[data-chart-host] .vela-cell");
+      const total = await cells.count();
+      for (let i = 0; i < total; i += 1) {
+        const box = await cells.nth(i).boundingBox();
+        if (!box) continue;
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.wheel(0, -900);
+        await page.waitForTimeout(120);
+      }
+      await page.waitForTimeout(500);
+    }
+    console.log(`pane zoom: ${(await cellCount(page))} cells wheel-zoomed`);
+  }
   for (let i = 0; i < 40; i++) streamPrint(feed, i + 1);
   await page.waitForTimeout(1500);
 }
 
-type Result = { median: number; p95: number; frames: number; drawn: number };
+/** Display cadence: median rAF delta over 1 s, and the rate it implies. */
+async function reportRefreshRate(page: import("@playwright/test").Page): Promise<void> {
+  const cadence = await page.evaluate(async () => {
+    const deltas: number[] = [];
+    let last = performance.now();
+    await new Promise<void>((resolve) => {
+      const tick = (now: number) => {
+        deltas.push(now - last);
+        last = now;
+        if (deltas.length >= 90) resolve();
+        else requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    const sorted = [...deltas].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
+    return { median, hz: median > 0 ? 1000 / median : 0, dpr: window.devicePixelRatio };
+  });
+  console.log(
+    `display cadence: median rAF ${cadence.median.toFixed(2)}ms → ${cadence.hz.toFixed(1)} Hz (dpr ${cadence.dpr})`,
+  );
+}
+
+type DrawLevel = "cells" | "fallback" | "none";
+type Result = { median: number; p95: number; frames: number; drawn: number; level: DrawLevel };
 type Row = Result & { panes: number; style: string; rate: number; run: number };
 
 async function measure(
@@ -184,13 +246,17 @@ async function measure(
     // Every pane has its own layer canvas: sum them, so one hidden or empty
     // pane cannot mask a grid that drew in the others.
     let drawn = 0;
-    for (const canvas of document.querySelectorAll<HTMLCanvasElement>('canvas[data-layer="ext-footprint"]')) {
+    const canvases = document.querySelectorAll<HTMLCanvasElement>('canvas[data-layer="ext-footprint"]');
+    for (const canvas of canvases) {
       const ctx = canvas.getContext("2d");
       if (!ctx || canvas.width === 0 || canvas.height === 0) continue;
       const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
       for (let i = 3; i < data.length; i += 4) if (data[i]! > 0) drawn += 1;
     }
-    return { median: at(0.5), p95: at(0.95), frames: frames.length, drawn };
+    // Painterly classification: cells drawn, the layer present but showing the
+    // plain-candle fallback (pitch too small), or no layer at all.
+    const level = drawn > 0 ? "cells" : canvases.length > 0 ? "fallback" : "none";
+    return { median: at(0.5), p95: at(0.95), frames: frames.length, drawn, level };
   });
 }
 
@@ -203,17 +269,19 @@ test.describe("footprint perf", () => {
     const rows: Row[] = [];
     try {
       feed.broadcast(miniTickerEvent("btcusdt@miniTicker", "BTCUSDT", BASE_PRICE + 0.2, Date.now()));
+      await boot(page, feed, 1, "candles");
+      await reportRefreshRate(page);
       let run = 0;
       const paneSet = process.env.PERF_PANES ? [Number(process.env.PERF_PANES)] : [1, 4];
       for (const panes of paneSet) {
         for (const rate of [50, 200]) {
           for (let i = 0; i < RUNS; i += 1) {
-            for (const style of ["candles", "footprint"]) {
+            for (const style of STYLES) {
               await boot(page, feed, panes, style);
               const result = await measure(page, feed, rate, RUN_MS, 100_000 + run * 5000);
               rows.push({ panes, style, rate, run, ...result });
               console.log(
-                `cell panes=${panes} rate=${rate} style=${style} run=${i} median=${result.median.toFixed(2)}ms p95=${result.p95.toFixed(2)}ms frames=${result.frames} drawn=${result.drawn}`,
+                `cell panes=${panes} rate=${rate} style=${style} run=${i} median=${result.median.toFixed(2)}ms p95=${result.p95.toFixed(2)}ms frames=${result.frames} drawn=${result.drawn} level=${result.level}`,
               );
             }
             run += 1;
@@ -222,9 +290,13 @@ test.describe("footprint perf", () => {
       }
       fs.mkdirSync(OUT, { recursive: true });
       fs.writeFileSync(path.join(OUT, "footprint-perf-raw.json"), JSON.stringify(rows, null, 1));
-      expect(rows.length).toBe(paneSet.length * 2 * RUNS * 2);
+      expect(rows.length).toBe(paneSet.length * 2 * RUNS * STYLES.length);
       const footprintRows = rows.filter((row) => row.style === "footprint");
-      expect(footprintRows.every((row) => row.drawn > 0)).toBe(true);
+      // A fallback cell is recorded as `fallback`, never as a pass: this asserts
+      // every ON cell actually painted the grid.
+      const invalid = footprintRows.filter((row) => row.level !== "cells");
+      if (invalid.length > 0) console.log(`INVALID ON cells: ${JSON.stringify(invalid)}`);
+      expect(invalid).toHaveLength(0);
     } finally {
       await feed.close();
     }

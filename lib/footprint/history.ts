@@ -44,8 +44,10 @@ export function historyLockName(key: string): string {
 /**
  * Merge stored and incoming bars into one ascending, deduplicated series.
  *
- * A bar is keyed by its open time and the INCOMING bar wins: it comes from the
- * live model, which is strictly newer than what the store holds.
+ * A bar is keyed by its open time. The incoming bar wins when it carries at
+ * least as much volume: it comes from a live model, whose count only grows. A
+ * tab that restored an older copy must not wipe a fuller bar another tab just
+ * wrote — that is how a second tab used to replace 180/120 with 0/0.
  */
 export function mergeHistoryBars(
   stored: ReadonlyArray<HistoryBar>,
@@ -54,7 +56,12 @@ export function mergeHistoryBars(
 ): HistoryBar[] {
   const byTime = new Map<number, HistoryBar>();
   for (const bar of stored) if (bar && Number.isFinite(bar.time)) byTime.set(bar.time, bar);
-  for (const bar of incoming) if (bar && Number.isFinite(bar.time)) byTime.set(bar.time, bar);
+  for (const bar of incoming) {
+    if (!bar || !Number.isFinite(bar.time)) continue;
+    const held = byTime.get(bar.time);
+    if (held && bar.buy + bar.sell < held.buy + held.sell) continue;
+    byTime.set(bar.time, bar);
+  }
   const out = [...byTime.values()].sort((a, b) => a.time - b.time);
   const cap = Math.max(1, Math.floor(limit));
   return out.length > cap ? out.slice(out.length - cap) : out;

@@ -23,7 +23,7 @@ import { footprintLayerHasContent } from "@/lib/footprint/layer";
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const FOOTPRINT = path.join(ROOT, "lib", "footprint");
-const PROBE_IDENTIFIERS = ["__mawsFootprintType", "__mawsFootprintEngine"];
+const PROBE_IDENTIFIERS = ["__mawsFootprintType", "__mawsFootprintEngine", "__mawsFootprintPayload"];
 const BUILD_DIRS = [".next-footprint-prod", ".next-e2e-build", "out"];
 
 function sources(): Array<{ name: string; source: string }> {

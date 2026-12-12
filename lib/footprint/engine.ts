@@ -35,7 +35,6 @@ import {
   loadFootprintHistory,
   saveFootprintHistory,
   subscribeFootprintHistory,
-  type HistoryBar,
 } from "./history";
 import { FootprintModel } from "./model";
 import {
@@ -67,6 +66,51 @@ export const BACKFILL_MINUTES = 3;
 /** Payload size ceiling: one push never carries more rows than this. */
 export const MAX_PAYLOAD_ROWS = 40_000;
 
+/** Content signature of one bar, used to skip a repeat history write. */
+export function footprintBarSignature(bar: FootprintBarPayload): string {
+  return `${bar.buy}:${bar.sell}:${bar.rows.length}`;
+}
+
+/**
+ * The closed bars worth writing to the store this frame.
+ *
+ * A closed bar is written again when its content changed: prints for minute T
+ * can still arrive just after T closes, and a bar saved on the first push would
+ * otherwise stay incomplete forever (`lastSavedClosed` used to freeze it).
+ */
+export function closedBarsForStore(args: {
+  payload: ReadonlyArray<FootprintBarPayload>;
+  seconds: number;
+  nowSec: number;
+  saved: ReadonlyMap<number, string>;
+}): FootprintBarPayload[] {
+  const out: FootprintBarPayload[] = [];
+  for (const bar of args.payload) {
+    if (bar.time + args.seconds > args.nowSec) continue;
+    // A bar with no prints is not history: writing it could overwrite a fuller
+    // copy another tab stored.
+    if (bar.rows.length === 0) continue;
+    if (args.saved.get(bar.time) === footprintBarSignature(bar)) continue;
+    out.push(bar);
+  }
+  return out;
+}
+
+/**
+ * True when a push would carry nothing new to a host that already HAS data.
+ *
+ * The host flag matters: the first push after a history-only restore carries
+ * stored bars and no new trade, and it must still go out — otherwise a second
+ * tab (or any fresh chart) keeps an empty layer until a new print arrives.
+ */
+export function footprintPushIsRedundant(args: {
+  changed: boolean;
+  payloadLength: number;
+  pushedToHost: boolean;
+}): boolean {
+  return !args.changed && args.payloadLength > 0 && args.pushedToHost;
+}
+
 function tickForSymbol(symbol: string): string {
   const info = getSymbol(symbol);
   const tick = (info as { tick?: unknown }).tick;
@@ -97,8 +141,12 @@ export class FootprintEngine implements SeriesDataEngine {
   private backfilledFor = "";
   /** History series this engine reads and writes (`symbol|barSeconds`). */
   private historyKeyFor = "";
-  /** Newest closed bar already handed to the store (seconds). */
-  private lastSavedClosed = 0;
+  /** Signature of every closed bar already handed to the store. */
+  private readonly savedClosed = new Map<number, string>();
+  /** Whether this engine's data already reached the host once. */
+  private pushedToHost = false;
+  /** Stored bars arrived after the last push and still owe the host a frame. */
+  private restorePending = false;
   private unsubHistory: (() => void) | null = null;
 
   start(host: SeriesDataEngineHost): void {
@@ -115,6 +163,8 @@ export class FootprintEngine implements SeriesDataEngine {
   suspend(): void {
     noteDev("suspend");
     this.teardownSocket();
+    // The host drops the channel on suspend: the next push must not be skipped.
+    this.pushedToHost = false;
   }
 
   resume(): void {
@@ -125,6 +175,7 @@ export class FootprintEngine implements SeriesDataEngine {
     this.teardownSocket();
     this.unsubHistory?.();
     this.unsubHistory = null;
+    this.pushedToHost = false;
     this.pushed.clear();
     this.dirtyMinutes.clear();
     this.model = null;
@@ -174,7 +225,7 @@ export class FootprintEngine implements SeriesDataEngine {
     const key = historyKey({ symbol, barSeconds: barIntervalSeconds(bars) });
     if (key === this.historyKeyFor) return;
     this.historyKeyFor = key;
-    this.lastSavedClosed = 0;
+    this.savedClosed.clear();
     this.unsubHistory?.();
     this.unsubHistory = subscribeFootprintHistory((written) => {
       if (written === this.historyKeyFor) void this.restoreHistory();
@@ -191,11 +242,20 @@ export class FootprintEngine implements SeriesDataEngine {
     let added = false;
     for (const bar of stored) {
       const timeMs = bar.time * 1000;
-      if (this.pushed.has(timeMs)) continue;
+      const held = this.pushed.get(timeMs);
+      // The store's copy wins unless this window already holds a fuller one:
+      // a fresh engine marks every bar dirty once and would otherwise keep its
+      // own empty column over the stored bar.
+      if (held && held.buy + held.sell >= bar.buy + bar.sell) continue;
       this.pushed.set(timeMs, bar);
       added = true;
     }
-    if (added) this.requestPush();
+    if (added) {
+      // The first push (the forming bar) usually beats this async read, so the
+      // restored bars must count as a change of their own.
+      this.restorePending = true;
+      this.requestPush();
+    }
   }
 
   private subscribe(symbol: string): void {
@@ -309,8 +369,14 @@ export class FootprintEngine implements SeriesDataEngine {
       if (entry) payload.push(entry);
     }
     this.persistClosed(payload, seconds);
-    if (!changed && payload.length > 0) return;
+    const dirty = changed || this.restorePending;
+    if (
+      footprintPushIsRedundant({ changed: dirty, payloadLength: payload.length, pushedToHost: this.pushedToHost })
+    ) {
+      return;
+    }
     this.dirtyMinutes.clear();
+    this.restorePending = false;
     this.rev += 1;
     const data: FootprintLayerData = {
       kind: "footprint",
@@ -323,6 +389,19 @@ export class FootprintEngine implements SeriesDataEngine {
       bars: payload,
     };
     host.pushData(data);
+    this.pushedToHost = true;
+    // Dev-only, read-only probe: the payload the layer just received, so an e2e
+    // run can compare two tabs' totals instead of guessing from pixels.
+    if (process.env.NODE_ENV !== "production" && typeof window !== "undefined") {
+      const w = window as unknown as {
+        __mawsFootprintPayload?: { symbol: string; barSeconds: number; bars: Array<{ time: number; buy: number; sell: number }> };
+      };
+      w.__mawsFootprintPayload = {
+        symbol: data.symbol,
+        barSeconds: data.barSeconds,
+        bars: data.bars.map((bar) => ({ time: bar.time, buy: bar.buy, sell: bar.sell })),
+      };
+    }
   }
 
   /**
@@ -333,15 +412,19 @@ export class FootprintEngine implements SeriesDataEngine {
   private persistClosed(payload: ReadonlyArray<FootprintBarPayload>, seconds: number): void {
     const key = this.historyKeyFor;
     if (!key) return;
-    const nowSec = Math.floor(Date.now() / 1000);
-    const closed: HistoryBar[] = [];
-    for (const bar of payload) {
-      if (bar.time + seconds > nowSec) continue;
-      if (bar.time <= this.lastSavedClosed) continue;
-      closed.push(bar);
-    }
+    const closed = closedBarsForStore({
+      payload,
+      seconds,
+      nowSec: Math.floor(Date.now() / 1000),
+      saved: this.savedClosed,
+    });
     if (closed.length === 0) return;
-    this.lastSavedClosed = Math.max(...closed.map((bar) => bar.time));
+    for (const bar of closed) this.savedClosed.set(bar.time, footprintBarSignature(bar));
+    // Bounded: a long session keeps signatures for its whole window only.
+    if (this.savedClosed.size > 5_000) {
+      const cutoff = Math.min(...this.savedClosed.keys()) + 1_000;
+      for (const time of [...this.savedClosed.keys()]) if (time < cutoff) this.savedClosed.delete(time);
+    }
     void saveFootprintHistory(key, closed);
   }
 
