@@ -45,6 +45,21 @@ export function requireOperatorAuth(source) {
   }
 }
 
+/**
+ * The verifier a local `npm run dev` runs with. A configured one is validated
+ * and kept, so an existing operator password still works. Without one, a fresh
+ * verifier is generated for this dev process only: the server needs some verifier
+ * to boot, but development asks the operator for no password. It is never
+ * printed and never written to disk.
+ */
+export function localDevOperatorAuth(source) {
+  if (present(source.MAWS_OPERATOR_AUTH)) {
+    requireOperatorAuth(source);
+    return source.MAWS_OPERATOR_AUTH.trim();
+  }
+  return generateOperator().verifier;
+}
+
 /** Fresh verifier and password, never logged or written to a credential file. */
 export function generateOperator() {
   const password = crypto.randomBytes(24).toString("base64url");

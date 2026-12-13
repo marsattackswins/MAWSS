@@ -194,7 +194,7 @@ npm run dev
 - Runs on http://localhost:3000
 - Starts Disconnected; startup, login, and hydration never attach a profile
 - Testnet or Live can be attached from the Trade screen after operator login
-- `npm run dev` requires configured operator authentication (`MAWS_OPERATOR_AUTH`); `npm run dev -- --throwaway` uses a scratch database and prints a random password once
+- `npm run dev` asks for no operator password: without `MAWS_OPERATOR_AUTH` it uses a verifier generated for that run only, and a configured one is kept; `npm run dev -- --throwaway` uses a scratch database and prints a random password once
 - SQLite database in `.maws/maws.db`
 
 ### Production Deployment

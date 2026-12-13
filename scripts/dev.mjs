@@ -5,7 +5,7 @@ import path from "node:path";
 import { platform } from "node:os";
 import nextEnv from "@next/env";
 import { APP_PORT } from "./app-port.mjs";
-import { createDisposableContext, passwordAnnouncement, requireOperatorAuth } from "./disposable-bootstrap.mjs";
+import { createDisposableContext, localDevOperatorAuth, passwordAnnouncement } from "./disposable-bootstrap.mjs";
 
 const { loadEnvConfig } = nextEnv;
 
@@ -162,10 +162,11 @@ if (existing && reuseFlag && !restartFlag) {
 
 // ── Launch configuration ────────────────────────────────────────────────────
 //
-// Operator auth is required on every fresh dev launch: the whole app sits
-// behind the operator session, so a server without MAWS_OPERATOR_AUTH boots
-// into nothing usable. The explicit throwaway launch instead mints a fresh
-// verifier, prints its password once, and runs against a scratch database.
+// A fresh dev launch needs no operator password: when MAWS_OPERATOR_AUTH is
+// absent, a verifier is generated for this dev process only and never printed
+// or written. A configured verifier is validated and kept. The explicit
+// throwaway launch instead mints a fresh verifier, prints its password once,
+// and runs against a scratch database.
 //
 // Both paths inspect the EFFECTIVE configuration — .env files loaded through
 // the same loader and precedence Next itself applies — so what we validate is
@@ -200,12 +201,18 @@ if (throwawayFlag) {
   }
 } else {
   try {
-    requireOperatorAuth(process.env);
+    // Local dev minted a verifier only when none is configured; it is used by
+    // this child process and never shown to the operator.
+    childEnv = {
+      ...process.env,
+      MAWS_OPERATOR_AUTH: localDevOperatorAuth(process.env),
+      PORT: port,
+      ...LOCAL_DEV_ENV,
+    };
   } catch (error) {
     console.error(`\n${bold}Dev server cannot start.${reset}\n  ${error.message}\n`);
     process.exit(1);
   }
-  childEnv = { ...process.env, PORT: port, ...LOCAL_DEV_ENV };
 }
 
 // Always kill stale processes on our port before spawning Next — this prevents
