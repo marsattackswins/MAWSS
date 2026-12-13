@@ -194,19 +194,6 @@ function ChartStyleIcon({
           <path d="M2 12 5.5 7.5 9 10.5 16 5V15H2v-3Z" fill="currentColor" opacity="0.22" />
         </svg>
       );
-    case "footprint":
-      // A price ladder: two columns of level blocks inside one bar.
-      return (
-        <svg width="18" height="18" viewBox="0 0 18 18" className={common} fill="none">
-          <path d="M9 2.5v13" stroke="currentColor" strokeWidth="1" opacity="0.6" />
-          <rect x="2.6" y="4" width="5.4" height="2.4" fill="currentColor" opacity="0.35" />
-          <rect x="10" y="4" width="5.4" height="2.4" fill="currentColor" />
-          <rect x="2.6" y="7.4" width="5.4" height="2.4" fill="currentColor" opacity="0.55" />
-          <rect x="10" y="7.4" width="5.4" height="2.4" fill="currentColor" opacity="0.35" />
-          <rect x="2.6" y="10.8" width="5.4" height="2.4" fill="currentColor" opacity="0.25" />
-          <rect x="10" y="10.8" width="5.4" height="2.4" fill="currentColor" opacity="0.55" />
-        </svg>
-      );
     default:
       return <CandleIcon />;
   }

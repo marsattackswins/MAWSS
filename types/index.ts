@@ -233,8 +233,7 @@ export type ChartSettings = {
     | "line"
     | "area"
     | "baseline"
-    | "heikinashi"
-    | "footprint";
+    | "heikinashi";
   colorBasedOnPrevClose: boolean;
   bodyVisible: boolean;
   borderVisible: boolean;

@@ -8,7 +8,6 @@ export const CHART_STYLES: { id: ChartSettings["candleStyle"]; label: string }[]
   { id: "line", label: "Line" },
   { id: "area", label: "Area" },
   { id: "baseline", label: "Baseline" },
-  { id: "footprint", label: "Footprint" },
 ];
 
 export function heikinAshi(candles: Candle[]): Candle[] {

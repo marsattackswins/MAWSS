@@ -7,7 +7,7 @@ import { secureCookieContext } from "@/lib/server/http/guards";
 
 /**
  * The symbols proxy is read-only public exchange metadata. It has always been
- * session-gated and pinned to ONE upstream endpoint; the footprint grid reads
+ * session-gated and pinned to ONE upstream endpoint. Consumers read
  * `PRICE_FILTER.tickSize` from it, so this test pins that too: the tick travels
  * as the exchange's own decimal string, never a rounded number.
  *

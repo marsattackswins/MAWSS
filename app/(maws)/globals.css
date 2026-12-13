@@ -8,7 +8,6 @@
 @source not "../../.next-perf";
 @source not "../../.next-perf-dev";
 @source not "../../.next-e2e";
-@source not "../../.next-e2e-footprint";
 @source not "../../.next-csstest";
 
 :root {

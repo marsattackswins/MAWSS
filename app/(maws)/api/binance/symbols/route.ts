@@ -79,8 +79,7 @@ export async function GET(req: NextRequest) {
         underlyingType: s.underlyingType,
         ...(lot?.stepSize ? { stepSize: lot.stepSize } : {}),
         ...(lot?.minQty ? { minQty: lot.minQty } : {}),
-        // PRICE_FILTER tickSize: the footprint grid's finest row, and the
-        // exchange's own price step for every other consumer.
+        // PRICE_FILTER tickSize: the exchange's own price step.
         ...(tick ? { tick } : {}),
       });
     }

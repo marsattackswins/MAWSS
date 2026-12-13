@@ -9,10 +9,6 @@ import {
   themeStudySettings,
 } from "@/lib/app-theme";
 import type { ChartSettings } from "@/types";
-// Only the scale-mode flag is imported here: this module has many unit-test
-// importers, and the chart type's registration belongs to the component that
-// mounts charts (components/charts/VelaWorkspaceHost, like Volume Heat).
-import { setFootprintScaleMode } from "@/lib/footprint/scale-mode";
 
 /**
  * vela-chart-settings.ts — the single bridge between MAWS's persisted
@@ -105,7 +101,6 @@ export function mawsToVelaConfig(s: ChartSettings): Record<string, unknown> {
     area: "area",
     baseline: "baseline",
     heikinashi: "heikinashi",
-    footprint: "footprint",
   };
   const mode =
     s.priceScaleMode === "logarithmic"
@@ -200,7 +195,6 @@ export function velaToMawsPatch(
       area: "area",
       baseline: "baseline",
       heikinashi: "heikinashi",
-      footprint: "footprint",
     };
     const mapped = back[style];
     if (mapped && cur.candleStyle !== "hollow") put("candleStyle", mapped);
@@ -309,11 +303,6 @@ let syncing = false;
 function applyMappedChartKeys(): void {
   if (syncing) return;
   syncing = true;
-  // Footprint draws a LINEAR price ladder: log/percent/indexed axes make its
-  // rows lie about their prices, so the layer falls back to the candle with a
-  // notice. Mirror the store's own scale mode to it here (the one place every
-  // chart-settings change passes through).
-  setFootprintScaleMode(useAppStore.getState().chartSettings.priceScaleMode);
   try {
     const config = mawsToVelaConfig(useAppStore.getState().chartSettings);
     forEachChart((_, h) => {
