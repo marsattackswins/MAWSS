@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { APP_PORT } from "./app-port.mjs";
+import { BINANCE_CREDENTIALS, generateOperator } from "./disposable-bootstrap.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -32,6 +33,31 @@ dotenv.config({ path: path.join(root, ".env") });
 // port on every start, and the browser stores the whole workspace per origin — a
 // new port opens an empty default workspace; see app-port.mjs).
 process.env.PORT = String(APP_PORT);
+
+// ── Local run without an operator password ──────────────────────────────────
+//
+// A local `npm start` asks for no password, exactly like `npm run dev`: the
+// server binds loopback only and serves the exact localhost:3000 /
+// 127.0.0.1:3000 origin without a login. A run configured for Binance Testnet
+// or Live keeps the normal operator login, because that is the case the
+// password protects. The loopback bind is forced here, so a request from
+// another machine can never reach the login-free surface.
+const trim = (value) => (typeof value === "string" ? value.trim() : "");
+const connectsToBinance = BINANCE_CREDENTIALS.some((name) => trim(process.env[name]) !== "");
+
+if (!connectsToBinance) {
+  process.env.HOSTNAME = "127.0.0.1";
+  process.env.MAWS_LOCAL_DEV = "1";
+  process.env.MAWS_LOCAL_DEV_BIND = "127.0.0.1";
+  process.env.MAWS_LOCAL_START = "1";
+  if (!trim(process.env.MAWS_OPERATOR_AUTH)) {
+    // The server needs some verifier to boot; this one lives in this process
+    // only and is never printed or written to disk.
+    process.env.MAWS_OPERATOR_AUTH = generateOperator().verifier;
+  }
+  console.log(`${dim}  local run: no operator password · listening on 127.0.0.1 only`);
+  console.log(`${dim}  configure a Binance Testnet or Live profile to sign in`);
+}
 
 // The standalone server changes its working directory to `.next/standalone`.
 // Resolve the database path before it starts so runtime state stays outside

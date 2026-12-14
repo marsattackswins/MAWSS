@@ -1,11 +1,13 @@
 /**
- * Local-dev convenience mode: charts and public market data without a login.
+ * Local convenience mode: charts and public market data without a login.
  *
- * `npm run dev` binds Next to loopback and sets MAWS_LOCAL_DEV=1 plus the bind
- * address it used. Only when all three hold — marker, non-production runtime,
- * loopback bind — does the app serve pages to an anonymous request and hand
- * that browser a real operator session, so development asks for no password.
- * Production builds never match this mode and keep the operator login.
+ * `npm run dev` and a local `npm start` bind to loopback and set MAWS_LOCAL_DEV=1
+ * plus the bind address they used. Only when all three hold — marker, allowed
+ * runtime, loopback bind — does the app serve pages to an anonymous request and
+ * hand that browser a real operator session, so a local run asks for no
+ * password. A dev runtime always matches; a production runtime matches only when
+ * the local start launcher set MAWS_LOCAL_START=1. A deployed server keeps the
+ * operator login.
  *
  * The Host header must be exactly localhost:3000 or 127.0.0.1:3000. That is a
  * DNS-rebinding defence: a page served from another origin that resolves to
@@ -29,10 +31,18 @@ export function localDevBindAddress(source: NodeJS.ProcessEnv = process.env): st
   return raw && raw.trim() ? raw.trim().toLowerCase() : null;
 }
 
+/**
+ * Marker for `npm start` on a workstation: the local production launcher sets it
+ * together with a loopback bind, and only when the run cannot reach Binance.
+ */
+export function localStartEnabled(source: NodeJS.ProcessEnv = process.env): boolean {
+  return source.MAWS_LOCAL_START === "1";
+}
+
 /** Is the login-free chart mode active for this process? */
 export function localDevEnabled(source: NodeJS.ProcessEnv = process.env): boolean {
   if (source.MAWS_LOCAL_DEV !== "1") return false;
-  if (source.NODE_ENV === "production") return false;
+  if (source.NODE_ENV === "production" && !localStartEnabled(source)) return false;
   return isLoopbackBinding(localDevBindAddress(source));
 }
 

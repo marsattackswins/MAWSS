@@ -34,7 +34,7 @@ cp .env.example .env
 **Development Defaults**:
 - `MAWS_ENV=testnet` is the default; `production` is the only other accepted value
 - The server always starts Disconnected — startup never attaches a profile
-- Deployed modes require `MAWS_OPERATOR_AUTH`; `npm run dev` generates a verifier for that run only when it is unset, so development asks for no password. Connecting Testnet or Live always needs a sign-in
+- Deployed modes require `MAWS_OPERATOR_AUTH`; `npm run dev` and a local `npm start` generate a verifier for that run only when it is unset, so a local run asks for no password. Connecting Testnet or Live always needs a sign-in
 - `npm run dev` enables local dev convenience mode (loopback bind, exact `localhost:3000`/`127.0.0.1:3000` Host): the chart and public market data open without a login, account/admin routes never do
 - `npm run dev -- --throwaway` starts a scratch database with a random password printed once and refuses to start when any Live credential is configured
 - Add profile credentials only when you intend to attach that profile
@@ -54,6 +54,8 @@ The development server binds `127.0.0.1` and starts on http://localhost:3000. It
 npm run build
 npm start
 ```
+
+A local `npm start` asks for no operator password: without Binance credentials the launcher binds `127.0.0.1` only, sets the local markers, and generates a verifier for that run only when none is configured. A run started directly with `node server.js` (systemd, Docker) keeps the operator login. The operator uses `/login?next=/` only when connecting Testnet or Live.
 
 ## Testing Strategy
 

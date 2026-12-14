@@ -195,6 +195,7 @@ npm run dev
 - Starts Disconnected; startup, login, and hydration never attach a profile
 - Testnet or Live can be attached from the Trade screen after operator login
 - `npm run dev` asks for no operator password: without `MAWS_OPERATOR_AUTH` it uses a verifier generated for that run only, and a configured one is kept; `npm run dev -- --throwaway` uses a scratch database and prints a random password once
+- A local `npm start` asks for no operator password too: without Binance credentials it binds `127.0.0.1` only and serves the local origin without a login. A run configured for Binance Testnet or Live keeps the operator login
 - SQLite database in `.maws/maws.db`
 
 ### Production Deployment
@@ -269,7 +270,7 @@ npm run build
 npm start
 ```
 
-The standalone launcher loads `.env.local` and `.env`, copies the required static assets, and resolves the default database to `.maws/maws.db`. Stop `npm start` before rebuilding on Windows to avoid file locks.
+The standalone launcher loads `.env.local` and `.env`, copies the required static assets, and resolves the default database to `.maws/maws.db`. Stop `npm start` before rebuilding on Windows to avoid file locks. `npm start` and `npm run start:bare` ask for no operator password unless Binance credentials are configured: they bind `127.0.0.1` only and serve the local origin without a login, and they mint a verifier for that run only when none is configured. A run started directly with `node server.js` (systemd, Docker) keeps the operator login.
 
 #### Production
 
