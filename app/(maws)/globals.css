@@ -174,6 +174,33 @@ button {
   box-shadow: none !important;
 }
 
+.command-center-search-input:focus,
+.command-center-search-input:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
+  box-shadow: none !important;
+}
+
+.command-center-category-trigger:focus-visible,
+.command-center-category-item:focus-visible {
+  outline: 2px solid var(--app-meta) !important;
+  outline-offset: 1px !important;
+}
+
+.command-center-compact-categories {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .command-center-inline-categories {
+    display: none;
+  }
+
+  .command-center-compact-categories {
+    display: block;
+  }
+}
+
 /* One hover rhythm for every control, so no panel feels dead next to a live one. */
 :where(button, a, [role="button"], summary, label) {
   transition:

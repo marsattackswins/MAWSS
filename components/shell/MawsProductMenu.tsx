@@ -8,6 +8,8 @@ import { MAWS_FULL_NAME } from "@/lib/maws/brand";
 import { MAWS_JOURNAL_URL } from "@/lib/maws/journal";
 import { velaThemeNameFromAppSettings } from "@/lib/app-theme";
 import { useAppStore } from "@/lib/store";
+import { useCommandShortcuts } from "@/lib/shortcut-bindings";
+import { formatShortcut } from "@/lib/shortcuts";
 import { BookOpen, Keyboard, Settings } from "lucide-react";
 
 /** MAWS product menu: the brand mark at the top bar's left edge opens the
@@ -17,6 +19,7 @@ export function MawsProductMenu() {
   const menuRef = useRef<HTMLDivElement>(null);
   const activePaneId = useAppStore((s) => s.activePaneId);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const shortcuts = useCommandShortcuts();
   const isWhiteTheme = useAppStore((s) => ["light", "classic"].includes(velaThemeNameFromAppSettings(s.appSettings)));
 
   useEffect(() => {
@@ -76,8 +79,12 @@ export function MawsProductMenu() {
               }}
             >
               <Keyboard size={14} className="w-[14px] shrink-0 text-(--app-muted)" />
-              <span className="flex-1">Shortcuts</span>
-              <span className="text-[11px] text-(--app-muted)">Ctrl+K</span>
+              <span className="flex-1">Commands &amp; shortcuts</span>
+              <span className="text-[11px] text-(--app-muted)">
+                {shortcuts["settings.shortcuts"]
+                  ? formatShortcut(shortcuts["settings.shortcuts"])
+                  : "Unassigned"}
+              </span>
             </button>
           </div>
 

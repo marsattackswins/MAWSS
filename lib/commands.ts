@@ -426,7 +426,7 @@ export const COMMANDS: readonly CommandDef[] = [
   },
   {
     id: "settings.shortcuts",
-    label: "Open keyboard shortcuts",
+    label: "Open command center",
     category: "Navigation",
     defaultShortcut: { key: "k", ctrl: true, alt: true },
     run: (ctx) => ctx.get().setSettingsOpen(true),

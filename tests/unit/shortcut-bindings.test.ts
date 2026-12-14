@@ -55,6 +55,7 @@ describe("global shortcut bindings", () => {
     const bindings = freshBindings().getCommandShortcuts();
     expect(bindings["draw.magnet"]).toEqual({ key: "m", alt: true });
     expect(bindings["nav.symbolSearch"]).toEqual({ key: "k", ctrl: true });
+    expect(bindings["settings.shortcuts"]).toEqual({ key: "k", ctrl: true, alt: true });
     expect(bindings["trade.buyLimit"]).toEqual({ key: "t", shift: true });
   });
 

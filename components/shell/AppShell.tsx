@@ -19,7 +19,12 @@ import { restoreServerProfile } from "@/lib/live/bridge";
 import { useLiveStore } from "@/lib/live/store";
 import { mawsFeed } from "@/lib/maws/feed";
 import { loadUniverseFromBinance } from "@/lib/maws/universe";
-import { matchCommand, type CommandContext } from "@/lib/commands";
+import {
+  commandById,
+  matchCommand,
+  type CommandContext,
+  type CommandId,
+} from "@/lib/commands";
 import { getCommandShortcuts } from "@/lib/shortcut-bindings";
 
 import { getWorkspaceDocument, switchWorkspace } from "@/lib/workspaces";
@@ -155,6 +160,13 @@ export function AppShell() {
   const setBrokerDialogOpen = useAppStore((s) => s.setBrokerDialogOpen);
   const setMaximizedPane = useAppStore((s) => s.setMaximizedPane);
   const router = useRouter();
+  const commandRunnerRef = useRef<((id: CommandId) => void) | null>(null);
+
+  const runCommand = (id: CommandId) => {
+    const runner = commandRunnerRef.current;
+    if (!runner) throw new Error("The command runtime is not ready.");
+    runner(id);
+  };
 
   useSyncHotSymbols(ready);
   useAlertWatcher(ready);
@@ -238,11 +250,18 @@ export function AppShell() {
         void dispatchClosePosition(idOrSymbol);
       },
     });
+    commandRunnerRef.current = (id) => {
+      if (id !== "settings.shortcuts") {
+        useAppStore.getState().setSettingsOpen(false);
+      }
+      commandById(id).run(commandContext());
+    };
 
     const onKey = (e: KeyboardEvent) => {
       const s = useAppStore.getState();
 
       if (e.key === "Escape") {
+        if (e.defaultPrevented) return;
         if (s.settingsOpen) {
           setSettingsOpen(false);
           return;
@@ -295,7 +314,10 @@ export function AppShell() {
       command.run(commandContext());
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      commandRunnerRef.current = null;
+    };
   }, [
     closeMenus,
     setSettingsOpen,
@@ -334,7 +356,7 @@ export function AppShell() {
         <RightDock />
       </div>
 
-      <SettingsModal />
+      <SettingsModal onRunCommand={runCommand} />
       <IndicatorSettingsModal />
       <DrawingSettingsModal />
       <BrokerDialog />

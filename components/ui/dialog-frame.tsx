@@ -39,10 +39,16 @@ export const dialogFrame = {
  * ones included: the innermost dialog owns Escape and stops it from reaching
  * the shell's global handler.
  */
-export function useDialogDismiss(isOpen: boolean, onClose: () => void): void {
+export function useDialogDismiss(
+  isOpen: boolean,
+  onClose: () => void,
+  shouldDismiss: () => boolean = () => true,
+): void {
   const returnToRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
+  const shouldDismissRef = useRef(shouldDismiss);
   onCloseRef.current = onClose;
+  shouldDismissRef.current = shouldDismiss;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -52,6 +58,7 @@ export function useDialogDismiss(isOpen: boolean, onClose: () => void): void {
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (!shouldDismissRef.current()) return;
       if (routeEscape(id, () => onCloseRef.current())) event.stopPropagation();
     };
     document.addEventListener("keydown", onKeyDown, true);
