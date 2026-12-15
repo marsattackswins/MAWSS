@@ -1,4 +1,4 @@
-import type { AxisLongPressEvent, ClickEvent, CrosshairEvent, DataWindowReadout, IChartRenderer, LegendActionView, LegendCalloutView, RendererCapabilities } from './ports/IChartRenderer';
+import type { AxisLongPressEvent, ClickEvent, CrosshairEvent, DataWindowReadout, IChartRenderer, LegendActionView, LegendCalloutView, RendererCapabilities, VisibleRange } from './ports/IChartRenderer';
 import type { Unsubscribe } from './util/types';
 import type { WallClock } from './util/wall-clock';
 import type { SymbolPickerFn } from './model/inputs';
@@ -96,6 +96,16 @@ export class RendererControl {
      */
     priceToPixelY(price: number): number | null {
         return this.renderer.priceToPixelY?.(price) ?? null;
+    }
+
+    /** CSS-pixel X for a timestamp, so host overlays can stay attached to its candle. */
+    timeToPixelX(time: number): number | null {
+        return this.renderer.timeToPixelX?.(time) ?? null;
+    }
+
+    /** Map a timestamp to its nearest candle center for bar-anchored host overlays. */
+    timeToBarPixelX(time: number): number | null {
+        return this.renderer.timeToBarPixelX?.(time) ?? this.renderer.timeToPixelX?.(time) ?? null;
     }
 
     /** The inverse of {@link priceToPixelY}: the price under a CSS-pixel Y (null without the seam). */
@@ -204,6 +214,11 @@ export class RendererControl {
      *  this is how an interaction learns which bar was chosen. */
     onClick(cb: (e: ClickEvent) => void): Unsubscribe {
         return this.renderer.onClick(cb);
+    }
+
+    /** Subscribe to visible chart-range changes for host overlays that follow bars. */
+    onViewportChange(cb: (range: VisibleRange) => void): Unsubscribe {
+        return this.renderer.onViewportChange(cb);
     }
 
     /** Touch long-press on a price or time axis strip — silent no-op without the seam. */

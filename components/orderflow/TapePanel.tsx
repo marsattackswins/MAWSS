@@ -13,7 +13,7 @@
  * - Pausing freezes the painted rows (on hover, or after scrolling); trades
  *   keep being deduped while paused so resuming never replays them.
  */
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { DomLadderView } from "@/components/orderflow/DomLadderPanel";
 import { OrderflowFooter } from "@/components/orderflow/OrderflowFooter";
 import { PanelEmpty, PanelWaiting } from "@/components/ui/panel-states";
@@ -29,6 +29,11 @@ import {
 } from "@/lib/orderflow/format";
 import { LIQUIDATION_SUMMARY_WINDOWS } from "@/lib/orderflow/liquidation-model";
 import { useLiquidationFeed, useTapeFeed } from "@/lib/orderflow/use-orderflow";
+import {
+  getLinkedInspection,
+  setLinkedInspection,
+  subscribeLinkedInspection,
+} from "@/lib/orderflow/linked-inspection";
 import type { TapeRow } from "@/lib/orderflow/tape-model";
 import type { Liquidation } from "@/lib/orderflow/liquidation";
 
@@ -111,6 +116,7 @@ function TapeRowView({
   baseAsset,
   sizeUnit,
   maxNotionalUsd,
+  paneId,
 }: {
   row: TapeRow;
   symbol: string;
@@ -118,13 +124,51 @@ function TapeRowView({
   baseAsset: string;
   sizeUnit: SizeUnit;
   maxNotionalUsd: number;
+  paneId: string;
 }) {
+  const selection = useSyncExternalStore(
+    subscribeLinkedInspection,
+    getLinkedInspection,
+    getLinkedInspection,
+  );
+  const selected = selection?.paneId === paneId && selection.source === "trade" && selection.id === row.id;
+  const selectTrade = () => {
+    if (selected) {
+      setLinkedInspection(null);
+      return;
+    }
+    setLinkedInspection({
+      paneId,
+      symbol,
+      timeMs: row.timeMs,
+      price: row.price,
+      source: "trade",
+      id: row.id,
+      side: row.side,
+      detail: `${formatTradeQty(row.qty)} ${baseAsset} · ${formatVolumeTotal(row.price * row.qty)} USDT notional`,
+      quantity: row.qty,
+      unit: baseAsset,
+      notionalUsd: row.price * row.qty,
+    });
+  };
   return (
     <div
+      role="button"
+      tabIndex={0}
+      aria-label={`${formatTradeClock(row.timeMs, timezone)}, ${row.side} ${formatPrice(symbol, row.price)}, ${sizeUnit === "usd" ? formatVolumeTotal(row.price * row.qty) : formatTradeQty(row.qty)}${row.big ? ", big print" : ""}`}
+      aria-pressed={selected}
+      data-linked-selection={selected ? "true" : undefined}
+      onClick={selectTrade}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          selectTrade();
+        }
+      }}
       data-side={row.side}
       data-big={row.big ? "true" : undefined}
       title={row.big ? "Big print: above the rolling 95th percentile" : undefined}
-      className="relative isolate overflow-hidden border-t border-(--app-border) text-[11px] tabular-nums first:border-t-0"
+      className={`relative isolate overflow-hidden border-t border-(--app-border) text-[11px] tabular-nums first:border-t-0${selected ? " bg-(--app-hover)" : ""}`}
     >
       <RowOverlay
         notionalUsd={row.price * row.qty}
@@ -163,6 +207,7 @@ function LiquidationRowView({
   baseAsset,
   sizeUnit,
   maxNotionalUsd,
+  paneId,
 }: {
   row: Liquidation;
   symbol: string;
@@ -170,12 +215,46 @@ function LiquidationRowView({
   baseAsset: string;
   sizeUnit: SizeUnit;
   maxNotionalUsd: number;
+  paneId: string;
 }) {
   const label = row.side === "long" ? "Long" : "Short";
+  const selection = useSyncExternalStore(subscribeLinkedInspection, getLinkedInspection, getLinkedInspection);
+  const selected = selection?.paneId === paneId && selection.source === "liquidation" && selection.id === row.id;
+  const selectLiquidation = () => {
+    if (selected) {
+      setLinkedInspection(null);
+      return;
+    }
+    setLinkedInspection({
+      paneId,
+      symbol,
+      timeMs: row.timeMs,
+      price: row.price,
+      source: "liquidation",
+      id: row.id,
+      side: row.side,
+      detail: `${formatTradeQty(row.qty)} ${baseAsset} · ${formatVolumeTotal(row.price * row.qty)} USDT notional`,
+      quantity: row.qty,
+      unit: baseAsset,
+      notionalUsd: row.price * row.qty,
+    });
+  };
   return (
     <div
+      role="button"
+      tabIndex={0}
+      aria-label={`${formatTradeClock(row.timeMs, timezone)}, ${label.toLowerCase()} liquidation ${formatPrice(symbol, row.price)}`}
+      aria-pressed={selected}
+      data-linked-selection={selected ? "true" : undefined}
+      onClick={selectLiquidation}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          selectLiquidation();
+        }
+      }}
       data-liquidation-side={row.side}
-      className="relative isolate overflow-hidden border-t border-(--app-border) text-[11px] tabular-nums first:border-t-0"
+      className={`relative isolate overflow-hidden border-t border-(--app-border) text-[11px] tabular-nums first:border-t-0${selected ? " bg-(--app-hover)" : ""}`}
       title={`Reported ${label.toLowerCase()} liquidation from Binance's public feed`}
     >
       <RowOverlay
@@ -205,6 +284,7 @@ function LiquidationRowView({
 }
 
 export function TapePanel() {
+  const paneId = useAppStore((s) => s.activePaneId);
   const symbol = useAppStore(
     (s) => s.panes.find((p) => p.id === s.activePaneId)?.symbol ?? "",
   );
@@ -326,6 +406,7 @@ export function TapePanel() {
                   baseAsset={baseAsset}
                   sizeUnit={sizeUnit}
                   maxNotionalUsd={tapeMaxNotional}
+                  paneId={paneId}
                 />
               ))
             )}
@@ -364,6 +445,7 @@ export function TapePanel() {
                   baseAsset={baseAsset}
                   sizeUnit={sizeUnit}
                   maxNotionalUsd={liquidationMaxNotional}
+                  paneId={paneId}
                 />
               ))
             )}

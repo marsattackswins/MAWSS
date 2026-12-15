@@ -18,9 +18,14 @@
  * Display only: keeps no local execution book and never writes to a socket.
  * Closing the dock unmounts the panel and closes both subscriptions.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Crosshair } from "lucide-react";
+import {
+  getLinkedInspection,
+  setLinkedInspection,
+  subscribeLinkedInspection,
+} from "@/lib/orderflow/linked-inspection";
 import { PanelEmpty, PanelWaiting } from "@/components/ui/panel-states";
 import { toBinanceSymbol } from "@/lib/market/binance-intervals";
 import { getSymbol } from "@/lib/maws/universe";
@@ -45,6 +50,7 @@ import {
   formatDomPrice,
   formatDomSignedSize,
   formatDomSize,
+  formatVolumeTotal,
 } from "@/lib/orderflow/format";
 import { createFrameBatcher } from "@/lib/orderflow/frame-batch";
 import { aggTradeStreamName, orderflowStreams } from "@/lib/orderflow/streams";
@@ -153,6 +159,9 @@ function DomRowView({
   lastPrice,
   step,
   showSpreadLine,
+  linkedPrice,
+  paneId,
+  symbol,
 }: {
   row: DomLadderRow;
   decimals: number;
@@ -164,7 +173,38 @@ function DomRowView({
   lastPrice: number | null;
   step: number;
   showSpreadLine: boolean;
+  linkedPrice: number | null;
+  paneId: string;
+  symbol: string;
 }) {
+  const selection = useSyncExternalStore(subscribeLinkedInspection, getLinkedInspection, getLinkedInspection);
+  const rowId = row.price.toString();
+  const selected = selection?.paneId === paneId && selection.source === "dom" && selection.id === rowId;
+  const selectPrice = () => {
+    if (selected) {
+      setLinkedInspection(null);
+      return;
+    }
+    const timeMs = Date.now();
+    const depthSummary = [
+      row.bidUsd > 0 ? `Bid ${formatVolumeTotal(row.bidUsd)} USDT` : null,
+      row.askUsd > 0 ? `Ask ${formatVolumeTotal(row.askUsd)} USDT` : null,
+    ].filter(Boolean).join(" · ");
+    const tradeSummary = row.volumeUsd > 0 ? `Traded ${formatVolumeTotal(row.volumeUsd)} USDT` : "No recent trades";
+    setLinkedInspection({
+      paneId,
+      symbol,
+      timeMs,
+      price: row.price,
+      source: "dom",
+      id: rowId,
+      side: "price",
+      detail: `${depthSummary || "No resting depth"} · ${tradeSummary}`,
+      bidUsd: row.bidUsd,
+      askUsd: row.askUsd,
+      volumeUsd: row.volumeUsd,
+    });
+  };
   const bidVal = unit === "usd" ? row.bidUsd : row.bidQty;
   const askVal = unit === "usd" ? row.askUsd : row.askQty;
   const soldVal = unit === "usd" ? row.soldUsd : row.soldQty;
@@ -188,6 +228,7 @@ function DomRowView({
   const isAskRow = row.askQty > 0;
   const isBidRow = !isAskRow && row.bidQty > 0;
   const isLastPrice = lastPrice != null && Math.abs(row.price - lastPrice) <= step / 2;
+  const isLinkedPrice = linkedPrice != null && Math.abs(row.price - linkedPrice) <= step / 2;
 
   const priceColor =
     row.side === "ask"
@@ -198,7 +239,18 @@ function DomRowView({
 
   return (
     <div
-      className={`${GRID_COLS} relative h-[19px] shrink-0 items-center text-[11px] leading-[19px] tabular-nums hover:bg-(--app-hover)`}
+      role="button"
+      tabIndex={0}
+      aria-label={`Inspect DOM price ${row.price}`}
+      aria-pressed={selected}
+      onClick={selectPrice}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          selectPrice();
+        }
+      }}
+      className={`${GRID_COLS} relative h-[19px] shrink-0 items-center text-[11px] leading-[19px] tabular-nums hover:bg-(--app-hover)${isLinkedPrice || selected ? " bg-(--app-hover)" : ""}`}
       style={
         showSpreadLine && row.isBestBid
           ? { borderTop: "1px solid color-mix(in srgb, var(--app-text) 72%, var(--app-border))" }
@@ -208,6 +260,9 @@ function DomRowView({
       data-side={isAskRow ? "ask" : isBidRow ? "bid" : row.side}
       data-price={row.price}
       data-last-price={isLastPrice ? "true" : undefined}
+      data-linked-price={isLinkedPrice ? "true" : undefined}
+      data-linked-selection={selected ? "true" : undefined}
+      aria-current={isLinkedPrice ? "true" : undefined}
       data-cumulative={isAskRow ? row.askCumulative : isBidRow ? row.bidCumulative : undefined}
       title={rowTitle(row, decimals, unit)}
     >
@@ -337,6 +392,9 @@ function Ladder({
   rowOffset,
   onRowOffset,
   onRequestCenter,
+  linkedPrice,
+  paneId,
+  symbol,
 }: {
   snapshot: DomLadderSnapshot;
   unit: DomSizeUnit;
@@ -346,6 +404,9 @@ function Ladder({
   rowOffset: number;
   onRowOffset: (rows: number) => void;
   onRequestCenter: () => void;
+  linkedPrice: number | null;
+  paneId: string;
+  symbol: string;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [viewportHeight, setViewportHeight] = useState(0);
@@ -472,6 +533,9 @@ function Ladder({
               lastPrice={snapshot.lastPrice}
               step={step}
               showSpreadLine={!autoCenter}
+              linkedPrice={linkedPrice}
+              paneId={paneId}
+              symbol={symbol}
             />
           ))}
         </div>
@@ -610,7 +674,10 @@ function DomToolbar({
 }
 
 export function DomLadderView({ toolbarTarget = null }: { toolbarTarget?: HTMLElement | null }) {
+  const paneId = useAppStore((s) => s.activePaneId);
   const symbol = useAppStore((s) => s.panes.find((p) => p.id === s.activePaneId)?.symbol ?? "");
+  const linkedInspection = useSyncExternalStore(subscribeLinkedInspection, getLinkedInspection, getLinkedInspection);
+  const linkedPrice = linkedInspection?.paneId === paneId && linkedInspection.symbol === symbol ? linkedInspection.price : null;
   const [snapshot, setSnapshot] = useState<DomLadderSnapshot | null>(null);
   const [status, setStatus] = useState<DepthStatus>("idle");
   const [requestedStep, setRequestedStep] = useState<number | null>(null);
@@ -748,6 +815,9 @@ export function DomLadderView({ toolbarTarget = null }: { toolbarTarget?: HTMLEl
           rowOffset={rowOffset}
           onRowOffset={handleRowOffset}
           onRequestCenter={handleCenter}
+          linkedPrice={linkedPrice}
+          paneId={paneId}
+          symbol={symbol}
         />
       ) : status === "connecting" ? (
         <PanelWaiting label="Waiting for the first book update" rows={8} rowHeight={18} />

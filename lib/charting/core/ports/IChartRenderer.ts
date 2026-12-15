@@ -272,6 +272,11 @@ export interface IChartRenderer {
      */
     priceToPixelY?(price: number): number | null;
 
+    /** CSS-pixel X for a timestamp inside the chart canvas, for host overlays anchored to a bar. */
+    timeToPixelX?(time: Millis): number | null;
+    /** Timestamp mapped to the center of its nearest candle slot. */
+    timeToBarPixelX?(time: Millis): number | null;
+
     /**
      * The inverse of {@link priceToPixelY}: the price under a CSS-pixel Y, for host
      * drag affordances that resolve a price from where the pointer was released.

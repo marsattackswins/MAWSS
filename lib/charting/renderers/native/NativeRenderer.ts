@@ -3615,6 +3615,21 @@ export class NativeRenderer implements IChartRenderer {
         return Number.isFinite(y) ? y : null;
     }
 
+    /** HOST OVERLAY SEAM: timestamp → CSS pixel X inside the chart canvas. */
+    timeToPixelX(time: Millis): number | null {
+        if (!Number.isFinite(time) || this.coords.barCount === 0) return null;
+        const x = this.coords.timeToX(time);
+        return Number.isFinite(x) ? x : null;
+    }
+
+    /** Timestamp mapped to the center of its nearest candle slot. */
+    timeToBarPixelX(time: Millis): number | null {
+        if (!Number.isFinite(time) || this.coords.barCount === 0) return null;
+        const logical = Math.round(this.coords.timeToLogical(time));
+        const x = this.coords.logicalToX(logical);
+        return Number.isFinite(x) ? x : null;
+    }
+
     /** Inverse of {@link priceToPixelY} — the price under a canvas CSS-pixel Y (host drags). */
     pixelYToPrice(y: number): number | null {
         if (!Number.isFinite(y)) return null;
