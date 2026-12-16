@@ -319,7 +319,7 @@ function ColumnHeader({
         gridTemplateColumns: `minmax(0, 1fr) ${lastWidth}px ${changeWidth}px`,
       }}
     >
-      <div className="relative flex min-w-0 flex-1 items-center h-full">
+      <div className="relative flex min-w-0 flex-1 items-center justify-center h-full">
         <span className="truncate">Symbol</span>
         <ColResize onPointerDown={onResizeDivider1} onDoubleClick={onResetWidths} />
       </div>

@@ -13,9 +13,6 @@ tape + delta/CVD stage.
 | Lint | Pass | App-scoped ESLint run (app, components, lib, tests, scripts, proxy) reports 0 errors. The Trade Journal code (`journal/`, `app/(journal)/`) is excluded by the app's ESLint config and keeps its own conventions. |
 | Production build | Pass | `npx next build` succeeds. |
 | Browser e2e (fresh clone, CI shape) | Pass (fakes only) | Cloned the committed tree with no `.env*` and no installed dependencies, then `npm ci`, `npx playwright install chromium`, and `CI=true npx playwright test --project=chromium --repeat-each=3`: **45 passed, 0 failed, 0 skipped, 0 flaky**. FakeBinanceFeed plus a stubbed REST layer; no exchange is contacted. |
-| Footprint chart type | Pass (fakes only) | `lib/footprint/*` registers through the public chart-type and renderer-layer seams; `e2e/footprint.spec.ts` proves the grid draws in Split/Delta/Total and Cluster/Ladder, cell text at large detail, pan alignment, pointer pass-through, the hover tooltip, the log-scale notice and socket release. Unit suites cover the tick grid, folding, layout, bitmap cache, local history and the ladder geometry. |
-| Footprint local history | Pass (fakes only) | Closed bars persist per symbol/timeframe in IndexedDB; one writer per series under a Web Lock, other tabs re-read on a BroadcastChannel notice. A reload test paints stored cells with no new prints. |
-| Footprint perf | Partial (fakes only) | Production build, single pane: median frame delta 17.4-17.5 ms for candles and Footprint at 50 and 200 fake trades/s (5 runs, medians), grid painted 1666 px on every ON run. 4-pane ON cells were INVALID: the seeded 4-pane layout painted no footprint canvas, so no comparison is claimed. |
 | Secret scan | Pass (tracked tree) | Clean in a fresh clone. A local working-tree run also flags the gitignored `.env.local` operator verifier by design; no secret is tracked or committed. |
 | Order-flow tape + delta/CVD | Pass (fakes only) | `lib/orderflow/*` is fed by a fake aggTrade socket: normalize/dedupe, big-print threshold, rolling 1m/5m totals and per-bar delta/CVD are unit-tested, and `e2e/orderflow.spec.ts` drives the docked panel (live rows, explicit stale state, zero sockets once the panel closes). The exchange is never contacted and the REST backfill route is stubbed in e2e. |
 | Public demo-host calls | Pass (unsigned) | `GET /fapi/v1/time` and `/fapi/v1/exchangeInfo` returned data from Binance demo hosts. The Algo order endpoint returned `401` without a key, which confirms only the unauthenticated path. |
@@ -266,31 +263,3 @@ exchange account, a real alert webhook or a real external monitor.
 | Alert outbox | Durable rows, backoff, 24 h give-up, non-critical throttle (`tests/live-tests/alert-outbox.test.ts`). | Not verified against a real webhook endpoint. |
 | Heartbeat | Optional 60 s GET, failure swallowed, stop semantics (`tests/live-tests/heartbeat.test.ts`). | Not verified against a real external monitor; the monitor must alert on silence. |
 | Fail-closed fixes | MIN_NOTIONAL/MAX_NUM_ORDERS, unreadable pending exposure, mark-stream connect timeout and 30 s recycle, protection restore retries (policy), unpriced commission asset diagnosis (`tests/live-tests/fail-closed.test.ts`, `tests/live-tests/mark-price-stream.test.ts`). | Protection restore retry pacing is unit-tested at policy level only; no real restore loop has run. |
-
-## Footprint wrap-up (2026-12-12)
-
-- Browser proof (isolated server, fake Binance feed, no live endpoint): 11
-  footprint e2e tests pass — the grid in Split/Delta/Total, each detail level,
-  pan alignment and pointer pass-through, the log-scale notice, history after a
-  reload, Cluster/Ladder, the tooltip, socket release on leaving the style, four
-  panes on four symbols, and two tabs. `e2e/footprint.spec.ts` also passed 24/24
-  (`--repeat-each=3`) in a fresh clone with `npm ci`.
-- Four panes: every pane starts its own footprint engine and subscribes its own
-  aggTrade stream, and all four paint the grid. An earlier "drawn = 0" was the
-  layer's level-of-detail rule: under ~3 px per bar the cell draws the plain
-  candle by design, which is a fallback, not an empty layer. The perf harness now
-  labels each run `cells` or `fallback`.
-- Two tabs: one aggregate-trade socket upstream for both tabs, identical
-  closed-bar totals (no doubling), live updates in both, the recording hand-off
-  when the first tab closes, and a reload restores the stored minutes from
-  IndexedDB. Two history defects were found and fixed on the way (a closed bar
-  frozen at its first write; a stale tab able to wipe a fuller bar).
-- Perf: single pane and four panes, 50 and 200 fake trades/s, 5 runs per cell.
-  Footprint is within 0–1 % of candles in the medians. The display ran at 57 Hz
-  this session, so every cell is cadence-bound at ~17.5 ms; the earlier 8.5 ms
-  baseline reproduces only at 120.5 Hz, and the old commit `4f74dad` shows the
-  same 17.3–17.7 ms on this machine today.
-- Still fakes only, and display only: no order action, no order-flow import, no
-  live exchange call. Open live checks: a real aggTrade stream against a live
-  market, a reload with IndexedDB under quota pressure, and two physical tabs on
-  one machine.

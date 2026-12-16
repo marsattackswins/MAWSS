@@ -1,8 +1,10 @@
 // The in-chart ATTRIBUTION mark — Vela's Morning Star V at the bottom-left of the plot,
-// completing its wordmark ("ela™") on hover and linking to the project. Rendered by DEFAULT on every
-// chart. Per the NOTICE file, products may disable it (`renderer.set('attribution', false)`)
-// ONLY if they display an equivalent visible attribution elsewhere in their UI, which the
-// same file also allows them to restyle or reposition to fit their design.
+// linking to the project. Rendered by DEFAULT on every chart. Per the NOTICE file,
+// products may disable it (`renderer.set('attribution', false)`) ONLY if they display an
+// equivalent visible attribution elsewhere in their UI; the same file also allows them to
+// restyle or reposition it, which MAWS uses: the V is drawn at 16 px (14 px on mobile)
+// and keeps the hidden wordmark for the link's accessible name instead of expanding it
+// on hover.
 
 import { isDarkColor } from '../../../core/color';
 import { VELA_LETTERS_SVG, VELA_MARK_SVG } from './vela-logos';
@@ -25,46 +27,25 @@ const CSS = `
     display: block;
     line-height: 0;
 }
+/* Local change (see README): the mark is drawn small and stays a quiet V — it no
+   longer expands into the wordmark on hover. The attribution stays visible, which
+   is all the NOTICE file asks for. */
 .vela-attribution .vela-attr-symbol svg {
-    height: 24px;
+    height: 16px;
     width: auto;
     display: block;
     filter: drop-shadow(0 1px 2px var(--vela-attr-shadow, rgba(0,0,0,0.45)));
 }
 .vela-attribution .vela-attr-wordmark {
-    max-width: 0;
-    overflow: hidden;
-    opacity: 0;
-    display: flex;
-    align-items: center;
-    /* Same height and baseline as the V (one viewBox height), so no vertical offset. */
-    transform: translateX(-8px);
-    transition: max-width 0.3s ease, opacity 0.25s ease, transform 0.3s ease;
-    flex: none;
-}
-.vela-attribution .vela-attr-wordmark svg {
-    height: 24px;
-    width: auto;
-    display: block;
-    filter: drop-shadow(0 1px 2px var(--vela-attr-shadow, rgba(0,0,0,0.45)));
-}
-.vela-attribution:hover .vela-attr-wordmark {
-    max-width: 240px;
-    opacity: 1;
-    transform: translateX(0);
+    /* Present for the link's accessible name, never painted. */
+    display: none;
 }
 /* Mobile: a hair smaller so the mark doesn't dominate a phone-width plot. Keyed on the
    renderer's own container attribute (data-vela-layout) AND the shell root's
    (data-layout): the workspace's single grid-wide mark lives OUTSIDE any renderer
    container, so only the shell attribute reaches it. */
 [data-vela-layout='mobile'] .vela-attribution .vela-attr-symbol svg,
-[data-layout='mobile'] .vela-attribution .vela-attr-symbol svg { height: 20px; }
-[data-vela-layout='mobile'] .vela-attribution .vela-attr-wordmark,
-[data-layout='mobile'] .vela-attribution .vela-attr-wordmark { transform: translateX(-6px); }
-[data-vela-layout='mobile'] .vela-attribution .vela-attr-wordmark svg,
-[data-layout='mobile'] .vela-attribution .vela-attr-wordmark svg { height: 20px; }
-[data-vela-layout='mobile'] .vela-attribution:hover .vela-attr-wordmark,
-[data-layout='mobile'] .vela-attribution:hover .vela-attr-wordmark { transform: translateX(0); }
+[data-layout='mobile'] .vela-attribution .vela-attr-symbol svg { height: 14px; }
 `;
 
 function ensureStyles(doc: Document): void {

@@ -759,8 +759,8 @@ export function TopBar() {
     closeAllMenus();
     if (settingsOpen) setSettingsOpen(false);
     // Open Vela's native settings dialog — the ONE settings panel: built-in
-    // tabs plus the full MAWS section set (Status line, Scales & labels,
-    // Chart chrome, Theme, Trading, Alerts, Events) contributed as host
+    // tabs plus the full MAWS section set (Status line, Labels and Alerts,
+    // Chart chrome, Theme, Trading, Event sources) contributed as host
     // sections on every chart mount.
     getChart(pane.id)?.renderer.openSettings();
   };

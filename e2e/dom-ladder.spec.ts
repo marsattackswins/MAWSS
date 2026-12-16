@@ -123,10 +123,9 @@ test("DOM ladder paints the partial book from the fake depth stream", async ({ p
     await expect(page.locator('[data-testid="dom-bid-row"]')).toHaveCount(3);
     await expect(page.locator('[data-testid="dom-ask-row"]')).toHaveCount(3);
     await expect(page.locator('[data-testid="dom-footer"]')).toBeVisible();
-    // Cumulative size is available per row (hover text) over the received levels.
+    // Cumulative size is available per row over the received levels.
     const firstBid = page.locator('[data-testid="dom-bid-row"]').first();
     await expect(firstBid).toHaveAttribute("data-cumulative", "4");
-    await expect(firstBid).toHaveAttribute("title", /cumulative 4/);
   } finally {
     await feed.close();
   }

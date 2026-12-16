@@ -1,6 +1,6 @@
 import { FIELD_GAP_PX } from './controller';
 
-export const FIELD_STYLE_ID = 'vela-ui-field';
+export const FIELD_STYLE_ID = 'vela-ui-field-2';
 
 export const FIELD_CSS = `
 .vela-field-grid {
@@ -13,10 +13,29 @@ export const FIELD_CSS = `
 .vela-field-grid[data-variant='inputs'] { grid-template-columns: max-content 1fr; }
 .vela-field-grid[data-variant='inputs'][data-mobile] { grid-template-columns: minmax(0,1fr) auto; }
 .vela-field-grid[data-variant='settings'] {
-    grid-template-columns: max-content max-content;
-    column-gap: 12px;
+    grid-template-columns: minmax(0,1fr) max-content;
+    column-gap: 20px;
+    row-gap: 14px;
 }
 .vela-field-grid[data-variant='settings'][data-mobile] { grid-template-columns: minmax(0,1fr) max-content; }
+/* Settings read as a list: the label column takes the free space, controls line up on
+   the right edge, and each group opens with a hairline under its title. */
+.vela-field-grid[data-variant='settings'] .vela-field-cell { justify-self: end; }
+.vela-field-grid[data-variant='settings'] .vela-field-label {
+    font-size: 13px;
+    color: var(--vela-fg);
+    opacity: 1;
+}
+.vela-field-grid[data-variant='settings'] .vela-field-section {
+    margin: 26px 0 0;
+    padding: 0 0 8px;
+    border-bottom: 1px solid var(--vela-border);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+}
+.vela-field-grid[data-variant='settings'] > .vela-field-section:first-child { margin-top: 0; }
+.vela-field-grid[data-variant='settings'] .vela-field-bool { min-height: 26px; }
 .vela-field-row { display: contents; }
 .vela-field-span { grid-column: 1 / -1; }
 .vela-field-label {

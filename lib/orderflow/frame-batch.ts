@@ -12,6 +12,14 @@ export type FrameBatcher = {
   cancel: () => void;
 };
 
+/** Wall-clock reader that survives both the browser and a test environment. */
+function monotonicNow(): number {
+  if (typeof performance !== "undefined" && typeof performance.now === "function") {
+    return performance.now();
+  }
+  return Date.now();
+}
+
 type FrameHost = {
   requestAnimationFrame?: (cb: () => void) => number;
   cancelAnimationFrame?: (handle: number) => void;
@@ -21,22 +29,40 @@ function frameHost(): FrameHost {
   return typeof window === "undefined" ? {} : (window as unknown as FrameHost);
 }
 
-export function createFrameBatcher(flush: () => void): FrameBatcher {
+/**
+ * `minIntervalMs` caps how often the flush may run (leading and trailing): a
+ * burst of updates still paints once, and a second update that lands just after
+ * a paint waits for the interval instead of forcing an extra frame. The default
+ * of 0 keeps the plain once-per-animation-frame behaviour.
+ */
+export function createFrameBatcher(flush: () => void, minIntervalMs = 0): FrameBatcher {
   let handle: number | null = null;
   let viaTimeout = false;
   let pending = false;
+  let throttleTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastFlushAt = -Infinity;
 
   const run = () => {
     handle = null;
     viaTimeout = false;
     if (!pending) return;
+    const wait = minIntervalMs > 0 ? minIntervalMs - (monotonicNow() - lastFlushAt) : 0;
+    if (wait > 0) {
+      // Too soon after the last paint: hold the update, then paint next frame.
+      throttleTimer = setTimeout(() => {
+        throttleTimer = null;
+        if (pending) schedule();
+      }, wait);
+      return;
+    }
     pending = false;
+    lastFlushAt = monotonicNow();
     flush();
   };
 
   const schedule = (() => {
     pending = true;
-    if (handle != null) return;
+    if (handle != null || throttleTimer != null) return;
     const host = frameHost();
     if (typeof host.requestAnimationFrame === "function") {
       handle = host.requestAnimationFrame(run);
@@ -49,6 +75,10 @@ export function createFrameBatcher(flush: () => void): FrameBatcher {
 
   schedule.cancel = () => {
     pending = false;
+    if (throttleTimer != null) {
+      clearTimeout(throttleTimer);
+      throttleTimer = null;
+    }
     if (handle == null) return;
     const host = frameHost();
     if (!viaTimeout && typeof host.cancelAnimationFrame === "function") {

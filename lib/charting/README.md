@@ -146,6 +146,41 @@ Local changes on top of upstream v0.8.1:
   now emits the base items without the settings entry, then the contributed
   actions, then settings — the menu ends on Settings for every zone that
   contributes actions. The pure model (`context-menu-model.ts`) is unchanged.
+- **Chart settings: a wide, steady card with a full-width list.** The dialog was a
+  560px fit-content card whose rows hugged the left edge (`max-content max-content`),
+  so half the panel sat empty and the rail read as a flat list of links. It is now a
+  fixed `min(880px, 94vw)` × `min(76vh, 720px)` card: the shell fills the height, only
+  the pane scrolls, settings rows spread label ↔ right-aligned control with a hairline
+  under each group title, and the switches / swatches use accent ink. App-side, the
+  renderer's own Time zone group is now in the visibility policy, so the workspace's
+  exchange-aware section is the only one in the Symbol tab.
+  `renderers/native/chrome/SettingsDialog.ts` (`SD_STYLE_REV` 8),
+  `ui/components/dialog/styles.ts`, `ui/components/field/{styles,controller}.ts`,
+  `lib/vela-cell-wiring.ts`.
+- **Chart settings: search + pill tabs in the header block.** The section picker was
+  a 200px column down the card's left edge and every setting had to be found by
+  scanning six tabs. The header block now reads top-to-bottom like the app's command
+  surfaces: title, one find field (magnifier, "Search all settings", `Ctrl K` / `⌘K`
+  badge), then a single row of pill tabs (it scrolls sideways rather than wrapping) whose active pill is accent-filled, closed
+  by a hairline. The find field filters live: rows that miss the query hide, a group
+  title stays only while a hit follows it, the pill row keeps only sections that still
+  have a hit, the pane lands on the first such section, and an empty query restores the
+  group gates. A row also matches its group title and its tab name, so "grid" and
+  "canvas" both work. `Ctrl/Cmd+K` focuses the field while the dialog is open, `Escape`
+  in the field clears it. Mobile drops the burger-opened sidebar: the pill row scrolls
+  sideways instead. `renderers/native/chrome/SettingsDialog.ts` (`SD_STYLE_REV` 9),
+  `ui/components/dialog/styles.ts` (`DIALOG_STYLE_ID` 7 — the settings header carries
+  no rule; the pill row closes the block).
+- **Settings dialog title renamed to `Settings` and tiered header/rail surfaces.** Changed the dialog header title from `'Chart settings'` to `'Settings'` to match the host shell, and gave the header (`4.5%` foreground tint + bottom hairline), category rail (`2%` tint + smooth `scale(1.08)` hover/active emphasis), and content pane (`--vela-surface`) distinct surface tiers (`renderers/native/chrome/SettingsDialog.ts`, `SD_STYLE_REV` 28; `ui/components/dialog/styles.ts`, `DIALOG_STYLE_ID` 19).
+- **Chart settings: width fixed to the pill strip while searching.** The card used `width: fit-content`, so filtering the pill row during a search changed its width. On open it now measures the full pill strip and sets that width in px, clamped by the CSS `min(600px, 94vw)` / `max(880px, 94vw)` bounds, so the card matches the categories row and never resizes while searching (`renderers/native/chrome/SettingsDialog.ts`, `ui/components/dialog/styles.ts`, `DIALOG_STYLE_ID` 11).
+- **Chart settings: search field idle/focus colours.** The find field in the dialog header rests on a 4% foreground tint and switches to `--vela-surface` while focused (`SettingsDialog.ts`, `SD_STYLE_REV` 26).
+- **Chart settings: settings groups as bordered blocks.** Each section group in the two-page layout is a rounded bordered block (14×16 padding, faint fill) with its own internal field grid, so group boundaries are visible; the center divider between the two pages is removed now that blocks mark the edges; search hides blocks with no hit (`renderers/native/chrome/SettingsDialog.ts`, `SD_STYLE_REV` 18).
+- **Chart settings: units sit inside the number pill.** The `%` and `bars` units on number rows moved from a sibling text span into the number control itself (`.vela-num-unit`), right-aligned inside the input border; the unit hides while hover steppers show. This keeps every setting control aligned on the same right edge across blocks (`renderers/native/chrome/SettingsDialog.ts`, `SD_STYLE_REV` 19).
+- **Chart settings: height fits the tallest page.** After opening, every pane is measured (hidden, shown one at a time) and the dialog height is locked to the tallest content, capped at 90vh, so no tab shows a scrollbar when it fits and switching tabs or searching does not resize the card (`renderers/native/chrome/SettingsDialog.ts`, `ui/components/dialog/styles.ts`, `DIALOG_STYLE_ID` 16).
+- **Chart settings: host tabs before Events.** Added the `'before-events'` host-section placement so the MAWS Trading tab sits ahead of Events and sources (`renderers/native/chrome/SettingsDialog.ts`, `lib/vela-chart-settings.ts`).
+- **Chart settings: two-page book layout.** Flat settings panes are split into a left and a right page, with each section group (title plus all its rows) kept intact on one page and groups distributed in reading order balanced by row count. Style wrappers (`display:contents` groups on the Symbol page) stay atomic inside their section group, and a page with only one section splits its rows in half so it still has two panes. Structured panes keep their TOC tree / instance strip and mobile stays single-page; dialog width stays set to the pill strip (`renderers/native/chrome/SettingsDialog.ts`, `SD_STYLE_REV` 16; `ui/components/dialog/styles.ts`, `DIALOG_STYLE_ID` 13).
+- **Chart settings: unchecked toggles are readable.** Unchecked switches in the dialog were nearly invisible on the dark surface; they now use a muted-foreground outline plus a 6% foreground fill (`renderers/native/chrome/SettingsDialog.ts`, `SD_STYLE_REV` 14).
+- **Chart settings: footer removed; header Reset icon and conditional Apply.** The bottom bar with "Reset defaults" + "Done" is gone. Reset is now an icon-only button beside the close button in the header, and an Apply button (white block) appears between the search field and Reset only while current settings differ from the open/last-applied snapshot (reverting a change hides Apply again); clicking Apply updates the snapshot while the dialog stays open (`renderers/native/chrome/SettingsDialog.ts`, `SD_STYLE_REV` 13).
 - **Chart settings: explicit "Done" in the footer.** The dialog's footer had only
   "Reset defaults" on the left, leaving the header ✕ as the only dismiss in a
   long, live-edit panel. A trailing primary button (`.vela-sd-btn--primary`, the
@@ -343,6 +378,10 @@ Conventions:
   upstream's style so future upstream syncs stay diffable.
 - The engine is Apache-2.0 with a NOTICE-based attribution requirement: the
   in-chart attribution mark must stay enabled (or carry an equivalent notice).
+  **Local change:** the mark is restyled, not removed — the V draws at 16 px
+  (14 px on mobile) and the wordmark stays hidden instead of expanding on hover,
+  so the notice stays visible while the logo stays quiet.
+  (`renderers/native/chrome/AttributionMark.ts`)
 - The npm package `@luxalgo/vela` stays in dependencies only to satisfy the
   peer dependency of `@luxalgo/vela-pinets` (which imports
   `@luxalgo/vela/plugin` for `stableSeriesId` and the default plot colors).

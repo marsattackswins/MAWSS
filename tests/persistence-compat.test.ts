@@ -52,6 +52,7 @@ const EXPECTED_PERSISTED_KEYS = [
   "layoutTracks",
   "magnet",
   "newsCollapsed",
+  "orderflowMinNotionalUsd",
   "orderflowSizeUnit",
   "orientation",
   "paneStretchFactors",
@@ -81,8 +82,8 @@ const EXPECTED_PERSISTED_KEYS = [
   "watchlistGroups",
   "watchlistHeight",
 ].sort();
-if (EXPECTED_PERSISTED_KEYS.length !== 52) {
-  throw new Error("Approved persisted key set must contain exactly 52 keys");
+if (EXPECTED_PERSISTED_KEYS.length !== 53) {
+  throw new Error("Approved persisted key set must contain exactly 53 keys");
 }
 
 /** Fields that must NEVER be persisted (runtime-only by design). */

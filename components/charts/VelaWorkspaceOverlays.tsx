@@ -20,6 +20,7 @@ import { TradeMarks } from "@/components/charts/TradeMarks";
 import { TradeManager } from "@/components/charts/TradeManager";
 import { SessionBreaks } from "@/components/charts/SessionBreaks";
 import { EventBreaks } from "@/components/charts/EventBreaks";
+import { OrderflowSelectionMarker } from "@/components/charts/OrderflowSelectionMarker";
 import { DrawingOverlay } from "@/components/drawings/DrawingOverlay";
 import { ReplaySeekOverlay } from "@/components/replay/ReplaySeekOverlay";
 import { CrosshairPlus } from "@/components/charts/CrosshairPlus";
@@ -115,6 +116,7 @@ function CellOverlays({ ws, pane }: { ws: VelaWorkspace; pane: ChartPaneState })
           <EventBreaks pane={pane} />
           <TradeMarks pane={pane} />
           <TradeManager pane={pane} />
+          <OrderflowSelectionMarker pane={pane} />
           {showPlusButton && <CrosshairPlus pane={pane} />}
           {showMaximize && (
             <div

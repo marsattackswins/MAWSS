@@ -9,8 +9,27 @@ import { MAWS_JOURNAL_URL } from "@/lib/maws/journal";
 import { velaThemeNameFromAppSettings } from "@/lib/app-theme";
 import { useAppStore } from "@/lib/store";
 import { useCommandShortcuts } from "@/lib/shortcut-bindings";
-import { formatShortcut } from "@/lib/shortcuts";
+import { formatShortcut, type ShortcutChord } from "@/lib/shortcuts";
 import { BookOpen, Keyboard, Settings } from "lucide-react";
+
+/** Compact keycap chips for a menu entry. Keeps the menu narrow. */
+function MenuShortcut({ chord }: { chord: ShortcutChord | null | undefined }) {
+  if (!chord) return null;
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-[2px] pl-2">
+      {formatShortcut(chord)
+        .split(" + ")
+        .map((key) => (
+          <kbd
+            key={key}
+            className="rounded-[3px] border border-(--app-border) bg-(--app-elevated) px-1 py-px font-sans text-[9px] font-medium leading-none text-(--app-meta)"
+          >
+            {key}
+          </kbd>
+        ))}
+    </span>
+  );
+}
 
 /** MAWS product menu: the brand mark at the top bar's left edge opens the
  *  feature menu — journal, keyboard shortcuts, chart settings. */
@@ -66,6 +85,7 @@ export function MawsProductMenu() {
             >
               <BookOpen size={14} className="w-[14px] shrink-0 text-(--app-muted)" />
               <span>Trading Journal</span>
+              <MenuShortcut chord={shortcuts["nav.journal"]} />
             </Link>
           </div>
 
@@ -80,11 +100,7 @@ export function MawsProductMenu() {
             >
               <Keyboard size={14} className="w-[14px] shrink-0 text-(--app-muted)" />
               <span className="flex-1">Commands &amp; shortcuts</span>
-              <span className="text-[11px] text-(--app-muted)">
-                {shortcuts["settings.shortcuts"]
-                  ? formatShortcut(shortcuts["settings.shortcuts"])
-                  : "Unassigned"}
-              </span>
+              <MenuShortcut chord={shortcuts["settings.shortcuts"]} />
             </button>
           </div>
 
@@ -101,6 +117,7 @@ export function MawsProductMenu() {
             >
               <Settings size={14} className="w-[14px] shrink-0 text-(--app-muted)" />
               <span>Settings</span>
+              <MenuShortcut chord={shortcuts["chart.settings"]} />
             </button>
           </div>
         </div>

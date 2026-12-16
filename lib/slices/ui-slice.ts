@@ -140,6 +140,8 @@ export type UiSliceState = {
   /** "Less movement": turns off every transition/animation in the shell. */
   reduceMotion: boolean;
   orderflowSizeUnit: OrderflowSizeUnit;
+  /** Shared minimum-size filter (USD notional) for tape, liquidations and DOM. */
+  orderflowMinNotionalUsd: number;
 };
 
 export type UiSliceActions = {
@@ -178,6 +180,7 @@ export type UiSliceActions = {
   setRowDensity: (density: RowDensity) => void;
   setReduceMotion: (enabled: boolean) => void;
   setOrderflowSizeUnit: (unit: OrderflowSizeUnit) => void;
+  setOrderflowMinNotionalUsd: (value: number) => void;
 };
 
 export type UiSlice = UiSliceState & UiSliceActions;
@@ -223,6 +226,7 @@ export function createUiSlice(set: RootSet, get: RootGet): UiSlice {
     rowDensity: "comfortable",
     reduceMotion: false,
     orderflowSizeUnit: "usd",
+    orderflowMinNotionalUsd: 0,
 
     // Compat path: on “show”, restore the panel body as well, so old collapsed documents
     // open with a full right side; on “hide” only the side flag moves — the rail stays.
@@ -358,6 +362,8 @@ export function createUiSlice(set: RootSet, get: RootGet): UiSlice {
       set({ reduceMotion: enabled });
     },
     setOrderflowSizeUnit: (unit) => set({ orderflowSizeUnit: unit }),
+    setOrderflowMinNotionalUsd: (value) =>
+      set({ orderflowMinNotionalUsd: Number.isFinite(value) && value > 0 ? value : 0 }),
   };
 }
 
@@ -377,6 +383,10 @@ export function normalizeUiRehydrate(state: Store): void {
   state.rowDensity = state.rowDensity === "compact" ? "compact" : "comfortable";
   state.reduceMotion = state.reduceMotion === true;
   applyReduceMotion(state.reduceMotion);
+  state.orderflowMinNotionalUsd =
+    Number.isFinite(state.orderflowMinNotionalUsd) && state.orderflowMinNotionalUsd > 0
+      ? state.orderflowMinNotionalUsd
+      : 0;
   if (
     (state.rightDock as string) === "watchlist" ||
     (state.rightDock as string) === "screener"

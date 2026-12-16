@@ -264,7 +264,7 @@ type HostRow =
   | { kind: "select"; label: string; options: ReadonlyArray<readonly [string, string] | string>; get: () => string; set: (v: string) => void }
   | { kind: "color"; label: string; get: () => string; set: (v: string) => void };
 
-export type MawsHostSection = { title: string; rows: readonly HostRow[]; placement?: "after-symbol" | "end" | "symbol" | "scales" | "canvas" };
+export type MawsHostSection = { title: string; rows: readonly HostRow[]; placement?: "after-symbol" | "end" | "before-events" | "symbol" | "scales" | "canvas" | "events" };
 
 /** MAWS-only chart knobs, contributed to Vela's dialog via
  *  `renderer.setSettingsSections(...)`. Every row reads/writes the zustand
@@ -482,8 +482,12 @@ export function mawsHostSections(): MawsHostSection[] {
     //    OHLC/change/indicator titles+values live through the cell's own state and
     //    apply immediately). MAWS's duplicate rows wrote store keys with zero
     //    consumers — removed during the Vela rewiring audit. ─────────────────────
+    // ── Labels — folded inside the built-in Scales and lines tab ('scales'
+    //    placement). A separate "Scales & labels" tab read as a twin of Vela's own
+    //    "Scales and lines": one tab per idea, so these rows join it as a group.
     {
-      title: "Scales & labels",
+      title: "Labels",
+      placement: "scales",
       rows: [
         sel("Precision", "pricePrecision", [
           ["default", "Default"],
@@ -593,7 +597,7 @@ export function mawsHostSections(): MawsHostSection[] {
     // ── Trading ──────────────────────────────────────────────────────────────
     {
       title: "Trading",
-      placement: "end",
+      placement: "before-events",
       rows: [
         { kind: "heading", label: "General" },
         t("Buy/sell buttons", "showBuySell"),
@@ -650,7 +654,7 @@ export function mawsHostSections(): MawsHostSection[] {
     // by `chart.marks`) already owns that name — one tab per idea.
     {
       title: "Event sources",
-      placement: "end",
+      placement: "events",
       rows: [
         t("Session breaks", "sessionBreaks"),
         col("Session break color", "sessionBreakColor"),

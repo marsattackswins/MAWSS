@@ -9,8 +9,8 @@ describe('fieldGridColumns', () => {
         expect(fieldGridColumns('inputs', true)).toBe('minmax(0,1fr) auto');
     });
 
-    it('hugs both settings columns on desktop', () => {
-        expect(fieldGridColumns('settings', false)).toBe('max-content max-content');
+    it('spreads settings labels and hugs the control column on the right', () => {
+        expect(fieldGridColumns('settings', false)).toBe('minmax(0,1fr) max-content');
         expect(fieldGridColumns('settings', true)).toBe('minmax(0,1fr) max-content');
     });
 

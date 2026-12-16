@@ -7,15 +7,17 @@
  * panel never sends anything to an order endpoint. Closing it closes its socket
  * (the subscription lives in `useTapeFeed`).
  *
- * - Trade side is conveyed by the price and row tint to keep the tape compact.
- * - Big prints (above the rolling 95th percentile) carry a "big" tag and a
- *   heavier weight, not just a lighter colour.
+ * - Trade side is conveyed by the price, a full-row side tint and a dedicated
+ *   bar column whose length is the trade size (strong buy/sell colour).
+ * - Big prints (above the rolling 95th percentile) use a heavier weight; the
+ *   size bar already shows their size.
  * - Pausing freezes the painted rows (on hover, or after scrolling); trades
  *   keep being deduped while paused so resuming never replays them.
  */
-import { useState, useSyncExternalStore } from "react";
+import { memo, useState, useSyncExternalStore } from "react";
 import { DomLadderView } from "@/components/orderflow/DomLadderPanel";
 import { OrderflowFooter } from "@/components/orderflow/OrderflowFooter";
+import { OrderflowInspectionCard } from "@/components/orderflow/OrderflowInspectionCard";
 import { PanelEmpty, PanelWaiting } from "@/components/ui/panel-states";
 import { formatPrice } from "@/lib/maws/feed";
 import { getSymbol } from "@/lib/maws/universe";
@@ -50,6 +52,16 @@ const SIZE_FILTERS = [
 type SizeUnit = "usd" | "base";
 type TapePanelView = "tape" | "liquidations" | "dom";
 
+/**
+ * Shared grids for header and rows. Every gap is the same (gap-x-2, 8px) and
+ * the outer padding is the same (px-2, 8px). The Size track takes the
+ * leftover width, so no column is squeezed against its neighbour.
+ */
+const TAPE_GRID = "grid grid-cols-[48px_60px_minmax(88px,1fr)] items-center gap-x-6 px-2";
+const LIQUIDATION_GRID =
+  "grid grid-cols-[48px_60px_minmax(88px,1fr)] items-center gap-x-6 px-2";
+
+
 /** Click order of the one view switch: each click moves to the next view. */
 const VIEW_ORDER: readonly TapePanelView[] = ["tape", "liquidations", "dom"];
 const VIEW_LABEL: Record<TapePanelView, string> = {
@@ -58,9 +70,23 @@ const VIEW_LABEL: Record<TapePanelView, string> = {
   dom: "DOM",
 };
 
-function sideColor(side: TapeRow["side"]): string {
-  return side === "buy" ? "var(--app-up)" : "var(--app-down)";
-}
+/** Ready-made colours: built once, so a live row never re-parses a tint. */
+const SIDE_COLOR: Record<TapeRow["side"], string> = {
+  buy: "var(--app-up)",
+  sell: "var(--app-down)",
+};
+const SIDE_TINT: Record<TapeRow["side"], string> = {
+  buy: "color-mix(in srgb, var(--app-up) 12%, transparent)",
+  sell: "color-mix(in srgb, var(--app-down) 12%, transparent)",
+};
+const LIQUIDATION_COLOR: Record<Liquidation["side"], string> = {
+  long: "var(--app-down)",
+  short: "var(--app-up)",
+};
+const LIQUIDATION_TINT: Record<Liquidation["side"], string> = {
+  long: "color-mix(in srgb, var(--app-down) 12%, transparent)",
+  short: "color-mix(in srgb, var(--app-up) 12%, transparent)",
+};
 
 function maxVisibleNotional(rows: ReadonlyArray<{ price: number; qty: number }>): number {
   return rows.reduce((maximum, row) => {
@@ -81,7 +107,7 @@ function rowOverlayPercent(notionalUsd: number, maximumUsd: number): number {
   return Math.max(2, Math.min(100, (notionalUsd / maximumUsd) * 100));
 }
 
-function RowOverlay({
+function TradeSizeBar({
   notionalUsd,
   maximumUsd,
   color,
@@ -91,25 +117,35 @@ function RowOverlay({
   color: string;
 }) {
   const percent = rowOverlayPercent(notionalUsd, maximumUsd);
+  if (!(percent > 0)) return null;
   return (
     <span
       aria-hidden="true"
-      data-row-overlay=""
-      data-row-overlay-width={`${Math.round(percent * 10) / 10}%`}
-      className="pointer-events-none absolute inset-y-0 left-0 z-0"
-      style={{
-        width: `${percent}%`,
-        backgroundColor: `color-mix(in srgb, ${color} 24%, transparent)`,
-      }}
+      data-trade-bar=""
+      data-trade-bar-width={`${Math.round(percent * 10) / 10}%`}
+      className="pointer-events-none absolute top-1/2 left-0 h-[10px] -translate-y-1/2 rounded-[1px]"
+      style={{ width: `${percent}%`, minWidth: 2, background: color }}
     />
   );
 }
 
-function liquidationColor(side: Liquidation["side"]): string {
-  return side === "long" ? "var(--app-down)" : "var(--app-up)";
+/** Full-row side tint: covers the whole row and never shows trade size. */
+function RowOverlay({ tint }: { tint: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      data-row-overlay=""
+      className="pointer-events-none absolute inset-0 z-0"
+      style={{ backgroundColor: tint }}
+    />
+  );
 }
 
-function TapeRowView({
+/**
+ * Memoised: existing rows keep the same object from the model, so a live print
+ * only mounts the new top row instead of re-rendering the whole tape.
+ */
+const TapeRowView = memo(function TapeRowView({
   row,
   symbol,
   timezone,
@@ -131,25 +167,38 @@ function TapeRowView({
     getLinkedInspection,
     getLinkedInspection,
   );
-  const selected = selection?.paneId === paneId && selection.source === "trade" && selection.id === row.id;
+  const selected = selection?.paneId === paneId && selection.source === "trade" && selection.id === String(row.id);
+  const tradeSelection = (pinned: boolean) => ({
+    paneId,
+    symbol,
+    timeMs: row.timeMs,
+    price: row.price,
+    source: "trade" as const,
+    id: String(row.id),
+    side: row.side,
+    detail: `${formatTradeQty(row.qty)} ${baseAsset} · ${formatVolumeTotal(row.price * row.qty)} USDT notional`,
+    quantity: row.qty,
+    unit: baseAsset,
+    notionalUsd: row.price * row.qty,
+    big: row.big || undefined,
+    pinned,
+  });
+  const hoverTrade = () => {
+    if (selected) return;
+    setLinkedInspection(tradeSelection(false));
+  };
+  const leaveTrade = () => {
+    const current = getLinkedInspection();
+    if (current?.paneId === paneId && current.source === "trade" && current.id === String(row.id) && !current.pinned) {
+      setLinkedInspection(null);
+    }
+  };
   const selectTrade = () => {
-    if (selected) {
+    if (selected && selection?.pinned) {
       setLinkedInspection(null);
       return;
     }
-    setLinkedInspection({
-      paneId,
-      symbol,
-      timeMs: row.timeMs,
-      price: row.price,
-      source: "trade",
-      id: row.id,
-      side: row.side,
-      detail: `${formatTradeQty(row.qty)} ${baseAsset} · ${formatVolumeTotal(row.price * row.qty)} USDT notional`,
-      quantity: row.qty,
-      unit: baseAsset,
-      notionalUsd: row.price * row.qty,
-    });
+    setLinkedInspection(tradeSelection(true));
   };
   return (
     <div
@@ -158,6 +207,8 @@ function TapeRowView({
       aria-label={`${formatTradeClock(row.timeMs, timezone)}, ${row.side} ${formatPrice(symbol, row.price)}, ${sizeUnit === "usd" ? formatVolumeTotal(row.price * row.qty) : formatTradeQty(row.qty)}${row.big ? ", big print" : ""}`}
       aria-pressed={selected}
       data-linked-selection={selected ? "true" : undefined}
+      onMouseEnter={hoverTrade}
+      onMouseLeave={leaveTrade}
       onClick={selectTrade}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
@@ -167,40 +218,32 @@ function TapeRowView({
       }}
       data-side={row.side}
       data-big={row.big ? "true" : undefined}
-      title={row.big ? "Big print: above the rolling 95th percentile" : undefined}
-      className={`relative isolate overflow-hidden border-t border-(--app-border) text-[11px] tabular-nums first:border-t-0${selected ? " bg-(--app-hover)" : ""}`}
+      className={`relative isolate cursor-pointer overflow-hidden text-[11px] tabular-nums${selected ? " bg-(--app-hover)" : ""}`}
     >
-      <RowOverlay
-        notionalUsd={row.price * row.qty}
-        maximumUsd={maxNotionalUsd}
-        color={sideColor(row.side)}
-      />
-      <div className="relative z-10 grid grid-cols-[58px_minmax(0,1fr)_64px] items-center gap-1 px-2 py-[2px]">
+      <RowOverlay tint={SIDE_TINT[row.side]} />
+      <div className={`relative z-10 ${TAPE_GRID} py-[2px]`}>
         <span className="text-(--app-muted)">{formatTradeClock(row.timeMs, timezone)}</span>
-        <span className={row.big ? "flex min-w-0 items-baseline gap-1 font-semibold" : "flex min-w-0 items-baseline gap-1"}>
-          <span className="truncate" style={{ color: sideColor(row.side) }}>
-            {formatPrice(symbol, row.price)}
-          </span>
-          {row.big ? (
-            <span className="shrink-0 text-[9px] font-bold uppercase tracking-wide text-(--app-meta)">
-              big
-            </span>
-          ) : null}
+        <span className={`min-w-0 truncate text-(--app-muted)${row.big ? " font-semibold" : ""}`}>
+          {formatPrice(symbol, row.price)}
         </span>
-        <span
-          className="text-right text-(--app-text)"
-          title={sizeUnit === "usd" ? "Estimated USDT value (price × quantity)" : `${baseAsset} quantity`}
-        >
-          {sizeUnit === "usd"
-            ? formatVolumeTotal(row.price * row.qty)
-            : formatTradeQty(row.qty)}
+        <span className="relative flex h-full min-w-0 items-center justify-end overflow-hidden">
+          <TradeSizeBar
+            notionalUsd={row.price * row.qty}
+            maximumUsd={maxNotionalUsd}
+            color={SIDE_COLOR[row.side]}
+          />
+          <span className="relative z-10 truncate text-(--app-text)">
+            {sizeUnit === "usd"
+              ? formatVolumeTotal(row.price * row.qty)
+              : formatTradeQty(row.qty)}
+          </span>
         </span>
       </div>
     </div>
   );
-}
+});
 
-function LiquidationRowView({
+const LiquidationRowView = memo(function LiquidationRowView({
   row,
   symbol,
   timezone,
@@ -219,25 +262,37 @@ function LiquidationRowView({
 }) {
   const label = row.side === "long" ? "Long" : "Short";
   const selection = useSyncExternalStore(subscribeLinkedInspection, getLinkedInspection, getLinkedInspection);
-  const selected = selection?.paneId === paneId && selection.source === "liquidation" && selection.id === row.id;
+  const selected = selection?.paneId === paneId && selection.source === "liquidation" && selection.id === String(row.id);
+  const liquidationSelection = (pinned: boolean) => ({
+    paneId,
+    symbol,
+    timeMs: row.timeMs,
+    price: row.price,
+    source: "liquidation" as const,
+    id: String(row.id),
+    side: row.side,
+    detail: `${formatTradeQty(row.qty)} ${baseAsset} · ${formatVolumeTotal(row.price * row.qty)} USDT notional`,
+    quantity: row.qty,
+    unit: baseAsset,
+    notionalUsd: row.price * row.qty,
+    pinned,
+  });
+  const hoverLiquidation = () => {
+    if (selected) return;
+    setLinkedInspection(liquidationSelection(false));
+  };
+  const leaveLiquidation = () => {
+    const current = getLinkedInspection();
+    if (current?.paneId === paneId && current.source === "liquidation" && current.id === String(row.id) && !current.pinned) {
+      setLinkedInspection(null);
+    }
+  };
   const selectLiquidation = () => {
-    if (selected) {
+    if (selected && selection?.pinned) {
       setLinkedInspection(null);
       return;
     }
-    setLinkedInspection({
-      paneId,
-      symbol,
-      timeMs: row.timeMs,
-      price: row.price,
-      source: "liquidation",
-      id: row.id,
-      side: row.side,
-      detail: `${formatTradeQty(row.qty)} ${baseAsset} · ${formatVolumeTotal(row.price * row.qty)} USDT notional`,
-      quantity: row.qty,
-      unit: baseAsset,
-      notionalUsd: row.price * row.qty,
-    });
+    setLinkedInspection(liquidationSelection(true));
   };
   return (
     <div
@@ -246,6 +301,8 @@ function LiquidationRowView({
       aria-label={`${formatTradeClock(row.timeMs, timezone)}, ${label.toLowerCase()} liquidation ${formatPrice(symbol, row.price)}`}
       aria-pressed={selected}
       data-linked-selection={selected ? "true" : undefined}
+      onMouseEnter={hoverLiquidation}
+      onMouseLeave={leaveLiquidation}
       onClick={selectLiquidation}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
@@ -254,34 +311,30 @@ function LiquidationRowView({
         }
       }}
       data-liquidation-side={row.side}
-      className={`relative isolate overflow-hidden border-t border-(--app-border) text-[11px] tabular-nums first:border-t-0${selected ? " bg-(--app-hover)" : ""}`}
-      title={`Reported ${label.toLowerCase()} liquidation from Binance's public feed`}
+      className={`relative isolate cursor-pointer overflow-hidden text-[11px] tabular-nums${selected ? " bg-(--app-hover)" : ""}`}
     >
-      <RowOverlay
-        notionalUsd={row.price * row.qty}
-        maximumUsd={maxNotionalUsd}
-        color={liquidationColor(row.side)}
-      />
-      <div className="relative z-10 grid grid-cols-[52px_38px_minmax(0,1fr)_56px] items-center gap-1 px-2 py-[2px]">
+      <RowOverlay tint={LIQUIDATION_TINT[row.side]} />
+      <div className={`relative z-10 ${LIQUIDATION_GRID} py-[2px]`}>
         <span className="text-(--app-muted)">{formatTradeClock(row.timeMs, timezone)}</span>
-        <span className="font-medium" style={{ color: liquidationColor(row.side) }}>
-          {label}
-        </span>
-        <span className="truncate text-right text-(--app-text)">
+        <span className="truncate text-(--app-muted)">
           {formatPrice(symbol, row.price)}
         </span>
-        <span
-          className="text-right text-(--app-text)"
-          title={sizeUnit === "usd" ? "Estimated USDT value (price × quantity)" : `${baseAsset} quantity`}
-        >
-          {sizeUnit === "usd"
-            ? formatVolumeTotal(row.price * row.qty)
-            : formatTradeQty(row.qty)}
+        <span className="relative flex h-full min-w-0 items-center justify-end overflow-hidden">
+          <TradeSizeBar
+            notionalUsd={row.price * row.qty}
+            maximumUsd={maxNotionalUsd}
+            color={LIQUIDATION_COLOR[row.side]}
+          />
+          <span className="relative z-10 truncate text-(--app-text)">
+            {sizeUnit === "usd"
+              ? formatVolumeTotal(row.price * row.qty)
+              : formatTradeQty(row.qty)}
+          </span>
         </span>
       </div>
     </div>
   );
-}
+});
 
 export function TapePanel() {
   const paneId = useAppStore((s) => s.activePaneId);
@@ -292,20 +345,27 @@ export function TapePanel() {
   const [hoverPaused, setHoverPaused] = useState(false);
   const [scrollPaused, setScrollPaused] = useState(false);
   const [view, setView] = useState<TapePanelView>("tape");
-  const [minimumNotionalUsd, setMinimumNotionalUsd] = useState(0);
+  const minimumNotionalUsd = useAppStore((s) => s.orderflowMinNotionalUsd);
+  const setMinimumNotionalUsd = useAppStore((s) => s.setOrderflowMinNotionalUsd);
   const sizeUnit = useAppStore((s) => s.orderflowSizeUnit);
   const setSizeUnit = useAppStore((s) => s.setOrderflowSizeUnit);
   const [controlsHost, setControlsHost] = useState<HTMLSpanElement | null>(null);
   const paused = hoverPaused || scrollPaused;
-  const tape = useTapeFeed(symbol, paused, minimumNotionalUsd);
-  const liquidations = useLiquidationFeed(symbol, paused, minimumNotionalUsd);
+  // Only the visible view repaints: a hidden list keeps ingesting but never
+  // re-renders on every frame of the other feed.
+  const tape = useTapeFeed(symbol, paused || view !== "tape", minimumNotionalUsd);
+  const liquidations = useLiquidationFeed(
+    symbol,
+    paused || view !== "liquidations",
+    minimumNotionalUsd,
+  );
   const tapeMaxNotional = maxVisibleNotional(tape.snapshot.rows);
   const liquidationMaxNotional = maxVisibleNotional(liquidations.snapshot.rows);
   const liquidationSummary = liquidations.snapshot.summary;
   const baseAsset = symbol ? getSymbol(symbol).base : "";
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--app-panel)]">
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-[var(--app-panel)]">
       <div className="flex min-h-[28px] shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1">
         <button
           type="button"
@@ -375,10 +435,14 @@ export function TapePanel() {
       >
         {view === "tape" ? (
           <>
-            <div className="sticky top-0 z-10 grid grid-cols-[58px_minmax(0,1fr)_64px] items-center gap-1 border-b border-(--app-border) bg-(--app-panel) px-2 py-1 text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)">
+            <div
+              className={`sticky top-0 z-10 ${TAPE_GRID} bg-(--app-panel) py-1 text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)`}
+            >
               <span>Time</span>
               <span>Price</span>
-              <span className="text-right">{sizeUnit === "usd" ? "Size USD" : `Size ${baseAsset}`}</span>
+              <span className="text-right" title="Bar length shows trade size">
+                {sizeUnit === "usd" ? "Size USD" : `Size ${baseAsset}`}
+              </span>
             </div>
             {!symbol ? (
               <PanelEmpty text="Open a chart to see its tape." hint="The tape follows the active chart's symbol." />
@@ -413,11 +477,14 @@ export function TapePanel() {
           </>
         ) : (
           <>
-            <div className="sticky top-0 z-10 grid grid-cols-[52px_38px_minmax(0,1fr)_56px] items-center gap-1 border-b border-(--app-border) bg-(--app-panel) px-2 py-1 text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)">
+            <div
+              className={`sticky top-0 z-10 ${LIQUIDATION_GRID} bg-(--app-panel) py-1 text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)`}
+            >
               <span>Time</span>
-              <span>Side</span>
-              <span className="text-right">Price</span>
-              <span className="text-right">{sizeUnit === "usd" ? "Size USD" : `Size ${baseAsset}`}</span>
+              <span>Price</span>
+              <span className="text-right" title="Bar length shows trade size">
+                {sizeUnit === "usd" ? "Size USD" : `Size ${baseAsset}`}
+              </span>
             </div>
             {!symbol ? (
               <PanelEmpty text="Open a chart to see liquidations." hint="The view follows the active chart's symbol." />
@@ -498,6 +565,7 @@ export function TapePanel() {
         </div>
       ) : null}
       {view === "tape" ? <OrderflowFooter /> : null}
+      <OrderflowInspectionCard paneId={paneId} symbol={symbol} scope="rows" />
     </div>
   );
 }

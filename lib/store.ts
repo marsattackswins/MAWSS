@@ -101,6 +101,7 @@ export const workspacePartialize = (state: Store) => ({
   rowDensity: state.rowDensity,
   reduceMotion: state.reduceMotion,
   orderflowSizeUnit: state.orderflowSizeUnit,
+  orderflowMinNotionalUsd: state.orderflowMinNotionalUsd,
   autoScaleByPane: state.autoScaleByPane,
   paneStretchFactors: state.paneStretchFactors,
   columnWidths: state.columnWidths,

@@ -5,8 +5,9 @@
  *
  * The ONE global settings panel is Vela's native settings dialog (top-bar gear
  * icon): its built-in tabs plus the full MAWS host-section set contributed by
- * `mawsHostSections()` (Status line, Scales & labels, Chart chrome, Theme with
- * app colors, Trading, Alerts, Events). Chart cosmetics follow the store↔Vela
+ * `mawsHostSections()` (Status line, Labels and Alerts inside Scales and lines,
+ * Chart chrome, Theme with app colors, Trading, Event sources). Chart cosmetics
+ * follow the store↔Vela
  * bridge in `lib/vela-chart-settings.ts`, so editing there persists and applies
  * everywhere.
  *
@@ -54,7 +55,7 @@ export function SettingsModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="command-center-title"
-        className="selection:bg-(--app-hover) selection:text-(--app-text) flex h-[min(760px,calc(100vh-24px))] w-[min(729px,calc(100vw-24px))] max-w-full flex-col overflow-hidden rounded-[12px] border border-(--app-border) bg-(--app-elevated) shadow-(--app-shadow-dialog)"
+        className="selection:bg-(--app-hover) selection:text-(--app-text) flex h-[min(760px,calc(100vh-24px))] w-fit min-w-[min(560px,calc(100vw-24px))] max-w-[min(900px,calc(100vw-24px))] flex-col overflow-hidden rounded-[12px] border border-(--app-border) bg-(--app-elevated) shadow-(--app-shadow-dialog)"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="flex min-h-0 flex-1 flex-col bg-(--app-panel)">

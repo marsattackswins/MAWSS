@@ -476,7 +476,7 @@ export const COMMANDS: readonly CommandDef[] = [
   },
   {
     id: "chart.settings",
-    label: "Chart settings",
+    label: "Settings",
     category: "Chart",
     defaultShortcut: { key: ",", ctrl: true },
     run: (ctx) => {

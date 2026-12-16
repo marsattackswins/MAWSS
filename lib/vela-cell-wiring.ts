@@ -156,8 +156,17 @@ function wireChartSettings(renderer: NativeRenderer): () => void {
   try {
     renderer.applyConfig(mawsToVelaConfig(useAppStore.getState().chartSettings));
     renderer.setSettingsSections(mawsHostSections());
+    // `symbol.timezone` is the renderer's own Time zone group: the workspace's
+    // `time-zone` host section replaces it (exchange-rule aware), so showing both
+    // would put two Time zone blocks in the Symbol tab. The cell seeds it too;
+    // this policy replaces the list, so it must repeat it here.
     renderer.setSettingsVisibility({
-      hidden: ["canvas.theme", "canvas.background.color", "canvas.background.text-color"],
+      hidden: [
+        "canvas.theme",
+        "canvas.background.color",
+        "canvas.background.text-color",
+        "symbol.timezone",
+      ],
     });
   } catch {
     /* renderer without the settings seam — chart still renders */

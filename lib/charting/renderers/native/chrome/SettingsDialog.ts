@@ -75,10 +75,13 @@ export interface HostSettingsSection {
     /** Tab position: own tab after Symbol (default), end of the rail, rows INSIDE
      *  the Symbol tab itself (`'symbol'` — e.g. the widget's watermark toggle),
      *  rows INSIDE the built-in Scales and lines tab (`'scales'` — e.g. the host's
-     *  exchange-line groups), or rows INSIDE the built-in Canvas tab (`'canvas'` —
+     *  exchange-line groups), rows INSIDE the built-in Canvas tab (`'canvas'` —
      *  e.g. the host's theme group folded in so canvas + theme settings share one
-     *  tab). */
-    placement?: 'after-symbol' | 'end' | 'symbol' | 'scales' | 'canvas';
+     *  tab), rows INSIDE the built-in Events tab (`'events'` — e.g. the host's
+     *  event-source toggles, so marks and event sources share one tab), before the
+     *  Events tab (`'before-events'` — own tab ahead of Events and sources), or at
+     *  the end (`'end'`). */
+    placement?: 'after-symbol' | 'end' | 'before-events' | 'symbol' | 'scales' | 'canvas' | 'events';
     /** Stable visibility id (defaults to the title's slug). Row ids scope under it. */
     id?: string;
 }
@@ -97,7 +100,7 @@ function styleLabel(id: string): string {
 }
 
 const SD_STYLE_ID = 'vela-settings-controls';
-const SD_STYLE_REV = '7';
+const SD_STYLE_REV = '29';
 
 /**
  * The dialog's surface palette. It follows the STABLE chrome surface (the tokens written on
@@ -118,25 +121,82 @@ function ensureControlStyles(): void {
     st.dataset.rev = SD_STYLE_REV;
     st.textContent = `
 ${overlayScrollbarCss('.vela-sd-pane')}
+${overlayScrollbarCss('.vela-sd-rail', 6)}
 /* Tab rail / footer button / header close: base styles live HERE, not inline on the
    elements — inline declarations always beat stylesheet :hover rules, which is exactly
    what killed these hovers before. Active tab state is the .on class,
    hover fills follow the app convention (--vela-hover + --vela-fg-bright, fast transition). */
-.vela-sd-tab{text-align:left;padding:9px 12px;background:transparent;border:none;border-radius:var(--vela-radius-md);color:var(--vela-fg-muted);font-weight:600;font-size:13px;font-family:inherit;cursor:pointer;transition:background var(--vela-dur-fast) ease,color var(--vela-dur-fast) ease;}
-.vela-sd-tab:hover{background:var(--vela-hover);color:var(--vela-fg-bright);}
-.vela-sd-tab.on{background:var(--vela-active);color:var(--vela-fg-bright);}
-.vela-sd-btn{height:30px;padding:0 14px;font-size:var(--vela-font-size-md);color:var(--vela-fg);background:var(--vela-surface-sunken);border:1px solid var(--vela-border);border-radius:var(--vela-radius-md);cursor:pointer;font-family:inherit;transition:background var(--vela-dur-fast) ease,border-color var(--vela-dur-fast) ease,color var(--vela-dur-fast) ease;}
+/* Header block: one find field under the title, then a row of pill tabs, then a
+   hairline. The pills name the sections; the active one is filled with the accent, so
+   the eye lands on it before reading the label. */
+.vela-sd-head{display:flex;align-items:center;padding:0 20px 12px;}
+.vela-sd-search{flex:1 1 auto;display:flex;align-items:center;gap:9px;height:38px;padding:0 8px 0 12px;box-sizing:border-box;background:color-mix(in srgb,var(--vela-fg) 4%,var(--vela-surface));border:1px solid var(--vela-border);border-radius:8px;transition:border-color var(--vela-dur-fast) ease,background var(--vela-dur-fast) ease;}
+.vela-sd-search:focus-within{border-color:var(--vela-border-strong);background:var(--vela-surface);}
+.vela-sd-search-icon{display:inline-flex;flex:none;line-height:0;color:var(--vela-fg-muted);}
+.vela-sd-search input{flex:1 1 auto;min-width:0;height:100%;background:transparent;border:none;outline:none;color:var(--vela-fg);font-family:inherit;font-size:13px;}
+.vela-sd-search input::placeholder{color:var(--vela-fg-muted);}
+.vela-sd-search input::-webkit-search-cancel-button{display:none;}
+.vela-sd-kbd{flex:none;display:inline-flex;align-items:center;height:22px;padding:0 7px;border:1px solid var(--vela-border);border-radius:5px;background:var(--vela-surface);font-family:inherit;font-size:11px;font-weight:600;letter-spacing:0.02em;color:var(--vela-fg-muted);}
+/* One row, never two: the pills scroll sideways when the card is too narrow. */
+.vela-sd-rail{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:8px 6px;background:color-mix(in srgb,var(--vela-fg) 2%,var(--vela-surface));border-bottom:1px solid var(--vela-border);}
+.vela-sd-rail::-webkit-scrollbar{display:none;}
+/* No background fill: hover and selection smoothly scale (+1px visual) on the inner label and brighten without reflow. */
+.vela-sd-tab{flex:none;display:inline-flex;align-items:center;height:30px;padding:0 14px;background:transparent;border:none;border-radius:6px;color:var(--vela-fg-muted);font-weight:500;font-size:12.5px;font-family:inherit;cursor:pointer;white-space:nowrap;transition:color 160ms ease;}
+.vela-sd-tab-label{display:inline-block;transform-origin:center center;transition:transform 160ms cubic-bezier(0.22,1,0.36,1);}
+.vela-sd-tab:hover,.vela-sd-tab.on{color:var(--vela-fg-bright);}
+.vela-sd-tab:hover .vela-sd-tab-label,.vela-sd-tab.on .vela-sd-tab-label{transform:scale(1.08);}
+.vela-sd-empty{padding:26px 2px;color:var(--vela-fg-muted);font-size:12.5px;}
+.vela-sd-btn{height:32px;padding:0 15px;font-size:12.5px;font-weight:500;color:var(--vela-fg);background:var(--vela-surface);border:1px solid var(--vela-border-strong);border-radius:8px;cursor:pointer;font-family:inherit;transition:background var(--vela-dur-fast) ease,border-color var(--vela-dur-fast) ease,color var(--vela-dur-fast) ease;}
 .vela-sd-btn:hover{background:var(--vela-hover);border-color:var(--vela-border-strong);color:var(--vela-fg-bright);}
 .vela-sd-btn--primary{background:var(--vela-accent);border-color:var(--vela-accent);color:var(--vela-fg-on-fill);font-weight:600;}
 .vela-sd-btn--primary:hover{background:var(--vela-accent);border-color:var(--vela-accent);color:var(--vela-fg-on-fill);filter:brightness(1.12);}
-.vela-sd-close{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;color:var(--vela-fg-muted);line-height:0;width:30px;height:30px;border-radius:var(--vela-radius-sm);transition:background var(--vela-dur-fast) ease,color var(--vela-dur-fast) ease;}
-.vela-sd-close:hover{background:var(--vela-hover);color:var(--vela-fg-bright);}
+.vela-sd-close{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;color:var(--vela-fg-muted);line-height:0;width:28px;height:28px;border-radius:7px;transition:background var(--vela-dur-fast) ease,color var(--vela-dur-fast) ease;}
+/* Settings-dialog toggles: accent ink when on, so "on" reads as an active control
+   rather than a filled white square. */
+.vela-dialog--settings .vela-switch{border-color:var(--vela-border-strong);border-radius:6px;}
+.vela-dialog--settings .vela-switch:not([data-checked]){border-color:var(--vela-fg-muted);background:color-mix(in srgb,var(--vela-fg) 6%,transparent);}
+.vela-dialog--settings .vela-switch:hover{border-color:var(--vela-fg-bright);}
+.vela-dialog--settings .vela-switch[data-checked]{background:var(--vela-accent);border-color:var(--vela-accent);color:var(--vela-fg-on-fill);}
+.vela-dialog--settings .vela-switch[data-checked]:hover{filter:brightness(1.08);}
+/* Swatches: a hairline keeps a black or transparent colour readable on the card. */
+.vela-dialog--settings .vela-color-field{border-color:color-mix(in srgb,var(--vela-fg) 20%,var(--vela-border));border-radius:6px;}
+.vela-dialog--settings .vela-color-field:hover{border-color:var(--vela-fg-muted);}
+.vela-sd-close:hover{background:transparent;color:var(--vela-fg-bright);}
+.vela-dialog--settings .vela-dialog-close:hover{background:transparent;color:var(--vela-fg-bright);}
+.vela-sd-header-actions{display:inline-flex;align-items:center;gap:4px;flex:none;}
+.vela-sd-icon-btn{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;color:var(--vela-fg-muted);line-height:0;width:28px;height:28px;border-radius:7px;transition:color var(--vela-dur-fast) ease;}
+.vela-sd-icon-btn:hover{background:transparent;color:var(--vela-fg-bright);}
+.vela-sd-apply{display:none;cursor:pointer;align-items:center;height:28px;padding:0 12px;border:1px solid var(--vela-border);border-radius:7px;background:#fff;color:#111;font-family:inherit;font-size:12px;font-weight:600;line-height:1;transition:opacity var(--vela-dur-fast) ease;}
+.vela-sd-apply[data-visible="true"]{display:inline-flex;}
+.vela-sd-apply:hover{opacity:0.88;}
 /* Rows/blocks gated away by chart-type conditions, TOC filters, or the instance strip.
    !important: the pane grid rewrites inline display ('contents') AFTER the initial
    visibility pass, so a class must win. */
 .vela-sd-hide{display:none !important;}
-/* Indented rail sub-entry (a chart-type section's subsection tab). */
-.vela-sd-tab-sub{padding-left:28px;font-weight:600;font-size:12px;}
+/* Two-pane settings: each section group lives intact on one page; groups split
+   across the left and right pages like an open book. */
+.vela-sd-pages{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:32px;align-items:start;}
+.vela-sd-page{display:flex;flex-direction:column;gap:16px;min-width:0;}
+/* Each settings group is a bordered block so its bounds are clear. */
+.vela-settings-block{border:1px solid var(--vela-border);border-radius:10px;padding:14px 16px;background:color-mix(in srgb,var(--vela-fg) 2.5%,transparent);}
+.vela-settings-block>.vela-field-grid{width:100%;}
+.vela-settings-block .vela-field-grid>.vela-field-section:first-child{margin-top:0;}
+/* Units (%, bars) live inside the number pill, so every control aligns to the right edge. */
+.vela-num-unit{position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:11px;font-weight:500;line-height:1;color:var(--vela-fg-muted);pointer-events:none;}
+.vela-dialog--settings .vela-num[data-unit] input{padding-right:32px;}
+.vela-dialog--settings .vela-num[data-unit]:hover .vela-num-unit{display:none;}
+/* Sub-entry pill (a chart-type section's subsection tab). */
+.vela-sd-tab-sub{font-weight:600;font-size:12px;}
+/* Find state: a row that misses the query hides; rows a group gate had hidden come
+   back so a hit inside an inactive group is reachable; the group TOC steps aside and
+   every group's rows show at once while filtering. */
+.vela-sd-pane .vela-sd-miss,.vela-sd-rail .vela-sd-miss{display:none !important;}
+.vela-sd-searching .vela-sd-toc{display:none !important;}
+.vela-sd-searching .vela-sd-struct>[data-sd-rows-host]{border-left:none;padding-left:0;}
+.vela-sd-searching .vela-field-row.vela-sd-hide{display:contents !important;}
+.vela-sd-searching .vela-field-bool.vela-sd-hide{display:flex !important;}
+.vela-sd-searching .vela-field-section.vela-sd-hide{display:block !important;}
+.vela-sd-searching .vela-sd-hide.vela-sd-miss{display:none !important;}
 /* Instance strip: a tab per present instance (label, ✕ on the active removable one)
    and a dashed + that turns on the next absent instance. The rule under it separates
    the strip from the instance's TOC + rows area. */
@@ -170,13 +230,10 @@ ${overlayScrollbarCss('.vela-sd-pane')}
    The tab rail becomes a burger-opened overlay sidebar; the group TOC becomes a sticky
    row of horizontally scrollable tabs; the instance strip scrolls instead of wrapping;
    controls grow to touch size and labels may wrap (the grid gives them a flexible track). */
-.vela-sd-mobile .vela-sd-burger{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;color:var(--vela-fg);line-height:0;width:36px;height:36px;border-radius:var(--vela-radius-sm);margin-right:2px;}
-.vela-sd-mobile .vela-sd-burger:active{background:var(--vela-hover);}
-.vela-sd-mobile .vela-sd-railscrim{position:absolute;inset:0;z-index:2;background:var(--vela-backdrop);display:none;}
-.vela-sd-mobile .vela-sd-railscrim.open{display:block;}
-.vela-sd-mobile .vela-sd-rail{position:absolute;left:0;top:0;bottom:0;z-index:3;width:min(240px,80%);box-sizing:border-box;background:var(--vela-surface);border-right:1px solid var(--vela-border);box-shadow:var(--vela-shadow-dialog);transform:translateX(-105%);transition:transform var(--vela-dur-med) var(--vela-ease);}
-.vela-sd-mobile .vela-sd-rail.open{transform:translateX(0);}
-.vela-sd-mobile .vela-sd-tab{padding:12px;}
+.vela-sd-mobile .vela-sd-head{padding:0 16px 12px;}
+.vela-sd-mobile .vela-sd-rail{padding:8px 1px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;}
+.vela-sd-mobile .vela-sd-rail::-webkit-scrollbar{display:none;}
+.vela-sd-mobile .vela-sd-tab{height:34px;padding:0 15px;font-size:13px;}
 .vela-sd-mobile .vela-sd-struct{flex-direction:column;padding-top:8px;}
 .vela-sd-mobile .vela-sd-toc{position:sticky;top:0;z-index:1;background:var(--vela-surface);flex-direction:row;overflow-x:auto;scrollbar-width:none;min-width:0;width:100%;box-sizing:border-box;gap:4px;padding:2px 0 8px;}
 .vela-sd-mobile .vela-sd-toc::-webkit-scrollbar{display:none;}
@@ -188,6 +245,7 @@ ${overlayScrollbarCss('.vela-sd-pane')}
 .vela-sd-mobile .vela-switch{width:22px;height:22px;}
 .vela-sd-mobile .vela-select-trigger,.vela-sd-mobile .vela-num input,.vela-sd-mobile .vela-width-field{height:34px;}
 .vela-sd-mobile .vela-sd-close{width:40px;height:40px;}
+.vela-sd-mobile .vela-sd-icon-btn{width:40px;height:40px;}
 .vela-sd-mobile .vela-sd-btn{height:38px;}
 .vela-sd-mobile .vela-sd-row span,.vela-sd-mobile .vela-sd-bool span,.vela-sd-mobile .vela-field-label{white-space:normal !important;}
 /* The wrap rule above is for ROW LABELS only: a select's closed value must keep its
@@ -201,12 +259,37 @@ ${overlayScrollbarCss('.vela-sd-pane')}
     if (!existing) document.head.appendChild(st);
 }
 
+function cloneJson<T>(value: T): T {
+    return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function mergePatch(target: Record<string, unknown>, patch: Record<string, unknown>): void {
+    for (const [key, value] of Object.entries(patch)) {
+        if (
+            value !== null &&
+            typeof value === 'object' &&
+            !Array.isArray(value) &&
+            target[key] !== null &&
+            typeof target[key] === 'object' &&
+            !Array.isArray(target[key])
+        ) {
+            mergePatch(target[key] as Record<string, unknown>, value as Record<string, unknown>);
+        } else {
+            target[key] = value;
+        }
+    }
+}
+
 export class SettingsDialog {
     private root: HTMLElement | null = null;
     private ui: Dialog | null = null;
     private onChange: ((patch: ConfigPatch) => void) | null = null;
     private onImport: ((json: unknown) => void) | null = null;
     private onReset: (() => void) | null = null;
+    /** True when the live settings differ from the open/last-applied snapshot; shows Apply. */
+    private dirty = false;
+    private baselineSnapshot: string | null = null;
+    private applyBtn: HTMLButtonElement | null = null;
     private config: ChartConfig | null = null;
     private syncTypeTabs: ((style: string) => void) | null = null;
     private hostSections: HostSettingsSection[] = [];
@@ -228,11 +311,10 @@ export class SettingsDialog {
     private readonly typeActiveGroup = new Map<string, string>();
     /** The tab currently shown, so a theme change (which rebuilds) lands back on it. */
     private activeSection: string | null = null;
-    /** Mobile chrome: fullscreen card, burger-opened section sidebar, TOC as top tabs. */
+    /** Mobile chrome: fullscreen card, scrolling pill row, TOC as top tabs. */
     private mobileLayout = false;
-    /** Opens/closes the mobile section sidebar of the CURRENT build (the burger in the
-     *  shell header outlives pane rebuilds, so it reaches the rail through here). */
-    private toggleRail: ((open?: boolean) => void) | null = null;
+    /** ⌘K / Ctrl+K focus shortcut of the OPEN dialog's find field (null while closed). */
+    private searchKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 
     /** The visibility policy: setting ids hidden by the host (subtree semantics). */
     private hiddenSettings: ReadonlySet<string> = new Set();
@@ -271,14 +353,20 @@ export class SettingsDialog {
 
     /** Configure the Canvas → Theme row (see {@link themeControl}); null hides the row. */
     setThemeControl(current: ThemeName, onSelect: (name: ThemeName) => void): void {
-        this.themeControl = { current, onSelect };
+        this.themeControl = {
+            current,
+            onSelect: (name) => {
+                onSelect(name);
+                this.updateDirty();
+            },
+        };
     }
 
     /** Refresh the stored config snapshot — a theme swap re-bases layout values while the
      *  dialog is open, and the rebuilt controls must show the live ones, not the open-time
      *  snapshot. */
     refreshConfig(config: ChartConfig): void {
-        if (this.config) this.config = config;
+        if (this.config) this.config = cloneJson(config);
     }
 
     constructor(
@@ -333,7 +421,7 @@ export class SettingsDialog {
 
     open(config: ChartConfig, onChange: (patch: ConfigPatch) => void, onImport?: (json: unknown) => void, onReset?: () => void, section?: string): void {
         this.close();
-        this.config = config;
+        this.config = cloneJson(config);
         this.onChange = onChange;
         this.onImport = onImport ?? null;
         this.onReset = onReset ?? null;
@@ -345,18 +433,9 @@ export class SettingsDialog {
         // to catch the click-outside-to-close.
         ensureControlStyles();
         const mobile = this.mobileLayout;
-        let burger: HTMLButtonElement | undefined;
-        if (mobile) {
-            burger = document.createElement('button');
-            burger.type = 'button';
-            burger.className = 'vela-sd-burger';
-            burger.innerHTML = iconAt('burger', 16);
-            burger.title = 'Sections';
-            burger.addEventListener('click', () => this.toggleRail?.());
-        }
         const ui = new Dialog({
             host: this.container,
-            title: 'Chart settings',
+            title: 'Settings',
             // Non-modal: a live-edit dialog must leave the page interactive — a modal
             // machine locks pointer events on the whole body, killing the chart, the
             // legend, and the body-portaled popovers (color picker, select lists).
@@ -366,26 +445,7 @@ export class SettingsDialog {
             draggable: !mobile,
             flush: true,
             className: 'vela-dialog--settings',
-            headerStart: burger,
             closeOnBackdrop: true,
-            footer: (foot) => {
-                foot.style.cssText = `padding:10px 14px;display:flex;align-items:center;justify-content:flex-start;gap:8px;`;
-                const resetBtn = document.createElement('button');
-                resetBtn.type = 'button';
-                resetBtn.textContent = 'Reset defaults';
-                resetBtn.className = 'vela-sd-btn';
-                resetBtn.addEventListener('click', () => this.onReset?.());
-                foot.appendChild(resetBtn);
-                // Explicit dismiss at the footer's trailing edge — the header ✕ is easy
-                // to miss after a long scroll, especially in a live-edit dialog.
-                const doneBtn = document.createElement('button');
-                doneBtn.type = 'button';
-                doneBtn.textContent = 'Done';
-                doneBtn.className = 'vela-sd-btn vela-sd-btn--primary';
-                doneBtn.style.marginLeft = 'auto';
-                doneBtn.addEventListener('click', () => this.close());
-                foot.appendChild(doneBtn);
-            },
             // A close signal may only close ITS OWN dialog: the machine reports the exit
             // asynchronously, so a close-then-reopen in one tick would otherwise see the
             // old instance's signal tear down the freshly opened one.
@@ -396,8 +456,117 @@ export class SettingsDialog {
 
         this.root = ui.positioner;
         this.ui = ui;
+        // Header actions: Apply (only after a change) and an icon-only Reset, both
+        // before the close button. The old footer with Reset + Done is gone.
+        const dialogHeader = ui.panel.querySelector('.vela-dialog-header');
+        const closeBtn = dialogHeader?.querySelector('.vela-dialog-close') ?? null;
+        const actions = document.createElement('div');
+        actions.className = 'vela-sd-header-actions';
+        const applyBtn = document.createElement('button');
+        applyBtn.type = 'button';
+        applyBtn.className = 'vela-sd-apply';
+        applyBtn.textContent = 'Apply';
+        applyBtn.title = 'Apply changes';
+        applyBtn.dataset.visible = 'false';
+        applyBtn.addEventListener('click', () => {
+            this.baselineSnapshot = this.captureSnapshot();
+            this.dirty = false;
+            this.syncApplyButton();
+        });
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'vela-sd-icon-btn vela-sd-reset';
+        resetBtn.title = 'Reset defaults';
+        resetBtn.setAttribute('aria-label', 'Reset settings to defaults');
+        resetBtn.innerHTML = iconAt('reset', 15);
+        resetBtn.addEventListener('click', () => {
+            this.onReset?.();
+            this.updateDirty();
+        });
+        actions.append(applyBtn, resetBtn);
+        if (dialogHeader && closeBtn) dialogHeader.insertBefore(actions, closeBtn);
+        else if (dialogHeader) dialogHeader.append(actions);
+        this.applyBtn = applyBtn;
+        this.baselineSnapshot = this.captureSnapshot();
+        this.dirty = false;
+        this.syncApplyButton();
         const panes = this.buildContent(ui, config, section, mobile);
         ui.show();
+        // Size the card to the full pill strip, fixed in px so hiding pills while
+        // searching cannot resize the dialog. CSS min/max still clamp it.
+        const fitToRail = (): void => {
+            if (this.ui !== ui) return;
+            const rail = ui.panel.querySelector<HTMLElement>('.vela-sd-rail');
+            if (!rail) return;
+            const tabs = [...rail.children].filter(
+                (el) => getComputedStyle(el).display !== 'none',
+            ) as HTMLElement[];
+            if (tabs.length === 0) return;
+            // Measure the laid-out span from the first pill's left edge to the last pill's
+            // right edge (works even when the row is currently clipped), then add the
+            // rail's real padding and the panel border. This is exact for any font or gap.
+            const railStyle = getComputedStyle(rail);
+            const panelStyle = getComputedStyle(ui.panel);
+            const railLeft = rail.getBoundingClientRect().left;
+            const first = tabs[0]!.getBoundingClientRect();
+            const last = tabs[tabs.length - 1]!.getBoundingClientRect();
+            const padRight = parseFloat(railStyle.paddingRight) || 0;
+            const borderX =
+                (parseFloat(panelStyle.borderLeftWidth) || 0) +
+                (parseFloat(panelStyle.borderRightWidth) || 0);
+            let needed = Math.ceil((first.left - railLeft) + (last.right - first.left) + padRight + borderX);
+            ui.panel.style.width = `${needed}px`;
+            // If the browser was still holding a narrower clamp, grow by the exact overflow.
+            const over = last.right - (rail.getBoundingClientRect().right - padRight);
+            if (over > 0.5) {
+                needed += Math.ceil(over) + 1;
+                ui.panel.style.width = `${needed}px`;
+            }
+        };
+        // Size the height to the tallest pane (every tab measured), then lock it so
+        // switching tabs or searching never shows a scrollbar or resizes the card.
+        const fitToTallest = (): void => {
+            if (this.ui !== ui) return;
+            const paneHost = ui.panel.querySelector<HTMLElement>('.vela-sd-pane');
+            const header = ui.panel.querySelector<HTMLElement>('.vela-dialog-header');
+            const rail = ui.panel.querySelector<HTMLElement>('.vela-sd-rail');
+            if (!paneHost || !header || !rail) return;
+            const cs = getComputedStyle(paneHost);
+            const padTop = parseFloat(cs.paddingTop) || 0;
+            const padBottom = parseFloat(cs.paddingBottom) || 0;
+            const prevDisplays = panes.map((p) => p.style.display);
+            const prevVisibility = paneHost.style.visibility;
+            paneHost.style.visibility = 'hidden';
+            let tallest = 0;
+            for (const p of panes) {
+                p.style.display = 'block';
+                tallest = Math.max(tallest, p.scrollHeight);
+            }
+            panes.forEach((p, i) => { p.style.display = prevDisplays[i] ?? ''; });
+            paneHost.style.visibility = prevVisibility;
+            const total = Math.ceil(
+                header.getBoundingClientRect().height +
+                rail.getBoundingClientRect().height +
+                padTop + tallest + padBottom + 2,
+            );
+            const viewportMax = Math.floor(window.innerHeight * 0.9);
+            const height = Math.min(total, viewportMax);
+            ui.panel.style.height = `${height}px`;
+            ui.panel.style.maxHeight = `${viewportMax}px`;
+        };
+        // Wait for the dialog to be laid out: the first frame after show() can still
+        // measure every pill as 0px while the machine is opening.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (!mobile) fitToRail();
+            fitToTallest();
+        }));
+        // Web fonts can load after the first frames and widen the pills; re-fit once
+        // they are ready so the category strip never clips or overhangs.
+        if (!mobile && typeof document !== 'undefined' && document.fonts?.ready) {
+            void document.fonts.ready.then(() => {
+                if (this.ui === ui) fitToRail();
+            });
+        }
         this.layoutPanes(panes);
     }
 
@@ -412,9 +581,11 @@ export class SettingsDialog {
         if (!ui) return;
         closeOpenPopovers();
         closeWidthPopover();
+        if (this.searchKeyHandler) document.removeEventListener('keydown', this.searchKeyHandler);
+        this.searchKeyHandler = null;
         for (const dispose of this.hintTips) dispose();
         this.hintTips = [];
-        this.config = config;
+        this.config = cloneJson(config);
         // Keep the pane's scroll offset across the rebuild — a host-sections refresh
         // (Advanced toggle) would otherwise yank the view back to the top mid-read.
         const prevScroll = ui.body.querySelector('.vela-sd-pane')?.scrollTop ?? 0;
@@ -422,6 +593,7 @@ export class SettingsDialog {
         this.layoutPanes(this.buildContent(ui, config, this.activeSection ?? undefined, this.mobileLayout));
         const pane = ui.body.querySelector('.vela-sd-pane');
         if (pane) pane.scrollTop = prevScroll;
+        this.updateDirty();
     }
 
     /** Structured chart-type panes (instance strip / group TOC) own their layout and
@@ -602,7 +774,7 @@ export class SettingsDialog {
         body.append(sid(this.selectRowLabeled('Time zone', normalizeTimezone(config.timeScale.timezone), timezoneOptions(config.timeScale.timezone), (v) => this.emit({ timeScale: { timezone: v } })), 'symbol.timezone'));
 
         // ══ HOST SECTIONS — tabs contributed by the embedding app (widget Status line…) ══
-        const renderHostSections = (placement: 'after-symbol' | 'end' | 'symbol' | 'scales' | 'canvas'): void => {
+        const renderHostSections = (placement: 'after-symbol' | 'end' | 'before-events' | 'symbol' | 'scales' | 'canvas' | 'events'): void => {
             for (const hs of this.hostSections) {
                 if ((hs.placement ?? 'after-symbol') !== placement) continue;
                 // The visibility policy filters at the DESCRIPTOR level: a hidden
@@ -612,13 +784,13 @@ export class SettingsDialog {
                 if (settingsIdHidden(scope, this.hiddenSettings)) continue;
                 const rows = filterHiddenHostRows(hs.rows, scope, this.hiddenSettings);
                 if (rows.length === 0) continue;
-                // 'symbol' / 'canvas' inline rows into the CURRENT pane (a section title, no tab).
-                body.append(placement === 'symbol' || placement === 'scales' || placement === 'canvas' ? this.sectionTitle(hs.title) : this.section(hs.title));
+                // 'symbol' / 'scales' / 'canvas' / 'events' inline rows into the CURRENT pane (a section title, no tab).
+                body.append(placement === 'symbol' || placement === 'scales' || placement === 'canvas' || placement === 'events' ? this.sectionTitle(hs.title) : this.section(hs.title));
                 for (const hr of rows) {
                     if (hr.kind === 'heading') body.append(this.sectionTitle(hr.label));
-                    else if (hr.kind === 'toggle') body.append(this.boolRow(hr.label, hr.get(), (v) => hr.set(v)));
-                    else if (hr.kind === 'color') body.append(this.colorRow(hr.label, hr.get(), (v) => hr.set(v)));
-                    else body.append(this.selectRowLabeled(hr.label, hr.get(), normalizeSelectOptions(hr.options), (v) => hr.set(v)));
+                    else if (hr.kind === 'toggle') body.append(this.boolRow(hr.label, hr.get(), (v) => { hr.set(v); this.updateDirty(); }));
+                    else if (hr.kind === 'color') body.append(this.colorRow(hr.label, hr.get(), (v) => { hr.set(v); this.updateDirty(); }));
+                    else body.append(this.selectRowLabeled(hr.label, hr.get(), normalizeSelectOptions(hr.options), (v) => { hr.set(v); this.updateDirty(); }));
                 }
             }
         };
@@ -711,34 +883,43 @@ export class SettingsDialog {
         // (must come before the next `this.section(...)` tab marker).
         renderHostSections('canvas');
 
-        // ══ EVENTS — timeline-mark group visibility, a tab of its own (present only while marks name groups) ══
-        if (this.markGroups.length > 0) {
-            body.append(sid(this.section('Events'), MARKS_SETTINGS_ID));
-            body.append(sid(this.sectionTitle('Visible events'), MARKS_GROUPS_SETTINGS_ID));
-            // Children list indented under their parent and dim while the parent is off — the
-            // parent is the master switch, the child keeps its own choice for when it returns.
-            const rowsById = new Map<string, HTMLElement>();
-            const rows = markGroupRows(this.markGroups);
-            const refreshDimming = (): void => {
-                for (const { group } of rows) {
-                    const el = rowsById.get(group.id);
-                    if (!el || group.parent === undefined) continue;
-                    el.classList.toggle('vela-sd-soft', !this.markGroupVisible(group.parent));
+        // Host tabs placed just before Events and sources (e.g. Trading).
+        renderHostSections('before-events');
+
+        // ══ EVENTS AND SOURCES — timeline-mark group visibility plus the host's event-
+        //    source toggles, in one tab (present while marks name groups OR the host
+        //    contributes event sources). ══
+        const hasEventsTab = this.markGroups.length > 0 || this.hostSections.some((hs) => (hs.placement ?? 'after-symbol') === 'events' && !settingsIdHidden(hostSectionId(hs), this.hiddenSettings));
+        if (hasEventsTab) {
+            body.append(sid(this.section('Events and sources'), MARKS_SETTINGS_ID));
+            if (this.markGroups.length > 0) {
+                body.append(sid(this.sectionTitle('Visible events'), MARKS_GROUPS_SETTINGS_ID));
+                // Children list indented under their parent and dim while the parent is off — the
+                // parent is the master switch, the child keeps its own choice for when it returns.
+                const rowsById = new Map<string, HTMLElement>();
+                const rows = markGroupRows(this.markGroups);
+                const refreshDimming = (): void => {
+                    for (const { group } of rows) {
+                        const el = rowsById.get(group.id);
+                        if (!el || group.parent === undefined) continue;
+                        el.classList.toggle('vela-sd-soft', !this.markGroupVisible(group.parent));
+                    }
+                };
+                for (const { group: g, depth } of rows) {
+                    const row = this.boolRow(g.label, this.markGroupOwnVisible(g.id), (v) => {
+                        this.emit({ marks: { groups: { [g.id]: v } } });
+                        refreshDimming();
+                    });
+                    if (depth > 0) {
+                        row.classList.add('vela-sd-nested');
+                        row.style.setProperty('--vela-sd-depth', String(depth));
+                    }
+                    rowsById.set(g.id, row);
+                    body.append(sid(row, markGroupSettingsId(g.id)));
                 }
-            };
-            for (const { group: g, depth } of rows) {
-                const row = this.boolRow(g.label, this.markGroupOwnVisible(g.id), (v) => {
-                    this.emit({ marks: { groups: { [g.id]: v } } });
-                    refreshDimming();
-                });
-                if (depth > 0) {
-                    row.classList.add('vela-sd-nested');
-                    row.style.setProperty('--vela-sd-depth', String(depth));
-                }
-                rowsById.set(g.id, row);
-                body.append(sid(row, markGroupSettingsId(g.id)));
+                refreshDimming();
             }
-            refreshDimming();
+            renderHostSections('events');
         }
 
         renderChartTypeSections('end');
@@ -766,34 +947,18 @@ export class SettingsDialog {
             }
         }
 
-        // ── Split the linear sections into a left tab rail + one pane per section ──
+        // ── Split the linear sections into a find field + a pill row + one pane per section ──
         const shell = document.createElement('div');
-        shell.style.cssText = mobile
-            ? 'display:flex;min-height:0;flex:1 1 auto;position:relative;overflow:hidden;'
-            : 'display:flex;min-height:360px;max-height:calc(70vh - 100px);flex:1 1 auto;';
+        // The shell fills the card's fixed height, so the head, the pills and the footer
+        // stay put and only the pane scrolls.
+        shell.style.cssText = 'display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden;';
         const rail = document.createElement('div');
         rail.className = 'vela-sd-rail';
-        // Mobile: the class rules turn the rail into the slide-in sidebar; the inline
-        // styles here carry only its inner layout. Desktop keeps the fixed column.
-        rail.style.cssText = mobile
-            ? 'display:flex;flex-direction:column;gap:2px;padding:10px 8px;overflow-y:auto;'
-            : `flex:0 0 170px;display:flex;flex-direction:column;gap:2px;padding:10px 8px;border-right:1px solid ${SETTINGS_BORDER};overflow-y:auto;`;
-        let railScrim: HTMLElement | null = null;
-        if (mobile) {
-            railScrim = document.createElement('div');
-            railScrim.className = 'vela-sd-railscrim';
-            railScrim.addEventListener('click', () => this.toggleRail?.());
-            this.toggleRail = (open?: boolean) => {
-                const on = open ?? !rail.classList.contains('open');
-                rail.classList.toggle('open', on);
-                railScrim?.classList.toggle('open', on);
-            };
-        }
         const paneHost = document.createElement('div');
         paneHost.className = 'vela-sd-pane';
         // overflow-anchor off: Chrome's scroll anchoring can jump this scroller when a
         // body-portaled popover (select list, color picker) is swapped in one gesture.
-        paneHost.style.cssText = mobile ? 'flex:1;min-width:0;overflow-y:auto;overflow-anchor:none;padding:6px 14px calc(14px + env(safe-area-inset-bottom, 0px));' : 'flex:1;overflow-y:auto;overflow-anchor:none;padding:6px 18px 14px;';
+        paneHost.style.cssText = mobile ? 'flex:1;min-width:0;overflow-y:auto;overflow-anchor:none;padding:8px 16px calc(16px + env(safe-area-inset-bottom, 0px));' : 'flex:1;min-width:0;overflow-y:auto;overflow-anchor:none;padding:18px 20px 20px;';
 
         const panes: Array<{ title: string; el: HTMLElement; tab: HTMLButtonElement; style?: string; visibility?: string }> = [];
         let current: HTMLElement | null = null;
@@ -804,7 +969,10 @@ export class SettingsDialog {
                 el.style.display = 'none';
                 const tab = document.createElement('button');
                 tab.type = 'button';
-                tab.textContent = title;
+                const tabLabel = document.createElement('span');
+                tabLabel.className = 'vela-sd-tab-label';
+                tabLabel.textContent = title;
+                tab.appendChild(tabLabel);
                 tab.className = 'vela-sd-tab' + (child.dataset.sdSub !== undefined ? ' vela-sd-tab-sub' : '');
                 panes.push({ title, el, tab, style: child.dataset.sdStyle, visibility: child.dataset.sdVisibility });
                 current = el;
@@ -837,10 +1005,6 @@ export class SettingsDialog {
                 p.tab.classList.toggle('on', i === idx);
             });
             this.activeSection = panes[idx]?.title ?? null;
-            if (mobile) {
-                ui.titleEl.textContent = panes[idx]?.title ?? 'Chart settings';
-                this.toggleRail?.(false);
-            }
         };
         panes.forEach((p, i) => {
             p.tab.addEventListener('click', () => activate(i));
@@ -858,8 +1022,119 @@ export class SettingsDialog {
         activate(wanted >= 0 ? wanted : 0);
         this.syncTypeTabs?.(config.series.style);
 
+        // ── Find field: filters every pane's rows live, and the pill row keeps only the
+        //    sections that still have a hit. ⌘K / Ctrl+K jumps to it while open. ──
+        const searchWrap = document.createElement('div');
+        searchWrap.className = 'vela-sd-search';
+        const searchIcon = document.createElement('span');
+        searchIcon.className = 'vela-sd-search-icon';
+        searchIcon.innerHTML = iconAt('search', 14);
+        const search = document.createElement('input');
+        search.type = 'search';
+        search.className = 'vela-sd-search-input';
+        search.placeholder = 'Search all settings';
+        search.setAttribute('aria-label', 'Search all settings');
+        search.autocomplete = 'off';
+        search.spellcheck = false;
+        searchWrap.append(searchIcon, search);
+        // The find field lives in the dialog header, between the title and the close
+        // button, so it stays visible while the body scrolls.
+        const dialogHeader = ui.panel.querySelector('.vela-dialog-header');
+        const closeBtn = dialogHeader?.querySelector('.vela-dialog-close') ?? null;
+        const actionsEl = dialogHeader?.querySelector('.vela-sd-header-actions') ?? closeBtn;
+        if (dialogHeader && actionsEl) dialogHeader.insertBefore(searchWrap, actionsEl);
+        else if (dialogHeader && closeBtn) dialogHeader.insertBefore(searchWrap, closeBtn);
+        else if (dialogHeader) dialogHeader.append(searchWrap);
+
+        const empty = document.createElement('div');
+        empty.className = 'vela-sd-empty';
+        empty.textContent = 'No setting matches that search.';
+        empty.style.display = 'none';
+        paneHost.append(empty);
+
+        const rowText = (row: HTMLElement): string => {
+            let text = row.textContent ?? '';
+            for (const field of [...row.querySelectorAll<HTMLInputElement>('input')]) {
+                if (field.value) text += ` ${field.value}`;
+            }
+            return text.toLowerCase();
+        };
+
+        const applyFilter = (raw: string): void => {
+            const q = raw.trim().toLowerCase();
+            let any = false;
+            panes.forEach((p) => {
+                if (q === '') {
+                    p.el.classList.remove('vela-sd-searching');
+                    p.tab.classList.remove('vela-sd-miss');
+                    for (const el of [...p.el.querySelectorAll<HTMLElement>('.vela-sd-miss')]) el.classList.remove('vela-sd-miss');
+                    return;
+                }
+                p.el.classList.add('vela-sd-searching');
+                let hits = 0;
+                // A row matches on its own text, the group title above it, or the tab it
+                // lives in — so "grid", "grid vertical" and "canvas" all find the grid rows.
+                const walk = [...p.el.querySelectorAll<HTMLElement>('.vela-field-section, .vela-sd-row, .vela-sd-bool')];
+                const paneText = p.title.toLowerCase();
+                let title = '';
+                for (const el of walk) {
+                    if (el.classList.contains('vela-field-section')) {
+                        title = (el.textContent ?? '').toLowerCase();
+                        continue;
+                    }
+                    const match = `${title} ${paneText} ${rowText(el)}`.includes(q);
+                    el.classList.toggle('vela-sd-miss', !match);
+                    if (match) hits++;
+                }
+                // A group title survives only while a matching row follows it.
+                let keep = false;
+                for (let i = walk.length - 1; i >= 0; i--) {
+                    const el = walk[i]!;
+                    if (el.classList.contains('vela-field-section')) {
+                        el.classList.toggle('vela-sd-miss', !keep);
+                        keep = false;
+                    } else if (!el.classList.contains('vela-sd-miss')) {
+                        keep = true;
+                    }
+                }
+                // Separators are pure spacing, so they collapse while filtering.
+                for (const sep of [...p.el.querySelectorAll<HTMLElement>('.vela-field-sep')]) sep.classList.add('vela-sd-miss');
+                p.tab.classList.toggle('vela-sd-miss', hits === 0);
+                if (hits > 0) any = true;
+            });
+            empty.style.display = q !== '' && !any ? '' : 'none';
+            // Hide whole group blocks whose rows all missed the query.
+            for (const block of [...(this.ui?.panel.querySelectorAll<HTMLElement>('.vela-settings-block') ?? [])]) {
+                if (q === '') {
+                    block.style.display = '';
+                    continue;
+                }
+                const contents = [...block.querySelectorAll<HTMLElement>('.vela-field-row,.vela-field-bool,.vela-field-span,.vela-field-section')];
+                block.style.display = contents.length > 0 && contents.every((el) => el.classList.contains('vela-sd-miss')) ? 'none' : '';
+            }
+            if (q === '' || !any) return;
+            // Land on the first section that still has a hit, unless the current one does.
+            const shown = panes.find((p) => p.el.style.display !== 'none');
+            if (shown && !shown.tab.classList.contains('vela-sd-miss')) return;
+            const next = panes.findIndex((p) => p.tab.style.display !== 'none' && !p.tab.classList.contains('vela-sd-miss'));
+            if (next >= 0) activate(next);
+        };
+        search.addEventListener('input', () => applyFilter(search.value));
+        search.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape') return;
+            e.stopPropagation();
+            search.value = '';
+            applyFilter('');
+        });
+        this.searchKeyHandler = (e: KeyboardEvent): void => {
+            if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'k') return;
+            e.preventDefault();
+            search.focus();
+            search.select();
+        };
+        document.addEventListener('keydown', this.searchKeyHandler);
+
         shell.append(rail, paneHost);
-        if (railScrim) shell.append(railScrim);
         ui.body.appendChild(shell);
         return panes.map((p) => p.el);
     }
@@ -870,7 +1145,11 @@ export class SettingsDialog {
         const ui = this.ui;
         this.ui = null;
         this.root = null;
-        this.toggleRail = null;
+        this.applyBtn = null;
+        this.baselineSnapshot = null;
+        this.dirty = false;
+        if (this.searchKeyHandler) document.removeEventListener('keydown', this.searchKeyHandler);
+        this.searchKeyHandler = null;
         this.tabs = [];
         for (const dispose of this.hintTips) dispose(); // a tip open at close time must not outlive its row
         this.hintTips = [];
@@ -890,7 +1169,35 @@ export class SettingsDialog {
     }
 
     private emit(patch: ConfigPatch): void {
+        if (this.config) mergePatch(this.config as unknown as Record<string, unknown>, patch as unknown as Record<string, unknown>);
         this.onChange?.(patch);
+        this.updateDirty();
+    }
+
+    private captureSnapshot(): string {
+        return JSON.stringify({
+            config: this.config,
+            theme: this.themeControl?.current ?? null,
+            host: this.hostSections.map((s) => [
+                s.id ?? s.title,
+                s.rows
+                    .filter((r): r is Exclude<typeof r, { kind: 'heading' }> => r.kind !== 'heading')
+                    .map((r) => [r.label, r.get()]),
+            ]),
+            marks: this.markGroups.map((g) => [g.id, this.markGroupOwnVisible(g.id)]),
+        });
+    }
+
+    /** Show Apply only while current settings differ from the open/last-applied snapshot. */
+    private updateDirty(): void {
+        const next = this.baselineSnapshot !== null && this.captureSnapshot() !== this.baselineSnapshot;
+        if (this.dirty === next) return;
+        this.dirty = next;
+        this.syncApplyButton();
+    }
+
+    private syncApplyButton(): void {
+        if (this.applyBtn) this.applyBtn.dataset.visible = this.dirty ? 'true' : 'false';
     }
 
     /** In-pane section title. The generous top margin is what separates groups. */
@@ -1302,6 +1609,95 @@ export class SettingsDialog {
         for (const kid of [...grid.children] as HTMLElement[]) {
             if (kid.dataset.sdGroup !== undefined) this.flattenGroup(kid, grid);
         }
+        this.paginateTwoPages(grid);
+    }
+
+    /**
+     * Two-page book layout for flat panes: each section group (its title plus all its
+     * rows) stays intact inside one page. Groups are split in reading order across a
+     * left and a right page, balanced by row count. Structured panes keep their TOC
+     * tree or instance strip. Skipped on mobile.
+     */
+    private paginateTwoPages(grid: HTMLElement): void {
+        if (this.mobileLayout) return;
+        const rows = [...grid.children] as HTMLElement[];
+        const flatClasses = new Set([
+            'vela-field-row',
+            'vela-field-bool',
+            'vela-field-section',
+            'vela-field-sep',
+            'vela-field-span',
+        ]);
+        if (rows.length === 0) return;
+        const isStyleGroup = (el: HTMLElement): boolean => el.dataset.sdGroup !== undefined;
+        if (!rows.every((el) => [...el.classList].some((c) => flatClasses.has(c)) || isStyleGroup(el))) return;
+        if (!rows.some((el) => el.classList.contains('vela-field-row') || el.classList.contains('vela-field-bool') || isStyleGroup(el))) return;
+        // Split into groups: a section title starts a group; rows before the first
+        // title form their own lead group. Style groups (`display:contents` wrappers)
+        // stay atomic inside their section group so hiding a style still works.
+        const groups: HTMLElement[][] = [];
+        let current: HTMLElement[] | null = null;
+        for (const el of rows) {
+            if (el.classList.contains('vela-field-section')) {
+                current = [el];
+                groups.push(current);
+            } else {
+                if (!current) {
+                    current = [];
+                    groups.push(current);
+                }
+                current.push(el);
+            }
+        }
+        const countRows = (el: HTMLElement): number => {
+            if (isStyleGroup(el)) {
+                return Math.max(1, el.querySelectorAll('.vela-field-row, .vela-field-bool').length);
+            }
+            return el.classList.contains('vela-field-section') || el.classList.contains('vela-field-sep') ? 0 : 1;
+        };
+        const weightOf = (g: HTMLElement[]): number => Math.max(1, g.reduce((sum, e) => sum + countRows(e), 0));
+        const weights = groups.map(weightOf);
+        const total = weights.reduce((a, b) => a + b, 0);
+        let leftGroups: HTMLElement[][] = [];
+        let rightGroups: HTMLElement[][] = [];
+        if (groups.length >= 2) {
+            // Sequential split in reading order: first groups on the left page, the rest on
+            // the right page, stopping where the cumulative weight first passes half.
+            let split = 1;
+            let acc = weights[0]!;
+            while (split < groups.length - 1 && acc + weights[split]! <= total / 2 + 0.5) {
+                acc += weights[split]!;
+                split++;
+            }
+            leftGroups = groups.slice(0, split);
+            rightGroups = groups.slice(split);
+        } else {
+            // One-section page: still give it two panes by splitting its rows in half.
+            const g = groups[0]!;
+            const head = g.filter((el) => el.classList.contains('vela-field-section') || el.classList.contains('vela-field-sep'));
+            const body = g.filter((el) => !el.classList.contains('vela-field-section') && !el.classList.contains('vela-field-sep'));
+            if (body.length < 2) return;
+            const mid = Math.ceil(body.length / 2);
+            leftGroups = [[...head, ...body.slice(0, mid)]];
+            rightGroups = [body.slice(mid)];
+        }
+        const wrap = document.createElement('div');
+        wrap.className = 'vela-sd-pages';
+        const buildPage = (pageGroups: HTMLElement[][]): HTMLElement => {
+            const page = document.createElement('div');
+            page.className = 'vela-sd-page';
+            for (const g of pageGroups) {
+                const block = document.createElement('div');
+                block.className = 'vela-settings-block';
+                const blockGrid = fieldGrid({ variant: 'settings', mobile: false });
+                for (const el of g) blockGrid.appendChild(el);
+                block.appendChild(blockGrid);
+                page.appendChild(block);
+            }
+            return page;
+        };
+        wrap.append(buildPage(leftGroups), buildPage(rightGroups));
+        grid.replaceWith(wrap);
     }
 
     /** `display:contents` groups dissolve so their children land on the pane grid. */
@@ -1389,16 +1785,17 @@ export class SettingsDialog {
         return el;
     }
 
-    /** `unit` (optional) trails the input as muted text — "%", "bars". */
+    /** `unit` (optional) rides inside the number pill — "%", "bars" — so controls align. */
     private numberRow(label: string, value: number, min: number, max: number, step: number, onChange: (v: number) => void, unit?: string): HTMLElement {
-        const controls = [buildFieldControl({ kind: 'number', value, min, max, step, fill: false, commit: 'live', steppers: true, onChange }).el];
+        const control = buildFieldControl({ kind: 'number', value, min, max, step, fill: false, commit: 'live', steppers: true, onChange }).el;
         if (unit) {
+            control.dataset.unit = unit;
             const u = document.createElement('span');
+            u.className = 'vela-num-unit';
             u.textContent = unit;
-            u.style.cssText = 'color:var(--vela-fg-muted);';
-            controls.push(u);
+            control.appendChild(u);
         }
-        return this.rowWith(label, controls);
+        return this.rowWith(label, [control]);
     }
 
     /** A dropdown whose option values differ from their display labels. */

@@ -1,6 +1,6 @@
 import { overlayScrollbarCss } from '../../styles';
 
-export const DIALOG_STYLE_ID = 'vela-ui-dialog-5';
+export const DIALOG_STYLE_ID = 'vela-ui-dialog-19';
 
 export const DIALOG_CSS = `
 .vela-dialog-backdrop {
@@ -71,13 +71,35 @@ export const DIALOG_CSS = `
 .vela-dialog-body { padding: var(--vela-space-4); overflow: auto; min-height: 0; flex: 1 1 auto; }
 .vela-dialog-body[data-flush] { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
 .vela-dialog-footer { flex: 0 0 auto; }
+/* Chart settings: a wide, steady card — the find field, the pill row, the rows and the
+   footer all stay put while only the pane scrolls, so switching tabs never resizes the
+   dialog. The header carries no rule: the pill row closes the header block. */
+/* Width is set in px to the full pill strip when the dialog opens (kept fixed while
+   searching); this is the fallback before that measurement and for narrow screens. */
 .vela-dialog--settings {
-    width: fit-content;
-    min-width: min(560px, 94vw);
-    max-width: min(720px, 94vw);
-    max-height: 70vh;
+    width: min(880px, 94vw);
+    min-width: min(600px, 94vw);
+    max-width: min(880px, 94vw);
+    height: min(76vh, 721px);
+    max-height: min(90vh, 1080px);
     font-size: 13px;
     cursor: default;
+}
+/* The close icon is 15px inside a 30px button (7.5px inset each side), so the right
+   padding is 12px to land the icon's right edge on the same 20px line as the last
+   category label and the block edge. */
+.vela-dialog--settings .vela-dialog-header {
+    padding: 12px 12px 12px 20px;
+    border-bottom: 1px solid color-mix(in srgb, var(--vela-border) 70%, transparent);
+    background: color-mix(in srgb, var(--vela-fg) 4.5%, var(--vela-surface));
+    gap: 10px;
+}
+.vela-dialog--settings .vela-dialog-title { flex: 0 0 auto; font-size: 16px; }
+.vela-dialog--settings .vela-sd-search { height: 34px; }
+.vela-dialog--settings .vela-dialog-title {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
 }
 .vela-dialog--form {
     width: fit-content;
@@ -133,6 +155,7 @@ ${overlayScrollbarCss('.vela-dialog *')}
     width: 100%;
     min-width: 0;
     max-width: none;
+    height: auto;
     max-height: none;
     flex: 1 1 auto;
     border: none;

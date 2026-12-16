@@ -37,7 +37,7 @@ const WORKSPACE_FIELDS: Array<keyof Store> = [
   "rightWidth", "calendarNewsSplit", "bottomHeight", "range", "watchlistCollapsed",
   "watchlistGroupCollapsed", "detailsCollapsed", "newsCollapsed", "performanceCollapsed",
   "technicalsCollapsed", "chartSettings", "indicatorSettings", "alerts", "watchlistHeight",
-  "strategyCardsHeight", "rowDensity", "orderflowSizeUnit", "autoScaleByPane",
+  "strategyCardsHeight", "rowDensity", "orderflowSizeUnit", "orderflowMinNotionalUsd", "autoScaleByPane",
   "paneStretchFactors", "columnWidths", "chartTemplates", "indicatorTemplates",
   "symbolTrading", "symbolPanelDocked", "symbolPanelNewsOpen", "symbolPanelSessionsOpen",
   "symbolPanelTechnicalsOpen", "symbolPanelHeight",

@@ -61,9 +61,27 @@ export function KeyboardShortcutsPanel({
   const [conflict, setConflict] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState<CommandCategory | null>(null);
-  const [searchOpen, setSearchOpen] = useState(false);
   const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
-  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  // Land on the find field as soon as the command center opens.
+  useEffect(() => {
+    if (!active) return;
+    searchRef.current?.focus();
+    searchRef.current?.select();
+  }, [active]);
+
+  // ⌘K / Ctrl+K jumps to the find field, the same shortcut the chart settings use.
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "k") return;
+      e.preventDefault();
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [active]);
 
   useEffect(() => {
     if (!active) {
@@ -75,10 +93,6 @@ export function KeyboardShortcutsPanel({
   useEffect(() => {
     onRecordingChange?.(recording !== null);
   }, [recording, onRecordingChange]);
-
-  useEffect(() => {
-    if (searchOpen) searchInputRef.current?.focus();
-  }, [searchOpen]);
 
   useEffect(() => {
     if (!active || !recording) return;
@@ -143,11 +157,6 @@ export function KeyboardShortcutsPanel({
     resetAllShortcuts();
   };
 
-  const closeSearch = () => {
-    setSearchOpen(false);
-    setQuery("");
-  };
-
   const updateCategoryMenu = (open: boolean) => {
     setCategoryMenuOpen(open);
     onCategoryMenuChange?.(open);
@@ -158,7 +167,6 @@ export function KeyboardShortcutsPanel({
     if (category) setQuery("");
     setConflict(null);
     updateCategoryMenu(false);
-    if (searchOpen) closeSearch();
   };
 
   return (
@@ -169,77 +177,65 @@ export function KeyboardShortcutsPanel({
         if (categoryMenuOpen && !target?.closest("[data-category-menu]")) {
           updateCategoryMenu(false);
         }
-        if (
-          !searchOpen ||
-          !target ||
-          target.closest("[data-command-search-control]")
-        ) {
-          return;
-        }
-        closeSearch();
       }}
     >
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="shrink-0 border-b border-(--app-border) px-3 py-2 md:px-5">
-            <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
+          <div className="shrink-0">
+            {/* Right padding 13px: the 15px icon inside the 28px button is inset 6.5px,
+                so the icon's right edge lands on the same 20px line as the categories. */}
+            <div className="flex items-center gap-2.5 border-b border-(--app-border)/70 bg-[color-mix(in_srgb,var(--app-text)_4.5%,var(--app-panel))] py-3 pl-5 pr-[13px]">
               <h1
                 id="command-center-title"
-                className="mr-1 shrink-0 text-[14px] font-semibold text-(--app-text)"
+                className="shrink-0 whitespace-nowrap text-[16px] font-semibold tracking-[0.2px] text-(--app-text)"
               >
                 Command center
               </h1>
-              <button
-                type="button"
-                aria-label={searchOpen ? "Close command search" : "Open command search"}
-                aria-expanded={searchOpen}
-                aria-controls={searchOpen ? "command-center-search" : undefined}
-                data-command-search-control
-                onClick={() => {
-                  if (searchOpen) {
-                    closeSearch();
-                  } else {
-                    setSearchOpen(true);
-                  }
-                }}
-                className="order-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] text-(--app-meta) transition-colors hover:bg-(--app-hover) hover:text-(--app-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50 sm:order-none"
-              >
-                <Search size={14} />
-              </button>
-              {searchOpen ? (
+              <div className="command-center-search flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-[8px] border border-(--app-border) pl-3 pr-2 transition-colors">
+                <Search size={14} aria-hidden="true" className="shrink-0 text-(--app-meta)" />
                 <input
-                  ref={searchInputRef}
+                  ref={searchRef}
                   id="command-center-search"
                   type="search"
                   aria-label="Search commands and shortcuts"
-                  data-command-search-control
-                  className="command-center-search-input order-2 h-8 w-[150px] shrink-0 rounded-[6px] border border-(--app-border) bg-(--app-bg) px-2.5 text-[11px] text-(--app-text) outline-none transition-colors placeholder:text-(--app-meta) sm:order-none sm:w-[170px]"
+                  className="command-center-search-input min-w-0 flex-1 bg-transparent text-[13px] text-(--app-text) outline-none placeholder:text-(--app-meta)"
                   value={query}
                   onChange={(event) => {
                     setQuery(event.target.value);
                     if (event.target.value) setActiveCategory(null);
                     setConflict(null);
                   }}
-                  placeholder="Search…"
+                  placeholder="Search all commands"
                 />
-              ) : null}
-              <nav
-                aria-label="Command categories"
-                className={`command-center-inline-categories flex shrink-0 gap-0 ${
-                  searchOpen
-                    ? "order-4 basis-full sm:order-4 sm:basis-full"
-                    : "order-3 sm:order-none"
-                }`}
-              >
+              </div>
+              <div className="ml-auto inline-flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="Reset shortcuts"
+                  onClick={resetAll}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-(--app-meta) transition-colors hover:text-(--app-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
+                >
+                  <RotateCcw size={13} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close command center"
+                  onClick={onClose}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-(--app-muted) transition-colors hover:text-(--app-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+            <nav
+              aria-label="Command categories"
+              className="command-center-inline-categories flex items-center justify-between gap-1.5 overflow-x-auto border-b border-(--app-border) bg-[color-mix(in_srgb,var(--app-text)_2%,var(--app-panel))] px-1.5 py-2"
+            >
                 <button
                   type="button"
                   aria-pressed={activeCategory === null}
                   onClick={() => chooseCategory(null)}
-                  className={`h-7 shrink-0 rounded-[5px] px-2 text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50 ${
-                    activeCategory === null
-                      ? "bg-(--app-hover) font-medium text-(--app-text)"
-                      : "text-(--app-meta) hover:bg-(--app-hover) hover:text-(--app-text)"
-                  }`}
+                  className="command-center-category-tab h-[30px] shrink-0 whitespace-nowrap rounded-[6px] px-3.5 text-[12.5px] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
                 >
                   All
                 </button>
@@ -249,11 +245,7 @@ export function KeyboardShortcutsPanel({
                     type="button"
                     aria-pressed={activeCategory === category}
                     onClick={() => chooseCategory(category)}
-                    className={`h-7 shrink-0 rounded-[5px] px-2 text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50 ${
-                      activeCategory === category
-                        ? "bg-(--app-hover) font-medium text-(--app-text)"
-                        : "text-(--app-meta) hover:bg-(--app-hover) hover:text-(--app-text)"
-                    }`}
+                    className="command-center-category-tab h-[30px] shrink-0 whitespace-nowrap rounded-[6px] px-3.5 text-[12.5px] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
                   >
                     {category}
                   </button>
@@ -261,8 +253,7 @@ export function KeyboardShortcutsPanel({
               </nav>
               <div
                 data-category-menu
-                data-command-search-control={searchOpen ? "" : undefined}
-                className="command-center-compact-categories order-3 shrink-0 sm:order-none"
+                className="command-center-compact-categories border-b border-(--app-border) bg-[color-mix(in_srgb,var(--app-text)_2%,var(--app-panel))] px-5 py-2"
               >
                 <DropdownMenu.Root
                   open={categoryMenuOpen}
@@ -286,7 +277,6 @@ export function KeyboardShortcutsPanel({
                   <DropdownMenu.Portal>
                     <DropdownMenu.Content
                       data-category-menu
-                      data-command-search-control={searchOpen ? "" : undefined}
                       align="start"
                       side="bottom"
                       sideOffset={4}
@@ -330,40 +320,19 @@ export function KeyboardShortcutsPanel({
                   </DropdownMenu.Portal>
                 </DropdownMenu.Root>
               </div>
-              <div
-                className={`ml-auto inline-flex shrink-0 items-center gap-1 ${
-                  searchOpen ? "order-3 sm:order-3" : "order-4 sm:order-none"
-                }`}
-              >
-                <button
-                  type="button"
-                  aria-label="Reset shortcuts"
-                  onClick={resetAll}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-(--app-meta) transition-colors hover:bg-(--app-hover) hover:text-(--app-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
-                >
-                  <RotateCcw size={13} />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Close command center"
-                  onClick={onClose}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-(--app-muted) transition-colors hover:bg-(--app-hover) hover:text-(--app-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
-                >
-                  <X size={15} />
-                </button>
-              </div>
-            </div>
             {conflict ? (
               <p
                 role="alert"
-                className="mt-3 rounded-[6px] border border-(--app-down)/30 bg-(--app-down)/10 px-3 py-2 text-[11px] text-(--app-text)"
+                className="mx-5 mb-1 mt-2.5 rounded-[6px] border border-(--app-down)/30 bg-(--app-down)/10 px-3 py-2 text-[11px] text-(--app-text)"
               >
                 {conflict} <span className="text-(--app-meta)">Press Esc to cancel recording.</span>
               </p>
             ) : null}
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2 md:px-6">
+          {/* Horizontal padding 20px (px-5) matches the 6px rail + 14px tab padding
+              of the categories strip so row dividers and category labels align. */}
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-2">
             {visibleGroups.length === 0 ? (
               <div className="flex min-h-[220px] flex-col items-center justify-center text-center">
                 <Search size={20} className="mb-3 text-(--app-muted)" aria-hidden="true" />
@@ -391,11 +360,11 @@ export function KeyboardShortcutsPanel({
                       return (
                         <div
                           key={def.id}
-                          className={`group/shortcut grid min-h-[36px] grid-cols-[58px_minmax(0,1fr)_auto] items-center gap-2 px-1 transition-colors hover:bg-(--app-hover)/55 sm:grid-cols-[90px_minmax(0,1fr)_auto] sm:px-2 ${
+                          className={`group/shortcut grid min-h-[36px] grid-cols-[58px_minmax(0,1fr)_auto] items-center gap-2 transition-colors hover:bg-(--app-hover)/55 sm:grid-cols-[90px_minmax(0,1fr)_auto] ${
                             isFirstCommand ? "" : "border-t border-(--app-border)/60"
                           }`}
                         >
-                          <span className="truncate text-[9px] text-(--app-meta) sm:text-[10px]">
+                          <span className="truncate text-[10px] text-(--app-meta) sm:text-[11px]">
                             {category}
                           </span>
                           <button
@@ -406,7 +375,8 @@ export function KeyboardShortcutsPanel({
                           >
                             <span className="min-w-0 truncate">{def.label}</span>
                           </button>
-                          <div className="flex shrink-0 items-center gap-1">
+                          {/* -mr-1.5 offsets the 6px inner button padding so the trailing icon / "Add shortcut" label aligns with the 20px category edge. */}
+                          <div className="-mr-1.5 flex shrink-0 items-center gap-1">
                             <button
                               type="button"
                               title={
