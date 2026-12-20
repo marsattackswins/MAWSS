@@ -37,6 +37,23 @@ export async function GET(req: Request): Promise<Response> {
        FROM shadow_events WHERE profile_id = ? ORDER BY id DESC LIMIT ?`,
     )
     .all(profile.id, limit);
+  // Durable exchange order history (orders_log) and the income ledger
+  // (account_income): the real records behind the panel's Order History and
+  // Balance History tabs.
+  const orders = getDb()
+    .prepare(
+      `SELECT exchange_order_id AS exchangeOrderId, client_order_id AS clientOrderId, symbol, side, type, status,
+              price, stop_price AS stopPrice, orig_qty AS origQty, executed_qty AS executedQty, avg_price AS avgPrice,
+              reduce_only AS reduceOnly, time, update_time AS updateTime
+       FROM orders_log WHERE profile_id = ? ORDER BY time DESC, id DESC LIMIT ?`,
+    )
+    .all(profile.id, limit);
+  const income = getDb()
+    .prepare(
+      `SELECT ts, income_type AS incomeType, symbol, amount, asset
+       FROM account_income WHERE profile_id = ? ORDER BY ts DESC, income_id DESC LIMIT ?`,
+    )
+    .all(profile.id, limit);
 
-  return jsonOk({ intents: recentIntents(limit, profile), fills, recons, audit: auditTrail, shadow });
+  return jsonOk({ intents: recentIntents(limit, profile), fills, recons, audit: auditTrail, shadow, orders, income });
 }

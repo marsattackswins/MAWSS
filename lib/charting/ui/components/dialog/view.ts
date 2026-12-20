@@ -77,8 +77,11 @@ export class Dialog {
         if (opts.draggable) {
             header.style.cursor = 'move';
             let sx = 0, sy = 0, ox = 0, oy = 0, dragging = false;
+            // Never capture the pointer over a control: with the capture in place the
+            // header owns the gesture's click, so a press on the close button, Apply or
+            // the find field would never reach it. Only bare header space starts a drag.
             header.addEventListener('pointerdown', (e) => {
-                if ((e.target as HTMLElement).closest('.vela-dialog-close')) return;
+                if ((e.target as HTMLElement).closest('button, input, select, textarea, a')) return;
                 dragging = true;
                 sx = e.clientX - ox;
                 sy = e.clientY - oy;

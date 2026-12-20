@@ -3,6 +3,7 @@ import {
   depthSnapshot,
   isCrossedBook,
   normalizeDepthEvent,
+  normalizeDepthSnapshot,
   type DepthBook,
 } from "@/lib/orderflow/depth";
 import {
@@ -104,6 +105,35 @@ describe("normalizeDepthEvent", () => {
     expect(normalizeDepthEvent(frame({ a: [] }))).toBeNull();
     expect(normalizeDepthEvent(frame({ u: "abc" }))).toBeNull();
     expect(normalizeDepthEvent({ stream: 1, data: {} })).toBeNull();
+  });
+});
+
+describe("normalizeDepthSnapshot", () => {
+  it("reads a REST order book snapshot into the stream book shape", () => {
+    const snapshot = normalizeDepthSnapshot({
+      symbol: "BTCUSDT",
+      lastUpdateId: 500,
+      E: 1_700_000_000_000,
+      T: 1_700_000_000_000,
+      bids: [["100.0", "2"], ["99.5", "3"]],
+      asks: [["101.0", "4"], ["100.5", "1"]],
+    });
+    expect(snapshot).toMatchObject({ symbol: "BTCUSDT", lastUpdateId: 500 });
+    expect(snapshot?.bids).toEqual([
+      { price: 100, qty: 2 },
+      { price: 99.5, qty: 3 },
+    ]);
+    expect(snapshot?.asks).toEqual([
+      { price: 100.5, qty: 1 },
+      { price: 101, qty: 4 },
+    ]);
+  });
+
+  it("rejects an empty, crossed-symbol or malformed snapshot", () => {
+    expect(normalizeDepthSnapshot(null)).toBeNull();
+    expect(normalizeDepthSnapshot({ lastUpdateId: 1, bids: [], asks: [["100", "1"]] })).toBeNull();
+    expect(normalizeDepthSnapshot({ symbol: "BTCUSDC", lastUpdateId: 1, bids: [["100", "1"]], asks: [["101", "1"]] })).toBeNull();
+    expect(normalizeDepthSnapshot({ symbol: "BTCUSDT", lastUpdateId: "x", bids: [["100", "1"]], asks: [["101", "1"]] })).toBeNull();
   });
 });
 

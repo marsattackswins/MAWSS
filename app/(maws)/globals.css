@@ -205,6 +205,15 @@ button {
   display: none;
 }
 
+/* Indicator dialog's category strip: one line, sideways scroll, no scrollbar track. */
+.indicators-category-strip {
+  scrollbar-width: none;
+}
+
+.indicators-category-strip::-webkit-scrollbar {
+  display: none;
+}
+
 .command-center-category-tab {
   transform-origin: center center;
   transition:
@@ -1168,4 +1177,51 @@ html[data-reduce-motion="true"] *::after {
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.04),
     0 1px 2px rgb(0 0 0 / 0.25);
+}
+
+/* ── Order flow loading & motion ────────────────────────────────────────────
+ * New tape prints and DOM rows fade in when they mount; existing rows keep
+ * their DOM node so a live update never replays the motion. Depth bars glide
+ * to their new width instead of jumping. All of it is off under reduced
+ * motion (OS preference or the user switch above). */
+@keyframes orderflow-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes orderflow-view-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.of-row-in {
+  animation: orderflow-row-in 160ms ease-out both;
+}
+
+.of-view-in {
+  animation: orderflow-view-in 140ms ease-out both;
+}
+
+.of-bar {
+  transition: width 100ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .of-row-in,
+  .of-view-in {
+    animation: none;
+  }
+  .of-bar {
+    transition: none;
+  }
 }

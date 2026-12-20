@@ -10,7 +10,7 @@ import { velaThemeNameFromAppSettings } from "@/lib/app-theme";
 import { useAppStore } from "@/lib/store";
 import { useCommandShortcuts } from "@/lib/shortcut-bindings";
 import { formatShortcut, type ShortcutChord } from "@/lib/shortcuts";
-import { BookOpen, Keyboard, Settings } from "lucide-react";
+import { BookOpen, Keyboard, Settings, ShieldCheck } from "lucide-react";
 
 /** Compact keycap chips for a menu entry. Keeps the menu narrow. */
 function MenuShortcut({ chord }: { chord: ShortcutChord | null | undefined }) {
@@ -86,6 +86,17 @@ export function MawsProductMenu() {
               <BookOpen size={14} className="w-[14px] shrink-0 text-(--app-muted)" />
               <span>Trading Journal</span>
               <MenuShortcut chord={shortcuts["nav.journal"]} />
+            </Link>
+          </div>
+
+          <div className="menu-row border-t border-(--app-border) py-2">
+            <Link
+              href="/admin"
+              className="flex w-full items-center gap-2 whitespace-nowrap text-left"
+              onClick={() => setMenuOpen(false)}
+            >
+              <ShieldCheck size={14} className="w-[14px] shrink-0 text-(--app-muted)" />
+              <span>Admin Console</span>
             </Link>
           </div>
 

@@ -3497,6 +3497,9 @@ export class NativeRenderer implements IChartRenderer {
                 coords: this.coords,
                 bounds: volumePane.bounds,
                 fillPane: volumePane.kind !== 'price',
+                // The profile shares this canvas and paints above the columns; when it
+                // is on, wipe the whole surface like before so none of its old rows stay.
+                fullClear: this.vpvrActive && !this.vpvrHidden,
             });
             // The columns clear this shared canvas when they paint; the profile then lays its
             // rows on top instead of wiping them (one clear + one raster per frame, not two).
@@ -4386,7 +4389,10 @@ export class NativeRenderer implements IChartRenderer {
         const w = this.wrapper.clientWidth;
         const h = this.wrapper.clientHeight;
         if (w <= 0 || h <= 0) return;
-        const dpr = window.devicePixelRatio || 1;
+        // Local fix (see lib/charting/README.md): cap the backing-store pixel ratio at 2.
+        // Every layer is a full-plot canvas, so cost grows with dpr²; a 300% OS zoom or
+        // browser zoom above 200% would otherwise allocate 9× the pixels for no visible gain.
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
         // The plot area is inset to the right of the toolbar gutter; the canvases fill the plot
         // sub-container (0-based), so the coordinate system / pointer coords stay unchanged.
         this.plot.style.left = `${this.toolbarGutter}px`;

@@ -105,6 +105,36 @@ export interface FillDto {
   realizedPnl: number;
 }
 
+export interface HistoryOrderDto {
+  exchangeOrderId: string;
+  clientOrderId: string | null;
+  symbol: string;
+  side: "BUY" | "SELL";
+  type: string;
+  status: string;
+  price: string;
+  stopPrice: string;
+  origQty: string;
+  executedQty: string;
+  avgPrice: string;
+  reduceOnly: number;
+  time: number;
+  updateTime: number;
+}
+
+export interface HistoryIncomeDto {
+  ts: number;
+  incomeType: string;
+  symbol: string | null;
+  amount: string;
+  asset: string;
+}
+
+export interface LiveHistoryDto {
+  orders: HistoryOrderDto[];
+  income: HistoryIncomeDto[];
+}
+
 export interface LiveStateDto {
   account: AccountDto;
   accountMetrics: AccountMetricsDto;
@@ -157,7 +187,7 @@ export interface HealthDto {
     brokerStatus: string;
     brokerError: string | null;
     stream: { connected: boolean; leaseOwned?: boolean; reconnects: number; lastEventAt: number | null } | null;
-    clock: { offsetMs: number; updatedAt: number } | null;
+    clock: { offsetMs: number; rttMs?: number; updatedAt: number } | null;
     recon: { lastRunAt: number | null; lastResult: string | null } | null;
     positionMode?: { mode: string; checkedAt: number | null; error: string | null };
     markPrice?: { connected: boolean; stale: boolean; symbols: number; lastEventAt: number | null; reconnects: number } | null;

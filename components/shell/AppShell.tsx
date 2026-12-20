@@ -44,6 +44,7 @@ import { useSyncHotSymbols } from "@/lib/use-quotes";
 import { useAlertWatcher } from "@/lib/use-alert-watcher";
 import { applyAppTheme } from "@/lib/app-theme";
 import { orderflowAutoStart } from "@/lib/orderflow/feature";
+import { useOrderflowWarmup } from "@/lib/orderflow/use-orderflow-warmup";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -129,9 +130,9 @@ function LiveNotices() {
           role="status"
           className={`flex items-start gap-2 rounded-[4px] border px-3 py-2 text-[12px] shadow-(--app-shadow-menu) ${
             n.tone === "error"
-              ? "border-[var(--app-down)] bg-(--app-down)/10 text-[var(--app-down)]"
+              ? "border-[var(--app-down)] bg-[color-mix(in_srgb,var(--app-down)_14%,var(--app-elevated))] text-[var(--app-down)]"
               : n.tone === "success"
-                ? "border-[var(--app-up)] bg-(--app-up)/10 text-[var(--app-up)]"
+                ? "border-[var(--app-up)] bg-[color-mix(in_srgb,var(--app-up)_14%,var(--app-elevated))] text-[var(--app-up)]"
                 : "border-(--app-border) bg-(--app-elevated) text-(--app-text)"
           }`}
         >
@@ -170,6 +171,7 @@ export function AppShell() {
 
   useSyncHotSymbols(ready);
   useAlertWatcher(ready);
+  useOrderflowWarmup(ready);
 
   useEffect(() => {
     applyAppTheme(appSettings);

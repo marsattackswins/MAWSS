@@ -12,10 +12,9 @@
  *    mounts one on the active chart through the workspace shell, an eye toggles a
  *    live one's visibility, the same pin favorites it.
  *
- * Clicking a live row closes and opens its settings dialog (TV behavior). Layout —
- * search on top, the tree column on the left, the table right — mirrors the
- * reference dialog in one column: rows carry their favorite, author and category
- * badge; the tree reduces to the three tabs of the request, so it is dropped.
+ * Clicking a live row closes and opens its settings dialog (TV behavior). The panel
+ * shares the command center's frame: centred dimmed card, tinted header with an
+ * inline find field, a tinted strip of tabs, and hairline-separated rows.
  *
  * The favorite button is the wishlist diamond from the ticker search (same glyph,
  * same teal, and the same far-right spot in the row) so one affordance reads the
@@ -23,7 +22,13 @@
  */
 
 import { getChart, getWorkspace } from "@/lib/chart-registry";
-import { groupedVelaCatalog, velaIndicatorCategory, VELA_INDICATOR_CATALOG } from "@/lib/vela-indicator-catalog";
+import {
+  groupedVelaCatalog,
+  velaIndicatorCategory,
+  VELA_INDICATOR_CATALOG,
+  VELA_INDICATOR_CATEGORIES,
+  type VelaIndicatorCategory,
+} from "@/lib/vela-indicator-catalog";
 import {
   chartIdForScript,
   loadPineScripts,
@@ -34,6 +39,7 @@ import { DialogBackdrop, useDialogDismiss } from "@/components/ui/dialog-frame";
 import { useAppStore } from "@/lib/store";
 import { Code2, Diamond, Eye, EyeOff, Search, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 
 const TABS = ["Indicators", "Favorites", "My scripts"] as const;
 type Tab = (typeof TABS)[number];
@@ -45,6 +51,13 @@ const FAVORITES_KEY = "maws.indicator.favorites.v1";
 type CatalogEntry = (typeof VELA_INDICATOR_CATALOG)[number];
 
 type FavoriteKey = string; // native: `<type>`; pine: `pine:<id>`
+
+/** One row grid, same tracks as the command center's command rows. */
+const ROW_CLASS =
+  "group grid min-h-[36px] grid-cols-[96px_minmax(0,1fr)_auto] items-center gap-4 rounded-[6px] px-2 transition-colors hover:bg-(--app-hover)/55 sm:grid-cols-[116px_minmax(0,1fr)_auto]";
+const ROW_LEAD = "truncate text-[10px] text-(--app-meta) sm:text-[11px]";
+const ICON_BTN =
+  "flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-(--app-muted) transition-colors hover:bg-(--app-hover) hover:text-(--app-text)";
 
 function loadFavorites(): FavoriteKey[] {
   try {
@@ -68,17 +81,27 @@ export function IndicatorsDialog() {
   const open = useAppStore((s) => s.indicatorMenuOpen);
   const setOpen = useAppStore((s) => s.setIndicatorMenuOpen);
   const [tab, setTab] = useState<Tab>("Indicators");
+  const [category, setCategory] = useState<VelaIndicatorCategory | "All">("All");
   const [q, setQ] = useState("");
   /** The stored favorites; re-sorted rows read through a live set for O(1) membership. */
   const [favorites, setFavorites] = useState<FavoriteKey[]>([]);
   /** Live Pine scripts on the ACTIVE pane's chart (the My-scripts eye/remove operate here). */
   const [liveScripts, setLiveScripts] = useState<Array<{ id: string; title: string; visible: boolean }>>([]);
+  /** Native indicator types already on the active chart — their rows show "Remove from chart". */
+  const [presentTypes, setPresentTypes] = useState<string[]>([]);
   const [scripts, setScripts] = useState<PineScript[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
+  /** Panel drag offset (px) — the header moves the card like the settings panel. */
+  const panelRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const dragStartRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setQ("");
+    setCategory("All");
+    dragRef.current = { x: 0, y: 0 };
+    if (panelRef.current) panelRef.current.style.transform = "";
     setFavorites(loadFavorites());
     setScripts(loadPineScripts());
     refreshLive();
@@ -103,17 +126,26 @@ export function IndicatorsDialog() {
     const chart = getChart(pane)?.vela;
     if (!chart) {
       setLiveScripts([]);
+      setPresentTypes([]);
       return;
     }
     try {
+      const handles = chart.indicators();
       setLiveScripts(
-        chart
-          .indicators()
+        handles
           .filter((h) => h.id.startsWith("pine:"))
           .map((h) => ({ id: h.id, title: h.title, visible: h.visible })),
       );
+      setPresentTypes([
+        ...new Set(
+          handles
+            .map((h) => h.nativeType)
+            .filter((type): type is string => typeof type === "string" && type.length > 0),
+        ),
+      ]);
     } catch {
       setLiveScripts([]);
+      setPresentTypes([]);
     }
   };
 
@@ -137,6 +169,18 @@ export function IndicatorsDialog() {
   const addNative = (type: string) => {
     const pane = useAppStore.getState().activePaneId;
     getChart(pane)?.vela.addNativeIndicator(type);
+    refreshLive();
+  };
+
+  /** Take every instance of this native type off the active chart. */
+  const removeNative = (type: string) => {
+    const pane = useAppStore.getState().activePaneId;
+    const chart = getChart(pane)?.vela;
+    if (!chart) return;
+    for (const handle of chart.indicators()) {
+      if (handle.nativeType === type) handle.remove();
+    }
+    refreshLive();
   };
 
   /** Run a library script on the active cell through the workspace shell
@@ -162,7 +206,7 @@ export function IndicatorsDialog() {
   const matches = (name: string): boolean => !query || name.toLowerCase().includes(query);
 
   const nativeRows: Row[] = catalogRows
-    .filter(({ entry }) => matches(entry.title))
+    .filter(({ entry }) => (category === "All" || entry.category === category) && matches(entry.title))
     .map(({ entry, key }) => ({ key, kind: "native" as const, entry }));
   const favoriteRows: Row[] = favorites
     .map((key): Row | null => {
@@ -185,123 +229,210 @@ export function IndicatorsDialog() {
 
   const close = () => setOpen(false);
 
+  /** Header drag: ignore presses on controls, then follow the pointer with a transform. */
+  const onHeaderPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+    dragStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      ox: dragRef.current.x,
+      oy: dragRef.current.y,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onHeaderPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const start = dragStartRef.current;
+    if (!start || !panelRef.current) return;
+    dragRef.current = { x: start.ox + (e.clientX - start.x), y: start.oy + (e.clientY - start.y) };
+    panelRef.current.style.transform = `translate(${dragRef.current.x}px, ${dragRef.current.y}px)`;
+  };
+  const onHeaderPointerUp = () => {
+    dragStartRef.current = null;
+  };
+
+  const emptyTitle =
+    tab === "Favorites"
+      ? "Nothing pinned yet"
+      : tab === "My scripts"
+        ? "No scripts in the library"
+        : "No indicators match";
+
   return (
-    <DialogBackdrop clear align="start" zIndex={70} onClose={close}>
+    <DialogBackdrop clear zIndex={70} onClose={close} className="p-3 sm:p-5">
       <div
+        ref={panelRef}
         data-indicators-dialog
         role="dialog"
         aria-modal="true"
         aria-labelledby="indicators-dialog-title"
-        className="mt-[10vh] flex max-h-[76vh] w-[560px] flex-col overflow-hidden rounded-[8px] bg-(--app-menu) shadow-(--app-shadow-dialog)"
+        className="flex h-[min(680px,calc(100vh-24px))] w-max min-w-[min(600px,calc(100vw-24px))] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-[12px] border border-(--app-border) bg-(--app-elevated) shadow-(--app-shadow-dialog)"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-[var(--app-border)] py-3 pl-5 pr-3">
-          <span id="indicators-dialog-title" className="text-[13px] font-semibold text-[var(--app-text)]">Indicators, metrics and strategies</span>
-          <button
-            type="button"
-            aria-label="Close"
-            className="flex h-7 w-7 items-center justify-center rounded-[4px] text-[var(--app-muted)] hover:bg-[var(--app-hover)] hover:text-[var(--app-text)]"
-            onClick={close}
+        <div className="flex min-h-0 flex-1 flex-col bg-(--app-panel)">
+          {/* Header */}
+          <div
+            className="flex shrink-0 cursor-move items-center gap-2.5 border-b border-(--app-border)/70 bg-[color-mix(in_srgb,var(--app-text)_4.5%,var(--app-panel))] py-3 pl-5 pr-[13px]"
+            onPointerDown={onHeaderPointerDown}
+            onPointerMove={onHeaderPointerMove}
+            onPointerUp={onHeaderPointerUp}
+            onPointerCancel={onHeaderPointerUp}
           >
-            <X size={15} />
-          </button>
-        </div>
-
-        {/* Search */}
-        <div className="flex shrink-0 items-center gap-2 border-b border-[var(--app-border)] px-4">
-          <Search size={14} className="shrink-0 text-(--app-muted)" />
-          <input
-            autoFocus
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") close();
-            }}
-            placeholder="Search"
-            className="indicators-search-input h-10 w-full bg-transparent text-[13px] text-[var(--app-text)] outline-none placeholder:text-[var(--app-faint)] focus:outline-none focus-visible:outline-none"
-          />
-          {q ? (
-            <button type="button" onClick={() => setQ("")} className="text-[var(--app-muted)] hover:text-[var(--app-text)]" aria-label="Clear">
-              <X size={13} />
-            </button>
-          ) : null}
-        </div>
-
-        {/* Tabs */}
-        <div className="flex shrink-0 gap-4 border-b border-[var(--app-border)] px-5">
-          {TABS.map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTab(t)}
-              className={`h-9 border-b-2 text-[13px] ${
-                tab === t
-                  ? "border-[var(--app-text)] text-[var(--app-text)]"
-                  : "border-transparent text-(--app-muted) hover:text-[var(--app-text)]"
-              }`}
-              style={tab === t ? { marginBottom: -1 } : undefined}
+            <span
+              id="indicators-dialog-title"
+              className="shrink-0 select-none whitespace-nowrap text-[16px] font-semibold tracking-[0.2px] text-(--app-text)"
             >
-              {t}
-            </button>
-          ))}
-        </div>
-
-        {/* Rows */}
-        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto pb-2">
-          {tab === "My scripts" ? (
-            <>
-              {liveScripts.length > 0 ? (
-                <div className="px-5 pt-3">
-                  <div className="mb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-(--app-muted)">On chart</div>
-                  {liveScripts.map((l) => (
-                    <div key={l.id} className="group flex items-center gap-2 rounded-[4px] px-2 py-2 hover:bg-[var(--app-hover)]">
-                      <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--app-text)]">{l.title}</span>
-                      <button
-                        type="button"
-                        title={l.visible ? "Hide" : "Show"}
-                        onClick={() =>
-                          withLive(l.id, (h) => {
-                            h.setVisible(!h.visible);
-                            refreshLive();
-                          })
-                        }
-                        className="shrink-0 text-[var(--app-faint)] opacity-0 transition-opacity hover:text-(--app-text) group-hover:opacity-100"
-                      >
-                        {l.visible ? <Eye size={13} /> : <EyeOff size={13} />}
-                      </button>
-                      <button
-                        type="button"
-                        title="Remove from chart"
-                        onClick={() =>
-                          withLive(l.id, (h) => {
-                            h.remove();
-                            refreshLive();
-                          })
-                        }
-                        className="shrink-0 text-[var(--app-faint)] opacity-0 transition-opacity hover:text-(--app-text) group-hover:opacity-100"
-                      >
-                        <X size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        title={fav(l.id) ? "Unpin from favorites" : "Pin to favorites"}
-                        onClick={() => toggleFavorite(l.id)}
-                        className={`shrink-0 ${fav(l.id) ? "text-[var(--app-accent)]" : "text-[var(--app-faint)] hover:text-(--app-muted)"}`}
-                      >
-                        <Diamond size={13} fill={fav(l.id) ? "currentColor" : "none"} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
+              Indicators
+            </span>
+            <div className="command-center-search flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-[8px] border border-(--app-border) pl-3 pr-2 transition-colors">
+              <Search size={14} aria-hidden="true" className="shrink-0 text-(--app-meta)" />
+              <input
+                autoFocus
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") close();
+                }}
+                aria-label="Search indicators"
+                placeholder="Search all indicators"
+                className="indicators-search-input command-center-search-input min-w-0 flex-1 bg-transparent text-[13px] text-(--app-text) outline-none placeholder:text-(--app-meta)"
+              />
+              {q ? (
+                <button
+                  type="button"
+                  onClick={() => setQ("")}
+                  className="shrink-0 text-(--app-meta) hover:text-(--app-text)"
+                  aria-label="Clear search"
+                >
+                  <X size={13} />
+                </button>
               ) : null}
-              <div className="px-5 pt-3">
+            </div>
+            <button
+              type="button"
+              aria-label="Close indicators"
+              onClick={close}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-(--app-meta) transition-colors hover:text-(--app-text)"
+            >
+              <X size={15} />
+            </button>
+          </div>
+
+          {/* Tabs */}
+          <nav
+            aria-label="Indicator sections"
+            className="command-center-inline-categories flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-(--app-border) bg-[color-mix(in_srgb,var(--app-text)_2%,var(--app-panel))] px-1.5 py-2"
+          >
+            {TABS.map((t) => (
+              <button
+                key={t}
+                type="button"
+                aria-pressed={tab === t}
+                onClick={() => setTab(t)}
+                className="command-center-category-tab h-[30px] shrink-0 whitespace-nowrap rounded-[6px] px-3.5 text-[12.5px] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
+              >
+                {t}
+              </button>
+            ))}
+          </nav>
+
+          {/* Category strip — filters the native catalog by type. On the other tabs it
+              stays in the layout (invisible, zero height) so the panel width keeps
+              fitting the strip and never resizes when tabs or categories change. */}
+          <nav
+            aria-label="Indicator categories"
+            aria-hidden={tab !== "Indicators" ? true : undefined}
+            className="indicators-category-strip flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-(--app-border)/70 bg-[color-mix(in_srgb,var(--app-text)_2%,var(--app-panel))] px-2 py-1.5"
+            style={
+              tab === "Indicators"
+                ? undefined
+                : {
+                    visibility: "hidden",
+                    height: 0,
+                    minHeight: 0,
+                    paddingTop: 0,
+                    paddingBottom: 0,
+                    borderBottomWidth: 0,
+                    overflow: "hidden",
+                    pointerEvents: "none",
+                  }
+            }
+          >
+            {(["All", ...VELA_INDICATOR_CATEGORIES] as const).map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-pressed={category === c}
+                onClick={() => setCategory(c)}
+                className="command-center-category-tab h-[26px] shrink-0 whitespace-nowrap rounded-[6px] px-3 text-[12px] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
+              >
+                {c}
+              </button>
+            ))}
+          </nav>
+
+          {/* Rows */}
+          <div ref={listRef} className="mb-3 min-h-0 w-0 min-w-full flex-1 space-y-0.5 overflow-y-auto px-3 py-2">
+            {tab === "My scripts" ? (
+              <>
+                {liveScripts.length > 0 ? (
+                  <div className="mb-2">
+                    <div className="py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-(--app-meta)">
+                      On chart
+                    </div>
+                    {liveScripts.map((l) => (
+                      <div key={l.id} className={ROW_CLASS}>
+                        <span className={ROW_LEAD}>on chart</span>
+                        <span className="min-w-0 truncate text-[12px] text-(--app-text)">{l.title}</span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            title={l.visible ? "Hide" : "Show"}
+                            aria-label={l.visible ? `Hide ${l.title}` : `Show ${l.title}`}
+                            onClick={() =>
+                              withLive(l.id, (h) => {
+                                h.setVisible(!h.visible);
+                                refreshLive();
+                              })
+                            }
+                            className={`${ICON_BTN} opacity-0 group-hover:opacity-100 group-focus-within:opacity-100`}
+                          >
+                            {l.visible ? <Eye size={13} /> : <EyeOff size={13} />}
+                          </button>
+                          <button
+                            type="button"
+                            title="Remove from chart"
+                            aria-label={`Remove ${l.title} from chart`}
+                            onClick={() =>
+                              withLive(l.id, (h) => {
+                                h.remove();
+                                refreshLive();
+                              })
+                            }
+                            className={`${ICON_BTN} opacity-0 group-hover:opacity-100 group-focus-within:opacity-100`}
+                          >
+                            <X size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            title={fav(l.id) ? "Unpin from favorites" : "Pin to favorites"}
+                            aria-label={fav(l.id) ? `Unpin ${l.title} from favorites` : `Pin ${l.title} to favorites`}
+                            onClick={() => toggleFavorite(l.id)}
+                            className={`${ICON_BTN} ${fav(l.id) ? "text-[var(--app-accent)]" : ""}`}
+                          >
+                            <Diamond size={13} fill={fav(l.id) ? "currentColor" : "none"} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
                 {scriptRows.length ? (
                   scriptRows.map((s) => (
-                    <div key={s.id} className="group flex items-center gap-2 rounded-[4px] px-2 py-2 hover:bg-[var(--app-hover)]">
+                    <div key={s.id} className={ROW_CLASS}>
+                      <span className={ROW_LEAD}>pine</span>
                       <button
                         type="button"
-                        className="min-w-0 flex-1 truncate text-left text-[13px] text-[var(--app-text)] hover:underline"
+                        className="min-w-0 truncate text-left text-[12px] text-(--app-text) hover:underline"
                         onClick={() => {
                           runScript(s);
                           close();
@@ -310,80 +441,108 @@ export function IndicatorsDialog() {
                       >
                         {s.name}
                       </button>
-                      <span className="shrink-0 text-[11px] uppercase text-(--app-muted)">pine</span>
-                      <Code2 size={13} className="shrink-0 text-(--app-muted)" />
-                      <button
-                        type="button"
-                        title="Delete script"
-                        aria-label={`Delete ${s.name}`}
-                        onClick={() => deleteScript(s.id)}
-                        className="shrink-0 text-[var(--app-faint)] opacity-0 transition-opacity hover:text-[var(--app-down)] group-hover:opacity-100"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        title={fav(`pine:${s.id}`) ? "Unpin from favorites" : "Pin to favorites"}
-                        onClick={() => toggleFavorite(`pine:${s.id}`)}
-                        className={`shrink-0 ${fav(`pine:${s.id}`) ? "text-[var(--app-accent)]" : "text-[var(--app-faint)] hover:text-(--app-muted)"}`}
-                      >
-                        <Diamond size={13} fill={fav(`pine:${s.id}`) ? "currentColor" : "none"} />
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Code2 size={13} className="shrink-0 text-(--app-meta)" aria-hidden="true" />
+                        <button
+                          type="button"
+                          title="Delete script"
+                          aria-label={`Delete ${s.name}`}
+                          onClick={() => deleteScript(s.id)}
+                          className={`${ICON_BTN} opacity-0 hover:text-(--app-down) group-hover:opacity-100 group-focus-within:opacity-100`}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          title={fav(`pine:${s.id}`) ? "Unpin from favorites" : "Pin to favorites"}
+                          aria-label={fav(`pine:${s.id}`) ? `Unpin ${s.name} from favorites` : `Pin ${s.name} to favorites`}
+                          onClick={() => toggleFavorite(`pine:${s.id}`)}
+                          className={`${ICON_BTN} ${fav(`pine:${s.id}`) ? "text-[var(--app-accent)]" : ""}`}
+                        >
+                          <Diamond size={13} fill={fav(`pine:${s.id}`) ? "currentColor" : "none"} />
+                        </button>
+                      </div>
                     </div>
                   ))
                 ) : (
-                  <div className="py-6 text-center text-[12px] text-(--app-muted)">
-                    No scripts in the library. Write one in the Pine editor (right dock → Pine scripts).
+                  <div className="flex min-h-[220px] flex-col items-center justify-center text-center">
+                    <p className="text-[13px] font-medium text-(--app-text)">No scripts in the library</p>
+                    <p className="mt-1 text-[11px] text-(--app-meta)">
+                      Write one in the Pine editor (right dock → Pine scripts).
+                    </p>
                   </div>
                 )}
-              </div>
-            </>
-          ) : (
-            <>
-              {rowsList.length > 0 ? (
-                rowsList.map(({ key, kind, entry, script }) => {
-                  const favKey = kind === "native" ? key : `pine:${script!.id}`;
-                  return (
-                    <div
-                      key={favKey}
-                      className="group flex cursor-pointer items-center gap-2 px-3 py-2 hover:bg-[var(--app-hover)]"
-                      onClick={() => {
-                        if (kind === "native") addNative(key);
-                        else {
-                          runScript(script!);
-                          close();
-                        }
-                      }}
-                    >
-                      <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--app-text)]">
-                        {kind === "native" ? entry!.title : script!.name}
-                      </span>
-                      {kind === "native" ? (
-                        <span className="shrink-0 text-[11px] text-(--app-muted)">{velaIndicatorCategory(key)}</span>
+              </>
+            ) : rowsList.length > 0 ? (
+              rowsList.map(({ key, kind, entry, script }) => {
+                const favKey = kind === "native" ? key : `pine:${script!.id}`;
+                const onChart = kind === "native" && presentTypes.includes(key);
+                return (
+                  <div
+                    key={favKey}
+                    className={`${ROW_CLASS} cursor-pointer`}
+                    onClick={() => {
+                      if (kind === "native") addNative(key);
+                      else {
+                        runScript(script!);
+                        close();
+                      }
+                    }}
+                  >
+                    <span className={ROW_LEAD}>{kind === "native" ? velaIndicatorCategory(key) : "maws"}</span>
+                    <span className="min-w-0 truncate text-[12px] text-(--app-text)">
+                      {kind === "native" ? entry!.title : script!.name}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {onChart ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeNative(key);
+                          }}
+                          className="flex h-6 select-none items-center whitespace-nowrap rounded-[4px] px-1.5 text-[10px] font-medium leading-none text-(--app-down) opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 pointer-events-none hover:bg-(--app-down)/10"
+                        >
+                          Remove from chart
+                        </button>
                       ) : (
-                        <span className="shrink-0 text-[11px] text-(--app-muted)">maws</span>
+                        <span
+                          aria-hidden="true"
+                          className="flex h-6 select-none items-center whitespace-nowrap px-1.5 text-[10px] font-medium leading-none text-(--app-meta) opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                        >
+                          Add to chart
+                        </span>
                       )}
                       <button
                         type="button"
                         title={fav(favKey) ? "Remove from favorites" : "Add to favorites"}
+                        aria-label={fav(favKey) ? "Remove from favorites" : "Add to favorites"}
                         onClick={(e) => {
                           e.stopPropagation();
                           toggleFavorite(favKey);
                         }}
-                        className={`shrink-0 ${fav(favKey) ? "text-[var(--app-accent)]" : "text-[var(--app-faint)] opacity-0 group-hover:opacity-100 hover:text-(--app-muted)"}`}
+                        className={`${ICON_BTN} ${
+                          fav(favKey) ? "text-[var(--app-accent)]" : "opacity-0 hover:text-(--app-text) group-hover:opacity-100 group-focus-within:opacity-100"
+                        }`}
                       >
                         <Diamond size={13} fill={fav(favKey) ? "currentColor" : "none"} />
                       </button>
                     </div>
-                  );
-                })
-              ) : (
-                <div className="px-5 py-6 text-center text-[12px] text-(--app-muted)">
-                  {tab === "Favorites" ? "Nothing pinned yet — click the diamond on an indicator or a script." : "No indicators match."}
-                </div>
-              )}
-            </>
-          )}
+                  </div>
+                );
+              })
+            ) : (
+              <div className="flex min-h-[220px] flex-col items-center justify-center text-center">
+                <Search size={20} className="mb-3 text-(--app-muted)" aria-hidden="true" />
+                <p className="text-[13px] font-medium text-(--app-text)">{emptyTitle}</p>
+                <p className="mt-1 text-[11px] text-(--app-meta)">
+                  {tab === "Favorites"
+                    ? "Click the diamond on an indicator or a script."
+                    : "Try another name."}
+                </p>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </DialogBackdrop>

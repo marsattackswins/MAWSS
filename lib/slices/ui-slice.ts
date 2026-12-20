@@ -17,8 +17,7 @@ export type BottomTab =
   | "orders"
   | "orderHistory"
   | "balanceHistory"
-  | "performance"
-  | "journal";
+  | "performance";
 
 /** List row height preference for the watchlist, positions and orders. */
 export type RowDensity = "comfortable" | "compact";
@@ -422,8 +421,7 @@ export function normalizeUiRehydrate(state: Store): void {
     state.bottomTab !== "orders" &&
     state.bottomTab !== "orderHistory" &&
     state.bottomTab !== "balanceHistory" &&
-    state.bottomTab !== "performance" &&
-    state.bottomTab !== "journal"
+    state.bottomTab !== "performance"
   ) {
     state.bottomTab = "positions";
   }

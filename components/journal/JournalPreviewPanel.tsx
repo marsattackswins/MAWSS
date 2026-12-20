@@ -1,16 +1,22 @@
 "use client";
 
 import { formatSignedUsd } from "@/lib/trading/format";
-import { MAWS_JOURNAL_URL } from "@/lib/maws/journal";
+import {
+  journalAccountIdForProfile,
+  MAWS_JOURNAL_URL,
+} from "@/lib/maws/journal";
+import { useLiveStore } from "@/lib/live/store";
+import { useAppStore } from "@/lib/store";
+import { ProfileConnectMenu } from "@/components/trading/ProfileConnectMenu";
 import { useRouter } from "next/navigation";
-import { Maximize2, RefreshCw } from "lucide-react";
+import { ChevronDown, Maximize2, Plug, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // ── Journal preview ─────────────────────────────────────────────────────────
-// A docked glance at the vendored Trade Journal: headline metrics, today's
-// realized P&L and the latest trades, read from the journal's same-origin API
-// (/journal/api/trades). The expand action opens the journal page itself; the
-// preview refetches on mount when you come back to the chart.
+// A docked glance at the vendored Trade Journal for the connected MAWS profile.
+// Testnet and Live each keep their own journal account, so the pane only loads
+// trades for the active profile. With no profile connected it asks the user to
+// connect one, using the Testnet / Live profile menu.
 
 type PreviewTrade = {
   key: string;
@@ -34,7 +40,7 @@ type PreviewMetrics = {
 
 type PreviewData = { trades: PreviewTrade[]; metrics: PreviewMetrics; todayPnl: number; todayCount: number };
 
-type LoadState = "loading" | "ready" | "error" | "empty";
+type LoadState = "idle" | "loading" | "ready" | "error" | "empty";
 
 const RECENT_COUNT = 6;
 
@@ -141,21 +147,47 @@ function TradeRow({ trade, onOpen }: { trade: PreviewTrade; onOpen: () => void }
   );
 }
 
+/** The profile whose journal is shown: only a confirmed Binance attachment counts. */
+function useJournalProfileId() {
+  const connectedBroker = useAppStore((s) => s.connectedBroker);
+  const profileId = useLiveStore((s) => s.profileId);
+  const phase = useLiveStore((s) => s.phase);
+  const ready = useLiveStore((s) => s.ready);
+  if (connectedBroker !== "binance" || !profileId || phase !== "ready" || !ready) return null;
+  return profileId;
+}
+
 export function JournalPreviewPanel() {
   const router = useRouter();
-  const [state, setState] = useState<LoadState>("loading");
+  const profileId = useJournalProfileId();
+  const [state, setState] = useState<LoadState>("idle");
   const [data, setData] = useState<PreviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    if (!profileId) return;
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
     setRefreshing(true);
     try {
-      const res = await fetch("/journal/api/trades?view=list", { signal: ac.signal });
+      const accountId = journalAccountIdForProfile(profileId);
+      const syncRes = await fetch(`/journal/api/maws?profile=${encodeURIComponent(profileId)}`, {
+        method: "POST",
+        signal: ac.signal,
+      });
+      if (syncRes.status === 401) {
+        setError("The journal is password-protected. Open it once to sign in.");
+        setState("error");
+        return;
+      }
+      if (!syncRes.ok) throw new Error(`HTTP ${syncRes.status}`);
+      const res = await fetch(
+        `/journal/api/trades?view=list&accounts=${encodeURIComponent(accountId)}`,
+        { signal: ac.signal },
+      );
       if (res.status === 401) {
         setError("The journal is password-protected. Open it once to sign in.");
         setState("error");
@@ -174,14 +206,29 @@ export function JournalPreviewPanel() {
     } finally {
       if (!ac.signal.aborted) setRefreshing(false);
     }
-  }, []);
+  }, [profileId]);
 
   useEffect(() => {
+    abortRef.current?.abort();
+    setData(null);
+    setError(null);
+    if (!profileId) {
+      setState("idle");
+      setRefreshing(false);
+      return;
+    }
+    setState("loading");
     void load();
     return () => abortRef.current?.abort();
-  }, [load]);
+  }, [profileId, load]);
 
-  const openFull = useCallback(() => router.push(MAWS_JOURNAL_URL), [router]);
+  const openFull = useCallback(() => {
+    if (!profileId) return;
+    const accountId = journalAccountIdForProfile(profileId);
+    router.push(`${MAWS_JOURNAL_URL}?accounts=${encodeURIComponent(accountId)}`);
+  }, [router, profileId]);
+
+  const envName = profileId === "binance-production" ? "Live" : "Testnet";
 
   return (
     <div className="flex h-full min-h-0 flex-col" style={{ color: "var(--app-text)" }}>
@@ -189,30 +236,75 @@ export function JournalPreviewPanel() {
         className="flex h-8 shrink-0 items-center gap-1 border-b px-2 text-[13px] font-semibold"
         style={{ borderColor: "var(--app-border)" }}
       >
-        <span className="flex-1">Journal</span>
-        <button
-          type="button"
-          className={iconButton}
-          title="Refresh preview"
-          aria-label="Refresh journal preview"
-          onClick={() => void load()}
-          style={{ color: "var(--app-muted)" }}
-        >
-          <RefreshCw size={13} className={refreshing ? "animate-spin" : undefined} />
-        </button>
-        <button
-          type="button"
-          className={iconButton}
-          title="Open full journal"
-          aria-label="Open full journal"
-          onClick={openFull}
-          style={{ color: "var(--app-muted)" }}
-        >
-          <Maximize2 size={13} />
-        </button>
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span>Journal</span>
+          {profileId ? (
+            <span
+              className="rounded-[2px] border px-1 py-[1px] text-[9px] font-semibold uppercase leading-none tracking-[0.06em]"
+              style={{
+                borderColor: "var(--app-border)",
+                color:
+                  profileId === "binance-production"
+                    ? "color-mix(in srgb, var(--app-warn) 72%, var(--app-text))"
+                    : "var(--app-muted)",
+              }}
+            >
+              {envName}
+            </span>
+          ) : null}
+        </span>
+        {profileId ? (
+          <button
+            type="button"
+            className={iconButton}
+            title="Refresh journal"
+            aria-label="Refresh journal preview"
+            onClick={() => void load()}
+            style={{ color: "var(--app-muted)" }}
+          >
+            <RefreshCw size={13} className={refreshing ? "animate-spin" : undefined} />
+          </button>
+        ) : null}
+        {profileId ? (
+          <button
+            type="button"
+            className={iconButton}
+            title="Open full journal"
+            aria-label="Open full journal"
+            onClick={openFull}
+            style={{ color: "var(--app-muted)" }}
+          >
+            <Maximize2 size={13} />
+          </button>
+        ) : null}
       </div>
 
-      {state === "loading" ? (
+      {state === "idle" ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center">
+          <span className="text-[12px] font-medium" style={{ color: "var(--app-text)" }}>
+            Connect an account to view the journal
+          </span>
+          <ProfileConnectMenu
+            menuClassName=""
+            menuStyle={{ top: "calc(100% + 4px)", left: "50%", transform: "translateX(-50%)", width: 240 }}
+            trigger={({ open, toggle }) => (
+              <button
+                type="button"
+                onClick={toggle}
+                aria-haspopup="menu"
+                aria-expanded={open}
+                data-testid="journal-connect-account"
+                className="mt-1 inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] font-medium hover:bg-(--app-hover)"
+                style={{ borderColor: "var(--app-border)", color: "var(--app-text)" }}
+              >
+                <Plug size={12} />
+                Connect account
+                <ChevronDown size={11} />
+              </button>
+            )}
+          />
+        </div>
+      ) : state === "loading" ? (
         <div className="flex flex-col gap-2 px-3 py-3" aria-label="Loading journal preview">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="h-4 animate-pulse rounded" style={{ background: "var(--app-faint)", width: `${88 - i * 14}%` }} />
@@ -224,7 +316,7 @@ export function JournalPreviewPanel() {
             {error ?? "Journal unavailable"}
           </span>
           <span className="text-[11px]" style={{ color: "var(--app-meta)" }}>
-            The journal sidecar may not be running.
+            The journal could not load. Try again.
           </span>
           <div className="mt-1 flex gap-2">
             <button
@@ -251,7 +343,7 @@ export function JournalPreviewPanel() {
             No trades journaled yet
           </span>
           <span className="text-[11px]" style={{ color: "var(--app-meta)" }}>
-            Log your first trade in the full journal.
+            Trades from your Binance {envName} profile will appear here.
           </span>
           <button
             type="button"

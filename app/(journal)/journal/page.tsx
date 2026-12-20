@@ -6,7 +6,7 @@
 const NOW = Date.now();
 
 import Link from "next/link";
-import { Suspense, useState } from "react";
+import { Suspense } from "react";
 import type {
   CalendarMonth,
   DayStats,
@@ -46,7 +46,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@journal/components/ui
 import { Skeleton } from "@journal/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@journal/components/ui/tabs";
 import { HelpHint, Tooltip, TooltipContent, TooltipTrigger } from "@journal/components/ui/tooltip";
-import { postJson, useApi } from "@journal/lib/use-api";
+import { useApi } from "@journal/lib/use-api";
 import type { CalendarPnlPoint } from "@journal/lib/calendar-insights";
 import { cn, fmtDuration, fmtMoney, fmtNumber, fmtPercent } from "@journal/lib/utils";
 
@@ -805,23 +805,13 @@ function Empty({ label }: { label: string }) {
 }
 
 function EmptyState() {
-  const [loadingDemo, setLoadingDemo] = useState(false);
-  const loadDemo = async () => {
-    setLoadingDemo(true);
-    try {
-      await postJson("/api/demo", {});
-      window.location.reload();
-    } catch {
-      setLoadingDemo(false);
-    }
-  };
   return (
     <div>
       <div className="flex flex-col items-center justify-center gap-3 px-4 py-24 text-center">
         <h2 className="text-xl font-semibold">Your journal is empty</h2>
         <p className="max-w-md text-sm text-muted-foreground">
-          Connect a broker for automatic sync, upload a statement from 10+ platforms (including your
-          TradeZella export), or add trades manually.
+          Connect Testnet or Live in MAWS to sync your trades, or upload a statement from 10+
+          platforms (including your TradeZella export), or add trades manually.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-2">
           <Link
@@ -830,17 +820,7 @@ function EmptyState() {
           >
             Import your first trades
           </Link>
-          <button
-            onClick={loadDemo}
-            disabled={loadingDemo}
-            className="rounded-md border px-4 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
-          >
-            {loadingDemo ? "Loading…" : "Load demo data"}
-          </button>
         </div>
-        <p className="text-xs text-muted-foreground">
-          Demo data lands in its own account; delete it anytime under Accounts.
-        </p>
       </div>
     </div>
   );

@@ -30,7 +30,7 @@ const VALID_TABS: BottomTab[] = [
   "orders",
   "orderHistory",
   "balanceHistory",
-  "journal",
+  "performance",
 ];
 
 function resetUi(): void {
@@ -132,12 +132,12 @@ describe("ui-slice (real root store)", () => {
     expect(useAppStore.getState().bottomTab).toBe("orders");
 
     // Different tab while closed → opens with the new tab.
-    s.toggleBottomTab("journal");
+    s.toggleBottomTab("performance");
     expect(useAppStore.getState().bottomOpen).toBe(true);
-    expect(useAppStore.getState().bottomTab).toBe("journal");
+    expect(useAppStore.getState().bottomTab).toBe("performance");
 
     // Same tab while open again → closes.
-    s.toggleBottomTab("journal");
+    s.toggleBottomTab("performance");
     expect(useAppStore.getState().bottomOpen).toBe(false);
     resetUi();
   });
@@ -336,8 +336,8 @@ describe("ui-slice atomicity (counting set harness)", () => {
 
   it("toggleBottomTab (switch path) performs exactly one set()", () => {
     const h = makeHarness({ bottomOpen: true, bottomTab: "orders" });
-    h.slice.toggleBottomTab("journal");
+    h.slice.toggleBottomTab("performance");
     expect(h.calls).toHaveLength(1);
-    expect(h.calls[0]).toEqual({ bottomTab: "journal", bottomOpen: true });
+    expect(h.calls[0]).toEqual({ bottomTab: "performance", bottomOpen: true });
   });
 });

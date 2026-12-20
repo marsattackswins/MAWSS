@@ -30,7 +30,8 @@ test("a Disconnected session issues only allowlisted, unsigned public requests",
   rmSync(GUARD_LOG, { force: true });
 
   await page.goto("/");
-  await expect(page.locator('[data-testid="topbar-disconnected"]')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator("[data-symbol-search-trigger]")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[data-testid="topbar-disconnected"]')).toHaveCount(0);
 
   // Loading the workspace asks the server for the ticker/symbol catalogue.
   await expect

@@ -608,6 +608,27 @@ export function symbolRanking(): SymbolRankingHook | undefined {
     return symbolRankingHook;
 }
 
+// ── Symbol quotes (the picker's price / 24h columns) ───────────────────────────────
+
+/** A last price and 24h percent change for a picker row. */
+export type SymbolQuote = { price: number; changePct: number };
+export type SymbolQuoteHook = (ticker: string) => SymbolQuote | undefined;
+
+let symbolQuoteHook: SymbolQuoteHook | undefined;
+
+/** Register (or replace — ONE hook at a time, last wins) the symbol quote lookup.
+ *  Returns an unregister disposer. */
+export function registerSymbolQuote(hook: SymbolQuoteHook): () => void {
+    symbolQuoteHook = hook;
+    return () => {
+        if (symbolQuoteHook === hook) symbolQuoteHook = undefined;
+    };
+}
+
+export function symbolQuote(): SymbolQuoteHook | undefined {
+    return symbolQuoteHook;
+}
+
 // ── Default scripting engines ──────────────────────────────────────────────────────
 
 /** Makes ONE engine instance for ONE chart — engines hold per-chart sessions (and

@@ -80,6 +80,32 @@ export function normalizeDepthEvent(payload: unknown): DepthBook | null {
   };
 }
 
+/**
+ * Normalize a REST `/fapi/v1/depth` snapshot into the same book shape the
+ * partial depth stream produces. Ordering is by `lastUpdateId`, matching the
+ * stream's final update id `u`.
+ */
+export function normalizeDepthSnapshot(payload: unknown): DepthBook | null {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const record = payload as Record<string, unknown>;
+  const symbol = appSymbolFromBinance(record.symbol ?? record.s);
+  const lastUpdateId = numeric(record.lastUpdateId ?? record.u);
+  const bids = levelList(record.bids ?? record.b);
+  const asks = levelList(record.asks ?? record.a);
+  if (!symbol || lastUpdateId === null || lastUpdateId < 0) return null;
+  if (!bids || !asks || bids.length === 0 || asks.length === 0) return null;
+  bids.sort((a, b) => b.price - a.price);
+  asks.sort((a, b) => a.price - b.price);
+  const eventTimeMs = numeric(record.E ?? record.T);
+  return {
+    symbol,
+    lastUpdateId,
+    eventTimeMs: eventTimeMs !== null ? eventTimeMs : 0,
+    bids,
+    asks,
+  };
+}
+
 /** A crossed book (best bid at or above best ask) is never shown. */
 export function isCrossedBook(book: Pick<DepthBook, "bids" | "asks">): boolean {
   const bestBid = book.bids[0]?.price;

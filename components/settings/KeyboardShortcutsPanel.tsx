@@ -330,9 +330,9 @@ export function KeyboardShortcutsPanel({
             ) : null}
           </div>
 
-          {/* Horizontal padding 20px (px-5) matches the 6px rail + 14px tab padding
-              of the categories strip so row dividers and category labels align. */}
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-2">
+          {/* 12px side inset + 8px row padding = 20px text edge, matching the
+              indicators panel rows; the list also keeps a 12px bottom margin. */}
+          <div className="mb-3 min-h-0 w-0 min-w-full flex-1 space-y-0.5 overflow-y-auto px-3 py-2">
             {visibleGroups.length === 0 ? (
               <div className="flex min-h-[220px] flex-col items-center justify-center text-center">
                 <Search size={20} className="mb-3 text-(--app-muted)" aria-hidden="true" />
@@ -349,20 +349,17 @@ export function KeyboardShortcutsPanel({
                 </button>
               </div>
             ) : (
-              <div>
-                {visibleGroups.map(({ category, defs }, groupIndex) => (
+              <div className="space-y-0.5">
+                {visibleGroups.map(({ category, defs }) => (
                   <section key={category} aria-label={`${category} commands`}>
-                    {defs.map((def, index) => {
+                                              {defs.map((def) => {
                       const chord = shortcuts[def.id];
                       const isRecording = recording === def.id;
                       const hasCustomBinding = !chordsEqual(chord, def.defaultShortcut);
-                      const isFirstCommand = groupIndex === 0 && index === 0;
                       return (
                         <div
                           key={def.id}
-                          className={`group/shortcut grid min-h-[36px] grid-cols-[58px_minmax(0,1fr)_auto] items-center gap-2 transition-colors hover:bg-(--app-hover)/55 sm:grid-cols-[90px_minmax(0,1fr)_auto] ${
-                            isFirstCommand ? "" : "border-t border-(--app-border)/60"
-                          }`}
+                          className="group/shortcut grid min-h-[36px] grid-cols-[58px_minmax(0,1fr)_auto] items-center gap-2 rounded-[6px] px-2 transition-colors hover:bg-(--app-hover)/55 sm:grid-cols-[90px_minmax(0,1fr)_auto]"
                         >
                           <span className="truncate text-[10px] text-(--app-meta) sm:text-[11px]">
                             {category}
@@ -375,8 +372,7 @@ export function KeyboardShortcutsPanel({
                           >
                             <span className="min-w-0 truncate">{def.label}</span>
                           </button>
-                          {/* -mr-1.5 offsets the 6px inner button padding so the trailing icon / "Add shortcut" label aligns with the 20px category edge. */}
-                          <div className="-mr-1.5 flex shrink-0 items-center gap-1">
+                          <div className="flex shrink-0 items-center gap-1">
                             <button
                               type="button"
                               title={

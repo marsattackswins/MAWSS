@@ -143,6 +143,38 @@ export class TapeModel {
     return true;
   }
 
+  /**
+   * Merge REST-backfilled trades into the ring and replay the state.
+   *
+   * The socket only shows trades from its subscribe moment on; a backfill can
+   * arrive before, during or after the first live prints. Replaying the merged
+   * set in time order keeps dedupe, rolling volume and big-print thresholds
+   * exact, and keeps the tape newest-first. Returns false when nothing changed.
+   */
+  ingestBackfill(trades: readonly AggTrade[]): boolean {
+    if (trades.length === 0) return false;
+    const merged = new Map<number, AggTrade>();
+    const collect = (trade: AggTrade) => {
+      if (!Number.isFinite(trade.price) || trade.price <= 0) return;
+      if (!Number.isFinite(trade.qty) || trade.qty <= 0) return;
+      if (!Number.isFinite(trade.timeMs) || trade.timeMs < 0) return;
+      if (!merged.has(trade.id)) merged.set(trade.id, trade);
+    };
+    this.ring.forEachNewestFirst((row) => {
+      collect({ id: row.id, timeMs: row.timeMs, price: row.price, qty: row.qty, side: row.side });
+    });
+    // Nothing new to add: skip the replay and keep the live model untouched.
+    const hasNewTrade = trades.some((trade) => !this.seen.has(trade.id));
+    if (!hasNewTrade) return false;
+    for (const trade of trades) collect(trade);
+    const ordered = [...merged.values()].sort(
+      (a, b) => a.timeMs - b.timeMs || a.id - b.id,
+    );
+    this.clear();
+    for (const trade of ordered) this.ingest(trade);
+    return true;
+  }
+
   /** Current snapshot; `rows` caps how many matching rows the caller paints. */
   snapshot(rows = TAPE_RENDER_ROWS, minimumNotionalUsd = 0): TapeSnapshot {
     pruneWindow(this.oneMinute, this.newestTimeMs);

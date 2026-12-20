@@ -11,6 +11,27 @@ Layout is upstream's `src/` flattened into this folder (`Vela.ts`, `core/`,
 
 Local changes on top of upstream v0.8.1:
 
+- **Hot layers clear only what they painted.** The crosshair, grid backdrop, chrome
+  (axes/chips) and volume layers used to clear their whole plot-sized canvas every
+  frame; a full `clearRect` costs about 0.7 ms per canvas per frame in Firefox, and
+  clears are one of the biggest costs of a drag. Each layer now records the rects it
+  painted and clears only those before the next paint
+  (`renderers/native/chrome/CrosshairRenderer.ts`, `ChromeRenderer.ts`,
+  `renderers/native/backdrop/BackdropRenderer.ts`,
+  `renderers/native/volume/VolumeRenderer.ts`). The volume canvas keeps its full
+  clear while the VPVR profile shares it, because the profile paints above the
+  columns. The volume columns also batch into two fills per frame (one path for up
+  columns, one for down) instead of one fill per direction flip
+  (`renderers/native/volume/paintVolume.ts`), which cut volume draw calls from about
+  a hundred per frame to a handful. The backing store also caps `devicePixelRatio`
+  at 2 (`NativeRenderer.ts` `syncSize`), so very high browser/OS zoom does not
+  multiply the pixel cost.
+
+- **Theme labels drop the upstream "Vela" naming.** The chart-settings dialog's
+  theme select reads `Muted` / `Classic` / `Light` instead of `Vela Muted (Dark)` /
+  `Standard Classic` / `Light` (`renderers/native/chrome/SettingsDialog.ts`), so it
+  matches the shell's theme names.
+
 - **Stochastic x 3 joins the catalog.** A momentum study that overlays three
   stochastic sets — fast 5/3/3, base 14/3/3, slow 21/3/3 — as six %K/%D lines
   over one shared 80/50/20 band, so a fast cross reads against the base and slow
@@ -180,6 +201,8 @@ Local changes on top of upstream v0.8.1:
 - **Chart settings: host tabs before Events.** Added the `'before-events'` host-section placement so the MAWS Trading tab sits ahead of Events and sources (`renderers/native/chrome/SettingsDialog.ts`, `lib/vela-chart-settings.ts`).
 - **Chart settings: two-page book layout.** Flat settings panes are split into a left and a right page, with each section group (title plus all its rows) kept intact on one page and groups distributed in reading order balanced by row count. Style wrappers (`display:contents` groups on the Symbol page) stay atomic inside their section group, and a page with only one section splits its rows in half so it still has two panes. Structured panes keep their TOC tree / instance strip and mobile stays single-page; dialog width stays set to the pill strip (`renderers/native/chrome/SettingsDialog.ts`, `SD_STYLE_REV` 16; `ui/components/dialog/styles.ts`, `DIALOG_STYLE_ID` 13).
 - **Chart settings: unchecked toggles are readable.** Unchecked switches in the dialog were nearly invisible on the dark surface; they now use a muted-foreground outline plus a 6% foreground fill (`renderers/native/chrome/SettingsDialog.ts`, `SD_STYLE_REV` 14).
+- **Chart settings: checked toggles use the light selected fill.** Checked switches in the dialog were accent blue; they now use the same light fill with a dark tick as the indicator settings' white checkboxes (`--vela-selected-bg` / `--vela-selected-fg`), keeping the accent off the checkboxes (`renderers/native/chrome/SettingsDialog.ts`, `SD_STYLE_REV` 30).
+- **Chart settings: dialog opens centered.** The settings dialog used to open top-aligned (`8vh` padding, `data-align="top"`); it now opens centered in its host, the same default center as the command center and indicators panels (`renderers/native/chrome/SettingsDialog.ts`).
 - **Chart settings: footer removed; header Reset icon and conditional Apply.** The bottom bar with "Reset defaults" + "Done" is gone. Reset is now an icon-only button beside the close button in the header, and an Apply button (white block) appears between the search field and Reset only while current settings differ from the open/last-applied snapshot (reverting a change hides Apply again); clicking Apply updates the snapshot while the dialog stays open (`renderers/native/chrome/SettingsDialog.ts`, `SD_STYLE_REV` 13).
 - **Chart settings: explicit "Done" in the footer.** The dialog's footer had only
   "Reset defaults" on the left, leaving the header ✕ as the only dismiss in a

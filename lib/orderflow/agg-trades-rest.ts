@@ -37,12 +37,24 @@ export type AggTradesBackfill = {
 };
 
 export type BackfillOptions = {
-  /** Bar open time (ms); the first trade at or after it is returned. */
-  fromMs: number;
+  /** Bar open time (ms); the first trade at or after it is returned. Not used with `latest`. */
+  fromMs?: number;
   pages?: number;
   limit?: number;
   /** Injection seam for tests; defaults to the global fetch. */
   fetchImpl?: typeof fetch;
+  /**
+   * Independent cooldown bucket. The tape and the delta footer each need their
+   * own backfill for the same symbol, so they must not consume each other's
+   * budget.
+   */
+  budgetKey?: string;
+  /**
+   * Take the newest trades (`limit` of them) instead of walking forward from
+   * `fromMs`. The tape uses this for its first paint: no start cursor, so the
+   * rows are the latest prints and the window never looks out of date.
+   */
+  latest?: boolean;
 };
 
 const nextAllowedAt = new Map<string, number>();
@@ -70,10 +82,11 @@ export async function fetchAggTrades(
   if (!fetchImpl) return { trades: [], complete: false, aborted: true };
   // Panes carry the perpetual display suffix; the REST contract does not.
   const key = appSymbolForStreams(symbol);
+  const cooldownKey = options.budgetKey ?? key;
   const now = nowMs();
-  const allowedAt = nextAllowedAt.get(key) ?? 0;
+  const allowedAt = nextAllowedAt.get(cooldownKey) ?? 0;
   if (now < allowedAt) return { trades: [], complete: false, aborted: true };
-  nextAllowedAt.set(key, now + BACKFILL_COOLDOWN_MS);
+  nextAllowedAt.set(cooldownKey, now + BACKFILL_COOLDOWN_MS);
 
   const limit = Math.min(
     AGG_TRADES_PAGE_LIMIT,
@@ -85,15 +98,15 @@ export async function fetchAggTrades(
   );
   const binanceSymbol = toBinanceSymbol(key);
   const collected: AggTrade[] = [];
-  let cursor = Math.max(0, Math.floor(options.fromMs));
+  let cursor = Math.max(0, Math.floor(options.fromMs ?? 0));
   let complete = false;
 
   for (let page = 0; page < pages; page += 1) {
     const query = new URLSearchParams({
       symbol: binanceSymbol,
       limit: String(limit),
-      startTime: String(cursor),
     });
+    if (!options.latest) query.set("startTime", String(cursor));
     let rows: unknown;
     try {
       const response = await fetchImpl(`/api/binance/aggTrades?${query.toString()}`, {

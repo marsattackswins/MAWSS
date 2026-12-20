@@ -1,6 +1,7 @@
 import { useLiveStore } from "./store";
 
 import type {
+  LiveHistoryDto,
   LiveProfileId,
   LiveStateDto,
   MetaDto,
@@ -101,6 +102,9 @@ export const liveApi = {
   },
   state(): Promise<LiveStateDto> {
     return call("/api/live/state");
+  },
+  history(limit = 200): Promise<LiveHistoryDto> {
+    return call(`/api/live/history?limit=${limit}`);
   },
   submitOrder(input: {
     symbol: string;

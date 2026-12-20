@@ -61,7 +61,7 @@ describe("SSE heartbeat", () => {
     expect((await readEvent(reader)).done).toBe(true);
   });
 
-  test("pings and keeps a valid session open", async () => {
+  test("refreshes health, pings and keeps a valid session open", async () => {
     const response = await GET(request());
     const reader = response.body!.getReader();
     await readEvent(reader);
@@ -69,6 +69,8 @@ describe("SSE heartbeat", () => {
     await readEvent(reader);
 
     jest.advanceTimersByTime(SSE_HEARTBEAT_MS);
+    const health = await readEvent(reader);
+    expect(health.text).toContain("event: health");
     const ping = await readEvent(reader);
     expect(ping.text).toContain("event: ping");
     expect(ping.done).toBe(false);

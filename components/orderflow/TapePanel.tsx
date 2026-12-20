@@ -218,7 +218,7 @@ const TapeRowView = memo(function TapeRowView({
       }}
       data-side={row.side}
       data-big={row.big ? "true" : undefined}
-      className={`relative isolate cursor-pointer overflow-hidden text-[11px] tabular-nums${selected ? " bg-(--app-hover)" : ""}`}
+      className={`of-row-in relative isolate cursor-pointer overflow-hidden text-[11px] tabular-nums${selected ? " bg-(--app-hover)" : ""}`}
     >
       <RowOverlay tint={SIDE_TINT[row.side]} />
       <div className={`relative z-10 ${TAPE_GRID} py-[2px]`}>
@@ -311,7 +311,7 @@ const LiquidationRowView = memo(function LiquidationRowView({
         }
       }}
       data-liquidation-side={row.side}
-      className={`relative isolate cursor-pointer overflow-hidden text-[11px] tabular-nums${selected ? " bg-(--app-hover)" : ""}`}
+      className={`of-row-in relative isolate cursor-pointer overflow-hidden text-[11px] tabular-nums${selected ? " bg-(--app-hover)" : ""}`}
     >
       <RowOverlay tint={LIQUIDATION_TINT[row.side]} />
       <div className={`relative z-10 ${LIQUIDATION_GRID} py-[2px]`}>
@@ -415,17 +415,27 @@ export function TapePanel() {
         </span>
       </div>
 
-      {view === "dom" ? (
-        <div className="min-h-0 flex-1 border-t border-(--app-border)" data-testid="dom-view">
-          <DomLadderView toolbarTarget={controlsHost} />
-        </div>
-      ) : (
+      {/* The ladder stays mounted while the Order Flow panel is open, so its
+          depth stream and model are already live when DOM is selected. */}
       <div
+        key="dom"
+        className={`min-h-0 flex-1 border-t border-(--app-border)${view === "dom" ? " of-view-in" : ""}`}
+        style={{ display: view === "dom" ? undefined : "none" }}
+        data-testid="dom-view"
+      >
+        <DomLadderView
+          toolbarTarget={view === "dom" ? controlsHost : null}
+          active={view === "dom"}
+        />
+      </div>
+      {view === "dom" ? null : (
+      <div
+        key={view}
         data-testid={view === "tape" ? "tape-rows" : "liquidation-rows"}
         id="orderflow-view-content"
         role="log"
         aria-label={`${view === "tape" ? "Tape" : "Liquidations"} for ${symbol || "the active chart"}`}
-        className="min-h-0 flex-1 overflow-auto"
+        className="of-view-in min-h-0 flex-1 overflow-auto"
         onMouseEnter={() => setHoverPaused(true)}
         onMouseLeave={() => {
           setHoverPaused(false);
@@ -489,9 +499,7 @@ export function TapePanel() {
             {!symbol ? (
               <PanelEmpty text="Open a chart to see liquidations." hint="The view follows the active chart's symbol." />
             ) : liquidations.snapshot.rows.length === 0 ? (
-              liquidations.status === "connecting" ? (
-                <PanelWaiting label="Connecting to liquidations" rows={8} className="px-2 py-2" />
-              ) : liquidations.snapshot.size > 0 && minimumNotionalUsd > 0 ? (
+              liquidations.snapshot.size > 0 && minimumNotionalUsd > 0 ? (
                 <PanelEmpty
                   text="No liquidations match this size."
                   hint="Choose a lower minimum size to see more reported events."

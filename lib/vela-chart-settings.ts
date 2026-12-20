@@ -525,8 +525,8 @@ export function mawsHostSections(): MawsHostSection[] {
           label: "Color theme",
           options: [
             ["black", "True Black"],
-            ["dark", "Vela Muted (Dark)"],
-            ["classic", "Standard Classic"],
+            ["dark", "Muted"],
+            ["classic", "Classic"],
             ["light", "White"],
             ["gruvbox", "Gruvbox"],
           ] as const,

@@ -16,8 +16,8 @@ test("the chart opens with no login in dev-convenience mode", async ({ page }) =
 
   // No redirect to /login: the chart shell renders anonymously.
   await expect(page).toHaveURL(/localhost:3000\/$/);
-  await expect(page.locator('[data-testid="topbar-disconnected"]')).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator('[data-testid="topbar-disconnected"]')).toHaveText("Disconnected");
+  await expect(page.locator("[data-symbol-search-trigger]")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[data-testid="topbar-disconnected"]')).toHaveCount(0);
 });
 
 test("public data proxies answer without a session in dev-convenience mode", async ({ request }) => {

@@ -193,6 +193,14 @@ function migrate(sqlite: Database.Database) {
     bar_count = json_array_length(bars_json),
     first_time = json_extract(bars_json, '$[0].time'),
     last_time = json_extract(bars_json, '$[#-1].time') WHERE bar_count = 0`);
+  // The mock/demo source is gone; drop any demo account older installs left behind.
+  sqlite.exec(
+    "DELETE FROM trades WHERE account_id IN (SELECT id FROM accounts WHERE broker = 'demo')",
+  );
+  sqlite.exec(
+    "DELETE FROM executions WHERE account_id IN (SELECT id FROM accounts WHERE broker = 'demo')",
+  );
+  sqlite.exec("DELETE FROM accounts WHERE broker = 'demo'");
 }
 
 const SETUP_DEADLINE_MS = 15_000;

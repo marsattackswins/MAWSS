@@ -86,8 +86,10 @@ const PUBLIC_PATHS = new Set([
   "/journal",
   "/api/binance/ticker",
   "/api/binance/klines",
-  // Public aggregate-trade reads behind the order-flow tape/delta backfill.
+  // Public aggregate-trade reads behind the order-flow tape/delta backfill,
+  // and one order-book snapshot behind the DOM ladder's first paint.
   "/api/binance/aggTrades",
+  "/api/binance/depth",
   "/api/binance/symbols",
   "/api/logo",
   "/api/news/finnhub",

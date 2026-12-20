@@ -5,9 +5,9 @@
  *
  * Combines Binance's routed partial book depth (`<symbol>@depth20@100ms`) with
  * live aggregate trades (`<symbol>@aggTrade`) for the active pane's symbol:
- * BIDS | PRICE | ASKS. Bids sit left of the price and asks right of it, both
- * with depth bars. Traded volume shows as a compact buy/sell bar behind the
- * price, so the row stays simple while the hover card keeps the full details.
+ * BID SIZE | PRICE | ASK SIZE. Bids sit left of the price and asks right of it,
+ * both with depth bars. A SPREAD row divides the two sides and shows the spread
+ * in price and percent terms. The hover card keeps the full trade details.
  *
  * Centring: the panel renders a fixed slice of the price grid with the spread
  * (best bid) always in the same row of that slice. There is no scroll offset to
@@ -18,7 +18,7 @@
  * Display only: keeps no local execution book and never writes to a socket.
  * Closing the dock unmounts the panel and closes both subscriptions.
  */
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Crosshair } from "lucide-react";
 import {
@@ -32,6 +32,7 @@ import { toBinanceSymbol } from "@/lib/market/binance-intervals";
 import { getSymbol } from "@/lib/maws/universe";
 import { appSymbolForStreams, normalizeAggTradeEvent } from "@/lib/orderflow/agg-trade";
 import { normalizeDepthEvent } from "@/lib/orderflow/depth";
+import { fetchDepthSnapshot } from "@/lib/orderflow/depth-rest";
 import {
   DEFAULT_DEPTH_LEVELS,
   DEFAULT_DEPTH_SPEED,
@@ -51,13 +52,17 @@ import {
   formatDomPrice,
   formatDomSignedSize,
   formatDomSize,
+  formatSpreadPct,
   formatVolumeTotal,
 } from "@/lib/orderflow/format";
 import { createFrameBatcher } from "@/lib/orderflow/frame-batch";
+import { useIsomorphicLayoutEffect } from "@/lib/orderflow/use-isomorphic-layout";
+import { cacheDepthBook, peekDepthBook } from "@/lib/orderflow/warm-cache";
 import { aggTradeStreamName, orderflowStreams } from "@/lib/orderflow/streams";
 import { useAppStore } from "@/lib/store";
 
 const ROW_HEIGHT_PX = 19;
+const SPREAD_ROW_HEIGHT_PX = 22;
 /**
  * The depth stream pushes the book every 100 ms and trades arrive in bursts.
  * Painting more often than this only rebuilds the same ladder, so a paint is
@@ -81,7 +86,7 @@ const SIZE_FILTERS = [
 ] as const;
 
 const GRID_COLS =
-  "grid grid-cols-[minmax(72px,1fr)_minmax(88px,1.3fr)_minmax(72px,1fr)]";
+  "grid grid-cols-[minmax(64px,1fr)_minmax(84px,1.4fr)_minmax(64px,1fr)]";
 
 /** Width of one bar, as a share of its column. Zero values paint nothing. */
 function barPct(value: number, maxValue: number): number {
@@ -93,10 +98,8 @@ function barPct(value: number, maxValue: number): number {
 
 /** Ready-made bar colours: a repaint never re-parses a tint. */
 const BAR_COLOR = {
-  bid: "color-mix(in srgb, var(--app-up) 22%, transparent)",
-  ask: "color-mix(in srgb, var(--app-down) 22%, transparent)",
-  tradeUp: "color-mix(in srgb, var(--app-up) 28%, transparent)",
-  tradeDown: "color-mix(in srgb, var(--app-down) 28%, transparent)",
+  bid: "color-mix(in srgb, var(--app-up) 30%, transparent)",
+  ask: "color-mix(in srgb, var(--app-down) 32%, transparent)",
 } as const;
 
 /**
@@ -117,7 +120,7 @@ function DepthBar({
     <span
       aria-hidden="true"
       data-depth-bar={align}
-      className="pointer-events-none absolute inset-y-[2px]"
+      className="of-bar pointer-events-none absolute inset-y-0"
       style={{
         width: `${widthPct}%`,
         minWidth: MIN_BAR_PX,
@@ -128,16 +131,64 @@ function DepthBar({
   );
 }
 
+/**
+ * Divider row between best ask and best bid: SPREAD | value | percent.
+ * The spread is always best ask − best bid from the live book; "—" when the
+ * book does not have both sides yet.
+ */
+function SpreadRow({
+  bestBid,
+  bestAsk,
+  decimals,
+}: {
+  bestBid: number | null;
+  bestAsk: number | null;
+  decimals: number;
+}) {
+  const hasBoth = bestBid != null && bestAsk != null;
+  const spread = hasBoth ? bestAsk - bestBid : null;
+  const mid = hasBoth ? (bestAsk + bestBid) / 2 : null;
+  return (
+    <div
+      data-testid="dom-spread-row"
+      data-spread={spread ?? undefined}
+      data-mid={mid ?? undefined}
+      className={`${GRID_COLS} relative h-[22px] shrink-0 items-center text-[11px] leading-[22px] tabular-nums`}
+      style={{
+        background: "color-mix(in srgb, var(--app-text) 5%, var(--app-panel))",
+        borderTop: "1px solid var(--app-border)",
+        borderBottom: "1px solid var(--app-border)",
+      }}
+    >
+      <span className="truncate px-2 text-right text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)">
+        Spread
+      </span>
+      <span
+        className="truncate px-1 text-center font-semibold"
+        style={{ color: "var(--app-warn)" }}
+        title="Best ask minus best bid"
+      >
+        {spread != null ? formatDomPrice(spread, decimals) : "—"}
+      </span>
+      <span
+        className="truncate px-2 text-left text-[10px] text-(--app-muted)"
+        data-testid="dom-spread-pct"
+        title="Spread as a percent of mid price: (best ask − best bid) ÷ mid × 100"
+      >
+        {formatSpreadPct(spread, mid)}
+      </span>
+    </div>
+  );
+}
+
 function DomRowView({
   row,
   decimals,
   unit,
   minNotionalUsd,
   maxBookValue,
-  maxRowVolume,
   lastPrice,
   step,
-  showSpreadLine,
   linkedPrice,
   paneId,
   symbol,
@@ -147,10 +198,8 @@ function DomRowView({
   unit: DomSizeUnit;
   minNotionalUsd: number;
   maxBookValue: number;
-  maxRowVolume: number;
   lastPrice: number | null;
   step: number;
-  showSpreadLine: boolean;
   linkedPrice: number | null;
   paneId: string;
   symbol: string;
@@ -202,16 +251,9 @@ function DomRowView({
   };
   const bidVal = unit === "usd" ? row.bidUsd : row.bidQty;
   const askVal = unit === "usd" ? row.askUsd : row.askQty;
-  const soldVal = unit === "usd" ? row.soldUsd : row.soldQty;
-  const boughtVal = unit === "usd" ? row.boughtUsd : row.boughtQty;
-  const volVal = unit === "usd" ? row.volumeUsd : row.volumeQty;
 
   const showBid = row.bidQty > 0 && row.bidUsd >= minNotionalUsd;
   const showAsk = row.askQty > 0 && row.askUsd >= minNotionalUsd;
-
-  const volPct = barPct(volVal, maxRowVolume);
-  const soldShare = volVal > 0 ? (soldVal / volVal) * 100 : 0;
-  const boughtShare = volVal > 0 ? (boughtVal / volVal) * 100 : 0;
 
   const bidPct = showBid ? barPct(bidVal, maxBookValue) : 0;
   const askPct = showAsk ? barPct(askVal, maxBookValue) : 0;
@@ -243,12 +285,10 @@ function DomRowView({
           selectPrice();
         }
       }}
-      className={`${GRID_COLS} relative h-[19px] shrink-0 cursor-pointer items-center text-[11px] leading-[19px] tabular-nums hover:bg-(--app-hover)${isLinkedPrice || selected ? " bg-(--app-hover)" : ""}`}
-      style={
-        showSpreadLine && row.isBestBid
-          ? { borderTop: "1px solid color-mix(in srgb, var(--app-text) 72%, var(--app-border))" }
-          : undefined
-      }
+      className={`of-row-in ${GRID_COLS} relative h-[19px] shrink-0 cursor-pointer items-center text-[11px] leading-[19px] tabular-nums hover:bg-(--app-hover)${isLinkedPrice || selected ? " bg-(--app-hover)" : ""}`}
+      style={{
+        borderBottom: "1px solid color-mix(in srgb, var(--app-border) 55%, transparent)",
+      }}
       data-testid={isAskRow ? "dom-ask-row" : isBidRow ? "dom-bid-row" : undefined}
       data-side={isAskRow ? "ask" : isBidRow ? "bid" : row.side}
       data-price={row.price}
@@ -258,69 +298,40 @@ function DomRowView({
       aria-current={isLinkedPrice ? "true" : undefined}
       data-cumulative={isAskRow ? row.askCumulative : isBidRow ? row.bidCumulative : undefined}
     >
-      {/* BIDS — resting bid liquidity, bar grows from the price side. */}
-      <div className="relative flex h-full items-center justify-end overflow-hidden px-1">
+      {/* BID SIZE — resting bid liquidity, bar grows left from the price column. */}
+      <div className="relative flex h-full items-center justify-end overflow-hidden px-2">
         <DepthBar widthPct={bidPct} align="right" color={BAR_COLOR.bid} />
         {showBid ? (
-          <span
-            className={`relative z-[1] truncate ${
-              bidVal >= maxBookValue * 0.4
-                ? "font-semibold text-(--app-text)"
-                : "text-(--app-text) opacity-90"
-            }`}
-          >
+          <span className="relative z-[1] truncate font-semibold" style={{ color: "var(--app-up)" }}>
             {formatDomSize(bidVal, unit)}
           </span>
-        ) : null}
+        ) : (
+          <span className="relative z-[1] text-(--app-muted) opacity-50">–</span>
+        )}
       </div>
 
-      {/* PRICE — the axis of the ladder, with a compact buy/sell volume bar behind it. */}
+      {/* PRICE — centred axis of the ladder, coloured by side. */}
       <div
         className={`relative flex h-full items-center justify-center overflow-hidden px-1 ${
-          row.isBestBid || row.isBestAsk ? "font-semibold" : ""
+          row.isBestBid || row.isBestAsk ? "font-semibold" : "font-medium"
         }`}
-        style={{
-          color: priceColor,
-          background: row.isBestBid
-            ? "color-mix(in srgb, var(--app-up) 12%, transparent)"
-            : isLastPrice
-              ? "color-mix(in srgb, var(--app-accent) 10%, transparent)"
-            : undefined,
-        }}
+        style={{ color: priceColor }}
       >
-        {volPct > 0 ? (
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-[3px] left-1/2 flex -translate-x-1/2 overflow-hidden rounded-[1px]"
-            style={{ width: `${volPct}%`, minWidth: MIN_BAR_PX }}
-          >
-            {soldShare > 0 ? (
-              <span className="h-full" style={{ width: `${soldShare}%`, background: BAR_COLOR.tradeDown }} />
-            ) : null}
-            {boughtShare > 0 ? (
-              <span className="h-full" style={{ width: `${boughtShare}%`, background: BAR_COLOR.tradeUp }} />
-            ) : null}
-          </span>
-        ) : null}
         <span className={`relative z-[1] truncate ${row.isPoc ? "font-semibold" : ""}`}>
           {formatDomPrice(row.price, decimals)}
         </span>
       </div>
 
-      {/* ASKS — resting ask liquidity, bar grows from the price side. */}
-      <div className="relative flex h-full items-center justify-start overflow-hidden px-1">
+      {/* ASK SIZE — resting ask liquidity, bar grows right from the price column. */}
+      <div className="relative flex h-full items-center justify-start overflow-hidden px-2">
         <DepthBar widthPct={askPct} align="left" color={BAR_COLOR.ask} />
         {showAsk ? (
-          <span
-            className={`relative z-[1] truncate ${
-              askVal >= maxBookValue * 0.4
-                ? "font-semibold text-(--app-text)"
-                : "text-(--app-text) opacity-90"
-            }`}
-          >
+          <span className="relative z-[1] truncate font-semibold" style={{ color: "var(--app-down)" }}>
             {formatDomSize(askVal, unit)}
           </span>
-        ) : null}
+        ) : (
+          <span className="relative z-[1] text-(--app-muted) opacity-50">–</span>
+        )}
       </div>
     </div>
   );
@@ -366,10 +377,13 @@ function Ladder({
     return () => observer.disconnect();
   }, []);
 
-  const { depth, step, rows, maxBookValue, maxRowVolume } = snapshot;
+  const { depth, step, rows, maxBookValue } = snapshot;
   const levels = depth.asks.length + depth.bids.length;
 
-  const measuredRowCount = viewportHeight > 0 ? Math.floor(viewportHeight / ROW_HEIGHT_PX) : 31;
+  const measuredRowCount =
+    viewportHeight > 0
+      ? Math.floor((viewportHeight - SPREAD_ROW_HEIGHT_PX) / ROW_HEIGHT_PX)
+      : 30;
   // Use an even slice so the center marker can sit on the boundary between the
   // best bid row and the first ask row, rather than cutting through a row.
   const visibleRowCount = Math.max(10, measuredRowCount % 2 === 0 ? measuredRowCount : measuredRowCount - 1);
@@ -378,7 +392,10 @@ function Ladder({
   const maxStart = Math.max(0, total - visibleRowCount);
   const centeredStart = Math.max(0, Math.min(maxStart, snapshot.spreadRowIndex - (half - 1)));
   const start = Math.max(0, Math.min(maxStart, centeredStart + rowOffset));
-  const visible = rows.slice(start, start + Math.min(visibleRowCount, total));
+  const end = start + Math.min(visibleRowCount, total);
+  const visible = rows.slice(start, end);
+  const spreadIndex = snapshot.spreadRowIndex;
+  const showSpreadRow = start < spreadIndex && end > spreadIndex;
   const offCenter = !autoCenter || start !== centeredStart;
 
   if (levels === 0 || rows.length === 0) {
@@ -395,28 +412,25 @@ function Ladder({
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="dom-ladder">
-      {/* Three-column header: resting bids, price (traded volume bar), resting asks. */}
+      {/* Three-column header: resting bids, price, resting asks. */}
       <div
-        className={`${GRID_COLS} shrink-0 text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)`}
-        style={{ background: "var(--app-panel)" }}
+        className={`${GRID_COLS} shrink-0 border-b text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)`}
+        style={{ background: "var(--app-panel)", borderColor: "var(--app-border)" }}
       >
         <span
-          className="truncate px-1 py-[3px] text-right"
-          title={`Resting bids${unitSuffix}`}
+          className="truncate px-2 py-[4px] text-center"
+          title={`Bid size${unitSuffix}`}
         >
-          Bids {unitLabel}
+          Bid size {unitLabel}
         </span>
-        <span
-          className="truncate px-1 py-[3px] text-center"
-          title="Traded volume at this price (bar shows sells and buys)"
-        >
+        <span className="truncate px-1 py-[4px] text-center" title="Price">
           Price
         </span>
         <span
-          className="truncate px-1 py-[3px] text-left"
-          title={`Resting asks${unitSuffix}`}
+          className="truncate px-2 py-[4px] text-center"
+          title={`Ask size${unitSuffix}`}
         >
-          Asks {unitLabel}
+          Ask size {unitLabel}
         </span>
       </div>
 
@@ -445,37 +459,26 @@ function Ladder({
             }
           }}
         >
-          {visible.map((row) => (
-            <DomRowView
-              key={row.price}
-              row={row}
-              decimals={decimals}
-              unit={unit}
-              minNotionalUsd={minNotionalUsd}
-              maxBookValue={maxBookValue}
-              maxRowVolume={maxRowVolume}
-              lastPrice={snapshot.lastPrice}
-              step={step}
-              showSpreadLine={!autoCenter}
-              linkedPrice={linkedPrice}
-              paneId={paneId}
-              symbol={symbol}
-            />
+          {visible.map((row, index) => (
+            <Fragment key={row.price}>
+              {showSpreadRow && start + index === spreadIndex ? (
+                <SpreadRow bestBid={depth.bestBid} bestAsk={depth.bestAsk} decimals={decimals} />
+              ) : null}
+              <DomRowView
+                row={row}
+                decimals={decimals}
+                unit={unit}
+                minNotionalUsd={minNotionalUsd}
+                maxBookValue={maxBookValue}
+                lastPrice={snapshot.lastPrice}
+                step={step}
+                linkedPrice={linkedPrice}
+                paneId={paneId}
+                symbol={symbol}
+              />
+            </Fragment>
           ))}
         </div>
-
-        {autoCenter ? (
-          <span
-            data-testid="dom-center-line"
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 z-20 h-px"
-            style={{
-              top: "50%",
-              transform: "translateY(-50%)",
-              background: "color-mix(in srgb, var(--app-text) 72%, var(--app-border))",
-            }}
-          />
-        ) : null}
 
         {offCenter ? (
           <button
@@ -603,8 +606,11 @@ function DomToolbar({
  */
 export const DomLadderView = memo(function DomLadderView({
   toolbarTarget = null,
+  active = true,
 }: {
   toolbarTarget?: HTMLElement | null;
+  /** False while the DOM tab is hidden: keep ingesting, skip repaints. */
+  active?: boolean;
 }) {
   const paneId = useAppStore((s) => s.activePaneId);
   const symbol = useAppStore((s) => s.panes.find((p) => p.id === s.activePaneId)?.symbol ?? "");
@@ -625,13 +631,15 @@ export const DomLadderView = memo(function DomLadderView({
   const requestedStepRef = useRef<number | null>(null);
   const unitRef = useRef<DomSizeUnit>("usd");
   const hoverPausedRef = useRef(false);
+  const activeRef = useRef(active);
   requestedStepRef.current = requestedStep;
   unitRef.current = unit;
   hoverPausedRef.current = hoverPaused;
+  activeRef.current = active;
 
   const baseAsset = symbol ? getSymbol(symbol).base : "";
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     setRequestedStep(null);
     setSnapshot(null);
     setAutoCenter(true);
@@ -643,23 +651,33 @@ export const DomLadderView = memo(function DomLadderView({
       return;
     }
 
+    const contract = appSymbolForStreams(symbol);
     const model = new DomLadderModel();
     modelRef.current = model;
-    const contract = appSymbolForStreams(symbol);
+    // Paint the last known book on the first frame; the live stream replaces it.
+    const cachedBook = peekDepthBook(contract);
+    if (cachedBook) model.ingestDepth(cachedBook, DEFAULT_DEPTH_LEVELS);
     const depthStream = partialDepthStreamName(contract);
     const tradeStream = aggTradeStreamName(toBinanceSymbol(contract));
     setStatus(depthStreams.getStatus(depthStream));
 
     const batcher = createFrameBatcher(() => {
-      if (modelRef.current !== model || hoverPausedRef.current) return;
+      if (modelRef.current !== model || hoverPausedRef.current || !activeRef.current) return;
       setSnapshot(model.snapshot(requestedStepRef.current, unitRef.current));
     }, PAINT_INTERVAL_MS);
+
+    let disposed = false;
+    if (cachedBook) {
+      const seeded = model.snapshot(requestedStepRef.current, unitRef.current);
+      if (seeded) setSnapshot(seeded);
+    }
 
     const offDepth = depthStreams.subscribe(depthStream, (frame) => {
       const book = normalizeDepthEvent(frame.data);
       if (!book) return;
       const result = model.ingestDepth(book, DEFAULT_DEPTH_LEVELS);
       if (result === "out-of-order") return;
+      cacheDepthBook(contract, book);
       batcher();
     });
 
@@ -670,12 +688,26 @@ export const DomLadderView = memo(function DomLadderView({
       batcher();
     });
 
+    // No cached book yet: fetch one snapshot while the depth socket handshakes;
+    // the first live frame replaces it (newer update id).
+    if (!cachedBook) {
+      void fetchDepthSnapshot(contract).then((book) => {
+        if (disposed || modelRef.current !== model || !book) return;
+        const result = model.ingestDepth(book, DEFAULT_DEPTH_LEVELS);
+        if (result === "out-of-order") return;
+        cacheDepthBook(contract, book);
+        setStatus(depthStreams.getStatus(depthStream));
+        batcher();
+      });
+    }
+
     const statusTimer = window.setInterval(() => {
       setStatus(depthStreams.getStatus(depthStream));
     }, 1_000);
     setStatus(depthStreams.getStatus(depthStream));
 
     return () => {
+      disposed = true;
       offDepth();
       offTrades();
       batcher.cancel();
@@ -689,6 +721,15 @@ export const DomLadderView = memo(function DomLadderView({
     if (!model) return;
     setSnapshot(model.snapshot(requestedStep, unit));
   }, [requestedStep, unit]);
+
+  // The tab just became visible: paint the model's newest snapshot at once.
+  useEffect(() => {
+    if (!active) return;
+    const model = modelRef.current;
+    if (!model) return;
+    const snap = model.snapshot(requestedStepRef.current, unitRef.current);
+    if (snap) setSnapshot(snap);
+  }, [active]);
 
   const autoStep = snapshot?.autoStep ?? null;
   const stepOptions = useMemo(

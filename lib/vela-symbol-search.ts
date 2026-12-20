@@ -19,9 +19,11 @@
  */
 import {
   registerSymbolFavorite,
+  registerSymbolQuote,
   registerSymbolRanking,
   type SymbolDescriptor,
 } from "@/lib/charting";
+import { mawsFeed } from "@/lib/maws/feed";
 import { useAppStore } from "@/lib/store";
 import { fromVelaTicker, toVelaTicker } from "@/lib/vela-feed-adapter";
 
@@ -81,8 +83,15 @@ export function registerMawsSymbolSearch(): () => void {
       else state.addToWatchlist(symbol);
     },
   });
+  const offQuote = registerSymbolQuote((ticker) => {
+    const q = mawsFeed.getQuote(fromVelaTicker(ticker));
+    return q && Number.isFinite(q.last) && q.last > 0
+      ? { price: q.last, changePct: Number.isFinite(q.changePct) ? q.changePct : 0 }
+      : undefined;
+  });
   return () => {
     offRanking();
     offFavorite();
+    offQuote();
   };
 }

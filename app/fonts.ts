@@ -1,4 +1,6 @@
-import { Inconsolata, JetBrains_Mono, Roboto_Mono, Ubuntu } from "next/font/google";
+// Self-hosted from @fontsource: `next/font/google` downloads the CSS + woff2 from
+// fonts.googleapis.com at compile time, which fails (and warns on every compile) on
+// machines that cannot reach Google.
 import localFont from "next/font/local";
 import {
   APP_FONT_LEGACY_ALIASES,
@@ -7,53 +9,52 @@ import {
 } from "@/lib/app-fonts";
 import { MAWS_WORKSPACE_KEY } from "@/lib/maws/brand";
 
-const jetBrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+const jetBrainsMono = localFont({
+  src: [
+    { path: "../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-600-normal.woff2", weight: "600", style: "normal" },
+    { path: "../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-700-normal.woff2", weight: "700", style: "normal" },
+  ],
   variable: "--font-jetbrains-mono",
   display: "swap",
 });
-const robotoMono = Roboto_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+const robotoMono = localFont({
+  src: [
+    { path: "../node_modules/@fontsource/roboto-mono/files/roboto-mono-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "../node_modules/@fontsource/roboto-mono/files/roboto-mono-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "../node_modules/@fontsource/roboto-mono/files/roboto-mono-latin-600-normal.woff2", weight: "600", style: "normal" },
+    { path: "../node_modules/@fontsource/roboto-mono/files/roboto-mono-latin-700-normal.woff2", weight: "700", style: "normal" },
+  ],
   variable: "--font-roboto-mono",
   display: "swap",
 });
-const inconsolata = Inconsolata({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+const inconsolata = localFont({
+  src: [
+    { path: "../node_modules/@fontsource/inconsolata/files/inconsolata-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "../node_modules/@fontsource/inconsolata/files/inconsolata-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "../node_modules/@fontsource/inconsolata/files/inconsolata-latin-600-normal.woff2", weight: "600", style: "normal" },
+    { path: "../node_modules/@fontsource/inconsolata/files/inconsolata-latin-700-normal.woff2", weight: "700", style: "normal" },
+  ],
   variable: "--font-inconsolata",
   display: "swap",
 });
 const iosevka = localFont({
   src: [
-    {
-      path: "../node_modules/@fontsource/iosevka/files/iosevka-latin-400-normal.woff2",
-      weight: "400",
-      style: "normal",
-    },
-    {
-      path: "../node_modules/@fontsource/iosevka/files/iosevka-latin-500-normal.woff2",
-      weight: "500",
-      style: "normal",
-    },
-    {
-      path: "../node_modules/@fontsource/iosevka/files/iosevka-latin-600-normal.woff2",
-      weight: "600",
-      style: "normal",
-    },
-    {
-      path: "../node_modules/@fontsource/iosevka/files/iosevka-latin-700-normal.woff2",
-      weight: "700",
-      style: "normal",
-    },
+    { path: "../node_modules/@fontsource/iosevka/files/iosevka-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "../node_modules/@fontsource/iosevka/files/iosevka-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "../node_modules/@fontsource/iosevka/files/iosevka-latin-600-normal.woff2", weight: "600", style: "normal" },
+    { path: "../node_modules/@fontsource/iosevka/files/iosevka-latin-700-normal.woff2", weight: "700", style: "normal" },
   ],
   variable: "--font-iosevka",
   display: "swap",
 });
-const ubuntu = Ubuntu({
-  subsets: ["latin"],
-  weight: ["400", "500", "700"],
+const ubuntu = localFont({
+  src: [
+    { path: "../node_modules/@fontsource/ubuntu/files/ubuntu-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "../node_modules/@fontsource/ubuntu/files/ubuntu-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "../node_modules/@fontsource/ubuntu/files/ubuntu-latin-700-normal.woff2", weight: "700", style: "normal" },
+  ],
   variable: "--font-ubuntu",
   display: "swap",
 });

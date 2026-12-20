@@ -23,7 +23,7 @@ describe("shell bottom-area layout", () => {
     expect(topBar).not.toContain("LiveStatusIndicator");
     expect(bottomPanel).toContain("LiveStatusIndicator");
     expect(bottomPanel).toContain("profilePhaseLabel");
-    expect(bottomPanel).toContain('marker="stream"');
+    expect(bottomPanel).toContain('data-status="account"');
     expect(bottomPanel).toContain("Kill switch");
   });
 
@@ -31,6 +31,29 @@ describe("shell bottom-area layout", () => {
     expect(bottomPanel.match(/aria-label=\"Current date and time\"/g)).toHaveLength(1);
     expect(appShell).not.toContain("StatusClock");
     expect(topBar).not.toContain("StatusClock");
+  });
+
+  test("bottom account control keeps its details in the menu", () => {
+    expect(bottomPanel).toContain('data-status="account"');
+    expect(bottomPanel).not.toContain(">CONN<");
+    expect(bottomPanel).not.toContain(">ORD<");
+    expect(bottomPanel).not.toContain(">LIVE<");
+    expect(bottomPanel).toContain('label="Connection"');
+    expect(bottomPanel).toContain('label="Orders"');
+    expect(bottomPanel).toContain('label="Stream"');
+    expect(bottomPanel).not.toContain('label="Open orders"');
+    expect(bottomPanel).not.toContain('label="Positions"');
+    expect(bottomPanel).not.toContain('title="Book"');
+    expect(bottomPanel).toContain('label="Ping"');
+    expect(bottomPanel).toContain("clock.rttMs");
+    expect(bottomPanel).toContain('label="Clock offset"');
+    expect(bottomPanel).toContain("clock.offsetMs");
+    expect(bottomPanel).not.toContain("Reconciliation");
+    expect(bottomPanel).toContain("Connect to a broker");
+    expect(bottomPanel).toContain("Switch account");
+    expect(bottomPanel).toContain("Admin console");
+    expect(bottomPanel).toContain('router.push("/admin")');
+    expect(bottomPanel).toContain("Log out");
   });
 
   test("keeps the chart-level timezone selector", () => {
@@ -51,11 +74,10 @@ describe("shell bottom-area layout", () => {
 });
 
 describe("topbar disconnected trading state", () => {
-  test("BuySellStrip renders a Disconnected label (data-testid) when disconnected=true", () => {
-    // This is a structural assertion — the `data-testid="topbar-disconnected"` label
-    // must be present in the JSX so the E2E test can locate it.
-    expect(topBar).toContain('data-testid="topbar-disconnected"');
-    expect(topBar).toContain("Disconnected");
+  test("the topbar has no Disconnected control", () => {
+    // Profiles connect from the journal pane, not from the topbar.
+    expect(topBar).not.toContain('data-testid="topbar-disconnected"');
+    expect(topBar).not.toContain("Disconnected");
   });
 
   test("BuySellStrip wraps Sell/Buy buttons in a conditional branch (disconnected variable)", () => {
@@ -74,7 +96,7 @@ describe("topbar disconnected trading state", () => {
     expect(topBar).toContain("connectedBroker !== \"binance\"");
   });
 
-  test("title for the Disconnected label describes the required action", () => {
+  test("trade controls explain that a profile must be connected", () => {
     expect(topBar).toContain("Connect a trading profile to trade");
   });
 

@@ -30,8 +30,10 @@ export interface VolumeGeom {
  *
  * Columns of the same direction share one path and one fill: assigning `fillStyle` and
  * calling `fillRect` per bar dominated this layer's frame cost (a colour string parse
- * per column, every frame). Runs are built in bar order, so the paint order — and the
- * blending of the translucent overlapping edges — is unchanged.
+ * per column, every frame). All up columns go in one path and all down columns in one
+ * path, so a frame costs two fills instead of one per direction flip (local fix, see
+ * lib/charting/README.md). Columns do not overlap horizontally, so the bucket order is
+ * not visible.
  */
 export function paintVolume(
     ctx: CanvasRenderingContext2D,
@@ -42,29 +44,24 @@ export function paintVolume(
     const { i0, i1, xOf, halfW, bottomY, maxH, maxVol } = geom;
     if (maxVol <= 0 || maxH <= 0) return;
     const w = halfW * 2;
-    let runUp: boolean | null = null;
-    let runOpen = false;
-    const flush = (): void => {
-        if (!runOpen) return;
-        ctx.globalAlpha = VOLUME_FILL_ALPHA;
-        ctx.fillStyle = runUp ? colors.up : colors.down;
-        ctx.fill();
-        runOpen = false;
-    };
-    for (let i = i0; i <= i1; i += 1) {
-        const b = bars[i];
-        const v = b?.volume;
-        if (b == null || v == null || !(v > 0)) continue; // volume is optional on OHLCV
-        const up = b.close >= b.open;
-        if (!runOpen || up !== runUp) {
-            flush(); // a direction flip closes the previous run
-            runUp = up;
-            ctx.beginPath();
-            runOpen = true;
+    const paint = (wantUp: boolean): void => {
+        let any = false;
+        ctx.beginPath();
+        for (let i = i0; i <= i1; i += 1) {
+            const b = bars[i];
+            const v = b?.volume;
+            if (b == null || v == null || !(v > 0)) continue; // volume is optional on OHLCV
+            if ((b.close >= b.open) !== wantUp) continue;
+            const h = Math.max(1, (v / maxVol) * maxH);
+            ctx.rect(xOf(i) - halfW, bottomY - h, w, h);
+            any = true;
         }
-        const h = Math.max(1, (v / maxVol) * maxH);
-        ctx.rect(xOf(i) - halfW, bottomY - h, w, h);
-    }
-    flush();
+        if (!any) return;
+        ctx.globalAlpha = VOLUME_FILL_ALPHA;
+        ctx.fillStyle = wantUp ? colors.up : colors.down;
+        ctx.fill();
+    };
+    paint(true);
+    paint(false);
     ctx.globalAlpha = 1;
 }

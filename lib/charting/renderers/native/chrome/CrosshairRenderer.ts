@@ -21,10 +21,35 @@ export class CrosshairRenderer {
     private ctx: CanvasRenderingContext2D | null = null;
     /** Nothing painted last time — a frame with no crosshair to show skips its clear too. */
     private blank = true;
+    /** CSS-px rects painted last frame: only these are cleared before the next paint.
+     *  A full clearRect of the whole surface costs ~0.7 ms per frame in Firefox; the
+     *  crosshair covers a few thin lines and two chips, so clearing just those is cheap. */
+    private dirty: Array<[number, number, number, number]> = [];
+    private pending: Array<[number, number, number, number]> = [];
 
     mount(canvas: HTMLCanvasElement): void {
         this.canvas = canvas;
         this.ctx = canvas.getContext('2d');
+        this.blank = true;
+        this.dirty = [];
+        this.pending = [];
+    }
+
+    /** Wipe the regions painted last frame (padded, clipped to the canvas). */
+    private clearDirty(ctx: CanvasRenderingContext2D, dpr: number): void {
+        const canvas = this.canvas;
+        if (!canvas || this.dirty.length === 0) return;
+        const w = canvas.width / dpr;
+        const h = canvas.height / dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        for (const [x, y, rw, rh] of this.dirty) {
+            const x0 = Math.max(0, Math.floor(x - 1));
+            const y0 = Math.max(0, Math.floor(y - 1));
+            const x1 = Math.min(w, Math.ceil(x + rw + 1));
+            const y1 = Math.min(h, Math.ceil(y + rh + 1));
+            if (x1 > x0 && y1 > y0) ctx.clearRect(x0, y0, x1 - x0, y1 - y0);
+        }
+        this.dirty = [];
     }
 
     /** Clear the cursor canvas and (re)draw the crosshair lines + axis chips. The optional
@@ -40,20 +65,19 @@ export class CrosshairRenderer {
         // inside the frame budget that changes no pixel.
         const ch = scene.crosshair;
         const localCross = ch !== null && ch !== undefined && ch.x >= 0 && ch.x <= coords.width && ch.y >= 0 && ch.y <= coords.height;
+        const dpr = coords.dpr;
         if (!localCross && external === null && separatorHoverY === null) {
             if (this.blank) return;
-            const dpr = coords.dpr;
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+            this.clearDirty(ctx, dpr);
             this.blank = true;
             return;
         }
         this.blank = false;
 
-        const dpr = coords.dpr;
+        this.clearDirty(ctx, dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
-
+        this.pending = [];
+        try {
         // Pane-separator hover affordance — drawn before the crosshair-presence guard so it
         // shows even while a resize drag has the crosshair sitting right on the boundary.
         if (separatorHoverY !== null) this.drawSeparatorHover(ctx, canvas.width / dpr, theme, separatorHoverY);
@@ -84,6 +108,7 @@ export class CrosshairRenderer {
                 ctx.globalAlpha = ov.shadeRight.opacity ?? 1;
                 ctx.fillRect(from, 0, dataW - from, dataH);
                 ctx.globalAlpha = 1;
+                this.pending.push([from, 0, dataW - from, dataH]);
             }
         }
         ctx.strokeStyle = ov?.color ?? cs.color ?? theme.textColor;
@@ -94,10 +119,12 @@ export class CrosshairRenderer {
         if (vertical) {
             ctx.moveTo(x, 0);
             ctx.lineTo(x, dataH);
+            this.pending.push([x - 3, 0, 6, dataH]);
         }
         if (horizontal) {
             ctx.moveTo(0, Math.round(ch.y) + 0.5);
             ctx.lineTo(dataW, Math.round(ch.y) + 0.5);
+            this.pending.push([0, Math.round(ch.y) - 3, dataW, 6]);
         }
         ctx.stroke();
         ctx.setLineDash([]);
@@ -122,12 +149,18 @@ export class CrosshairRenderer {
         }
         // time chip on the bottom axis
         if (vertical) this.chip(ctx, x, dataH + 1, formatTimeStamp(coords.logicalToTime(logical), scene.timezone, coords.barInterval, scene.timeLabelFormat), chipBg, 'center', true, theme.background);
+        } finally {
+            this.dirty = this.pending;
+            this.pending = [];
+        }
     }
 
     destroy(): void {
         this.canvas = null;
         this.ctx = null;
         this.blank = true;
+        this.dirty = [];
+        this.pending = [];
     }
 
     /** The synced ghost: a dimmed vertical line at the bar the renderer resolved as
@@ -154,6 +187,7 @@ export class CrosshairRenderer {
                 ctx.globalAlpha = ov.shadeRight.opacity ?? 1;
                 ctx.fillRect(from, 0, dataW - from, dataH);
                 ctx.globalAlpha = 1;
+                this.pending.push([from, 0, dataW - from, dataH]);
             }
         }
         if (ext.line === false || x < 0 || x > dataW) return;
@@ -166,9 +200,11 @@ export class CrosshairRenderer {
         ctx.beginPath();
         ctx.moveTo(x, 0);
         ctx.lineTo(x, dataH);
+        this.pending.push([x - 3, 0, 6, dataH]);
         if (ext.y != null && ov?.horizontal !== false) {
             ctx.moveTo(0, Math.round(ext.y) + 0.5);
             ctx.lineTo(dataW, Math.round(ext.y) + 0.5);
+            this.pending.push([0, Math.round(ext.y) - 3, dataW, 6]);
         }
         ctx.stroke();
         ctx.setLineDash([]);
@@ -204,6 +240,7 @@ export class CrosshairRenderer {
         ctx.globalAlpha = 0.55;
         ctx.fillRect(0, yy - 1, fullW, 2);
         ctx.globalAlpha = 1;
+        this.pending.push([0, yy - 5, fullW, 10]);
     }
 
     private chip(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, bg: string, align: 'left' | 'center', below = false, over = '#000000'): void {
@@ -217,6 +254,7 @@ export class CrosshairRenderer {
         ctx.textAlign = 'center';
         ctx.fillText(text, rx + w / 2, ry + h / 2 + (below ? 2 : 0));
         ctx.textAlign = 'start';
+        this.pending.push([rx, ry, w, h]);
     }
 }
 

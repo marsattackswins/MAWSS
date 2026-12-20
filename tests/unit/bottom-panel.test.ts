@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "@jest/globals";
 import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";import { BottomPanel,
+import { renderToStaticMarkup } from "react-dom/server";import { AccountBadge, BottomPanel,
   formatPanelDateTime,
   hasConfirmedBroker,
   isPanelTabActive,
@@ -151,22 +151,20 @@ describe("bottom trading panel attachment visibility", () => {
     },
   );
 
-  test("keeps all six tabs in a fixed toolbar slot with visible active state", () => {
+  test("keeps the five tabs in a fixed toolbar slot with visible active state", () => {
     expect(PANEL_TABS.map((item) => item.label)).toEqual([
       "Positions",
       "Orders",
       "Order History",
       "Balance History",
       "Performance",
-      "Trading Journal",
     ]);
     expect(PANEL_TOOLBAR_HEIGHT).toBe(32);
-    expect(PANEL_TAB_CLASS).toContain("h-[32px]");
-    expect(PANEL_TAB_CLASS).toContain("after:h-[2px]");
-    expect(PANEL_TAB_CLASS).toContain("after:content-");
+    expect(PANEL_TAB_CLASS).toContain("h-[24px]");
+    expect(PANEL_TAB_CLASS).toContain("uppercase");
     expect(PANEL_TAB_CLASS).toContain("bg-transparent");
-    expect(PANEL_TAB_CLASS).toContain("px-3");
-    expect(PANEL_TAB_CLASS).toContain("font-medium");
+    expect(PANEL_TAB_CLASS).toContain("px-2");
+    expect(PANEL_TAB_CLASS).toContain("font-semibold");
     expect(isPanelTabActive("orders", true, "orders")).toBe(true);
     expect(isPanelTabActive("orders", false, "orders")).toBe(false);
     expect(isPanelTabActive("orders", true, "positions")).toBe(false);
@@ -181,18 +179,35 @@ describe("bottom trading panel attachment visibility", () => {
     expect(formatPanelDateTime(instant, "UTC")).not.toMatch(/2024/);
   });
 
-  test("metrics strip shows the six compact segmented metrics", () => {
+  test("metrics strip shows the compact inline metrics", () => {
     const markup = renderToStaticMarkup(createElement(TradingMetrics));
 
-    for (const label of ["Balance", "Equity", "Realized", "Unrealized", "Available", "Buffer"]) {
-      expect(markup).toContain(label);
+    for (const label of ["BAL", "EQ", "RLZ", "UPNL", "AVL", "BUF"]) {
+      expect(markup).toContain(`>${label}<`);
     }
     // The two margin metrics are gone from the strip.
     expect(markup).not.toContain("Account margin");
     expect(markup).not.toContain("Orders margin");
-    // Segmented pill: uppercase labels over values with divider borders.
+    // Inline labels: uppercase, with full names in tooltips.
     expect(markup).toContain("uppercase");
-    expect(markup).toContain("border-l");
+    expect(markup).toContain('title="Balance"');
+  });
+
+  test("account control shows only the environment badge; its details live in the menu", () => {
+    const markup = renderToStaticMarkup(
+      createElement(AccountBadge, {
+        envName: "Testnet",
+        envTone: "yellow",
+        detail: "Testnet · Connection: Ready · Orders: Allowed · Stream: Live",
+        open: false,
+        onToggle: () => {},
+      }),
+    );
+    expect(markup).toContain('data-status="account"');
+    expect(markup).toContain("Testnet");
+    expect(markup).not.toContain(">CONN<");
+    expect(markup).not.toContain(">ORD<");
+    expect(markup).not.toContain(">LIVE<");
   });
 
   test("expanded and dragged panel heights are capped by half the application height", () => {

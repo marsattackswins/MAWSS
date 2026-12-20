@@ -12,8 +12,19 @@
 import { useEffect, useRef, useState } from "react";
 import { toBinanceSymbol } from "@/lib/market/binance-intervals";
 import { timeframeSeconds } from "@/lib/timeframes";
-import { appSymbolForStreams, normalizeAggTradeEvent } from "./agg-trade";
+import { appSymbolForStreams, normalizeAggTradeEvent, type AggTrade } from "./agg-trade";
 import { fetchAggTrades } from "./agg-trades-rest";
+import { useIsomorphicLayoutEffect } from "./use-isomorphic-layout";
+import {
+  SNAPSHOT_MAX_AGE_MS,
+  TAPE_FIRST_PAINT_TRADES,
+  cacheLiquidationSnapshot,
+  cacheTapeSnapshot,
+  cacheTapeTrades,
+  peekLiquidationSnapshot,
+  peekTapeSnapshot,
+  peekTapeTrades,
+} from "./warm-cache";
 import { DeltaTracker, emptyDeltaSnapshot, type DeltaSnapshot } from "./delta-model";
 import { createFrameBatcher } from "./frame-batch";
 import {
@@ -67,27 +78,37 @@ export function useTapeFeed(
   const modelRef = useRef<TapeModel | null>(null);
   const pausedSnapshotRef = useRef<TapeSnapshot | null>(null);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     modelRef.current = null;
     pausedSnapshotRef.current = null;
-    setSnapshot(emptyTapeSnapshot());
     if (!symbol) {
+      setSnapshot(emptyTapeSnapshot());
       setStatus("idle");
       return;
     }
+    const contract = appSymbolForStreams(symbol);
     const model = new TapeModel();
     modelRef.current = model;
+    // Seed from the last known snapshot so the first paint already has rows.
+    const cached = peekTapeSnapshot(contract);
+    if (cached && cached.rows.length > 0) {
+      model.ingestBackfill(
+        cached.rows.map(({ id, timeMs, price, qty, side }) => ({ id, timeMs, price, qty, side })),
+      );
+    }
     if (pausedRef.current) {
       pausedSnapshotRef.current = model.snapshot(TAPE_CAPACITY);
       setSnapshot(filterFrozenSnapshot(pausedSnapshotRef.current, minimumNotionalUsdRef.current));
     } else {
       setSnapshot(model.snapshot(TAPE_RENDER_ROWS, minimumNotionalUsdRef.current));
     }
-    const contract = appSymbolForStreams(symbol);
     const stream = aggTradeStreamName(toBinanceSymbol(contract));
+    let disposed = false;
     const batcher = createFrameBatcher(() => {
       if (modelRef.current !== model) return;
-      setSnapshot(model.snapshot(TAPE_RENDER_ROWS, minimumNotionalUsdRef.current));
+      const nextSnapshot = model.snapshot(TAPE_RENDER_ROWS, minimumNotionalUsdRef.current);
+      cacheTapeSnapshot(contract, nextSnapshot);
+      setSnapshot(nextSnapshot);
       // Paint and status land together, so the header never trails the rows.
       const next = orderflowStreams.getStatus(stream);
       setStatus((prev) => (prev === next ? prev : next));
@@ -101,11 +122,39 @@ export function useTapeFeed(
       batcher();
     });
     setStatus(orderflowStreams.getStatus(stream));
+    // Paint recent prints at once instead of waiting for the first live trade.
+    const applyBackfill = (trades: AggTrade[]) => {
+      if (disposed || modelRef.current !== model || trades.length === 0) return;
+      if (!model.ingestBackfill(trades)) return;
+      if (!pausedRef.current) {
+        const nextSnapshot = model.snapshot(TAPE_RENDER_ROWS, minimumNotionalUsdRef.current);
+        cacheTapeSnapshot(contract, nextSnapshot);
+        setSnapshot(nextSnapshot);
+      }
+    };
+    // Seed from any cached trades at once (even older ones), then refresh if
+    // the cache is older than the reuse window.
+    const seedTrades = peekTapeTrades(contract, SNAPSHOT_MAX_AGE_MS);
+    if (seedTrades) applyBackfill(seedTrades);
+    const freshTrades = peekTapeTrades(contract);
+    if (!freshTrades) {
+      void fetchAggTrades(symbol, {
+        latest: true,
+        limit: TAPE_FIRST_PAINT_TRADES,
+        pages: 1,
+        budgetKey: `${contract}:tape`,
+      }).then((result) => {
+        if (disposed || modelRef.current !== model) return;
+        if (result.trades.length > 0) cacheTapeTrades(contract, result.trades);
+        applyBackfill(result.trades);
+      });
+    }
     const statusTimer = window.setInterval(
       () => setStatus(orderflowStreams.getStatus(stream)),
       1_000,
     );
     return () => {
+      disposed = true;
       off();
       batcher.cancel();
       window.clearInterval(statusTimer);
@@ -227,18 +276,24 @@ export function useLiquidationFeed(
   // Keep !forceOrder@arr open across symbol switches while a chart symbol is active.
   useEffect(() => (hasSymbol ? acquireLiquidationCollector() : undefined), [hasSymbol]);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     modelRef.current = null;
     pausedSnapshotRef.current = null;
-    setSnapshot(emptyLiquidationSnapshot());
     if (!symbol) {
+      setSnapshot(emptyLiquidationSnapshot());
       setStatus("idle");
       return;
     }
 
     let disposed = false;
+    const contract = appSymbolForStreams(symbol);
     const model = new LiquidationModel();
     modelRef.current = model;
+    // Paint the last known rows at once; the store load refreshes them next.
+    const cached = peekLiquidationSnapshot(contract);
+    if (cached && cached.rows.length > 0) {
+      model.hydrate(cached.rows, cached.trackingStartedAt);
+    }
     const paintSnapshot = () => {
       if (pausedRef.current) {
         pausedSnapshotRef.current = model.snapshot(LIQUIDATION_CAPACITY);
@@ -254,10 +309,11 @@ export function useLiquidationFeed(
     };
     paintSnapshot();
 
-    const contract = appSymbolForStreams(symbol);
     const batcher = createFrameBatcher(() => {
       if (modelRef.current !== model) return;
-      setSnapshot(model.snapshot(LIQUIDATION_RENDER_ROWS, minimumNotionalUsdRef.current));
+      const nextSnapshot = model.snapshot(LIQUIDATION_RENDER_ROWS, minimumNotionalUsdRef.current);
+      cacheLiquidationSnapshot(contract, model.snapshot(LIQUIDATION_CAPACITY));
+      setSnapshot(nextSnapshot);
       const next = orderflowStreams.getStatus(ALL_FORCE_ORDERS_STREAM);
       setStatus((prev) => (prev === next ? prev : next));
     });
@@ -269,12 +325,15 @@ export function useLiquidationFeed(
     void liquidationStore.loadSymbol(contract).then((backfill) => {
       if (disposed || modelRef.current !== model) return;
       model.hydrate(backfill.events, backfill.trackingStartedAt);
+      cacheLiquidationSnapshot(contract, model.snapshot(LIQUIDATION_CAPACITY));
       paintSnapshot();
     });
     setStatus(orderflowStreams.getStatus(ALL_FORCE_ORDERS_STREAM));
     const statusTimer = window.setInterval(() => {
       if (modelRef.current === model && !pausedRef.current) {
-        setSnapshot(model.snapshot(LIQUIDATION_RENDER_ROWS, minimumNotionalUsdRef.current));
+        const snap = model.snapshot(LIQUIDATION_RENDER_ROWS, minimumNotionalUsdRef.current);
+        cacheLiquidationSnapshot(contract, snap);
+        setSnapshot(snap);
       }
       setStatus(orderflowStreams.getStatus(ALL_FORCE_ORDERS_STREAM));
     }, 1_000);

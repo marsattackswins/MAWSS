@@ -45,10 +45,21 @@ export class ChromeRenderer {
     /** Bar open times of the current series, rebuilt only when the array or its length changes (a live tick keeps both). */
     private barTimesSrc: readonly OHLCV[] | null = null;
     private barTimesCache: number[] = [];
+    /** CSS-px rects painted last frame — cleared before the next paint instead of the
+     *  whole surface (a full clearRect costs ~0.7 ms a frame in Firefox). The opaque
+     *  gutters plus the few marks inside the plot are a small fraction of the canvas. */
+    private dirty: Array<[number, number, number, number]> = [];
+    private pending: Array<[number, number, number, number]> = [];
+    private lastW = 0;
+    private lastH = 0;
 
     mount(canvas: HTMLCanvasElement): void {
         this.canvas = canvas;
         this.ctx = canvas.getContext('2d');
+        this.dirty = [];
+        this.pending = [];
+        this.lastW = 0;
+        this.lastH = 0;
     }
 
     /** Where to ask for a chrome repaint when a lane icon finishes rasterizing. */
@@ -119,7 +130,24 @@ export class ChromeRenderer {
         // background); everything data-side keeps the live theme.
         this.axisTextColor = surface?.textColor ?? theme.textColor;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, fullW, fullH);
+        // A resized canvas is already blank — only clear the old rects on the same surface.
+        if (canvas.width !== this.lastW || canvas.height !== this.lastH) {
+            this.dirty = [];
+            this.lastW = canvas.width;
+            this.lastH = canvas.height;
+        }
+        if (this.dirty.length > 0) {
+            for (const [x, y, rw, rh] of this.dirty) {
+                const x0 = Math.max(0, Math.floor(x - 1));
+                const y0 = Math.max(0, Math.floor(y - 1));
+                const x1 = Math.min(fullW, Math.ceil(x + rw + 1));
+                const y1 = Math.min(fullH, Math.ceil(y + rh + 1));
+                if (x1 > x0 && y1 > y0) ctx.clearRect(x0, y0, x1 - x0, y1 - y0);
+            }
+            this.dirty = [];
+        }
+        this.pending = [];
+        try {
         // Paint the price-axis (right) + time-axis (bottom) gutters opaquely so drawings or
         // series pixels beneath never bleed into the scales. Data/drawings stay clear of
         // these strips, so this only ever covers the axis areas.
@@ -128,6 +156,11 @@ export class ChromeRenderer {
             if (fullW > dataW) ctx.fillRect(dataW, 0, fullW - dataW, fullH);
             if (fullH > dataH) ctx.fillRect(0, dataH, dataW, fullH - dataH);
         }
+        // The gutters are repainted every frame; remember them so the next frame clears
+        // exactly these strips (works with or without an opaque surface fill).
+        if (fullW > dataW) this.pending.push([dataW, 0, fullW - dataW, fullH]);
+        if (fullH > dataH) this.pending.push([0, dataH, dataW, fullH - dataH]);
+        if (fullW > dataW && fullH > dataH) this.pending.push([dataW, dataH, fullW - dataW, fullH - dataH]);
         ctx.font = `${scene.style.fontSize}px ${theme.fontFamily}`;
         ctx.textBaseline = 'middle';
 
@@ -164,6 +197,10 @@ export class ChromeRenderer {
         this.drawPriceLineAndCountdown(ctx, scene, coords, theme, dataW, pricePane);
         this.drawTimeAxis(ctx, scene, coords, theme, dataW, dataH, fullH);
         this.drawMarkLane(ctx, scene, coords, theme, dataW, dataH);
+        } finally {
+            this.dirty = this.pending;
+            this.pending = [];
+        }
     }
 
     /** The timeline-mark lane — after the axis, so the tokens read over the plot's bottom edge. */
@@ -210,6 +247,8 @@ export class ChromeRenderer {
     destroy(): void {
         this.canvas = null;
         this.ctx = null;
+        this.dirty = [];
+        this.pending = [];
     }
 
     private drawingsRange(set: DrawingSet, vr: { from: number; to: number }, indexOffset = 0): { min: number; max: number } | null {
@@ -253,6 +292,7 @@ export class ChromeRenderer {
             Math.max(1.5, coords.bodySpacing() * 0.4),
         );
         ctx.restore();
+        this.pending.push([0, pane.bounds.top, dataW, pane.bounds.height]);
     }
 
     // ── axes ──
@@ -344,7 +384,9 @@ export class ChromeRenderer {
         ctx.fillStyle = scene.style.separatorColor ?? theme.borderColor;
         for (const pane of panes) {
             if (pane.order <= 0) continue; // no separator above the topmost (price) pane
-            ctx.fillRect(0, Math.round(pane.bounds.top) - 1, fullW, PANE_SEPARATOR_PX);
+            const y = Math.round(pane.bounds.top) - 1;
+            ctx.fillRect(0, y, fullW, PANE_SEPARATOR_PX);
+            this.pending.push([0, y - 1, fullW, PANE_SEPARATOR_PX + 2]);
         }
     }
 
@@ -408,6 +450,7 @@ export class ChromeRenderer {
             ctx.moveTo(0, yy);
             ctx.lineTo(dataW, yy);
             ctx.stroke();
+            this.pending.push([0, yy - 2, dataW, 4]);
             setDash(ctx, 'solid');
         }
 

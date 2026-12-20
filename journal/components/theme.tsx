@@ -48,7 +48,31 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       }
     };
     window.addEventListener("storage", sync);
-    return () => window.removeEventListener("storage", sync);
+    // The chart and journal now share one page session, so a chart palette
+    // change must reach the journal without a reload. applyAppTheme writes
+    // data-theme on <html>; mirror that palette into the journal skin.
+    const root = document.documentElement;
+    const syncAppTheme = () => {
+      let appTheme: string | null = null;
+      try {
+        appTheme = localStorage.getItem(MAWS_APP_THEME_KEY);
+      } catch {
+        return;
+      }
+      if (!appTheme) return;
+      const next: Theme = appTheme === "light" ? "light" : "dark";
+      root.classList.toggle("dark", next === "dark");
+      const skin = journalSkinFromAppTheme(appTheme);
+      if (skin) root.dataset.journalTheme = skin;
+      else delete root.dataset.journalTheme;
+      setTheme(next);
+    };
+    const observer = typeof MutationObserver === "undefined" ? null : new MutationObserver(syncAppTheme);
+    observer?.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => {
+      window.removeEventListener("storage", sync);
+      observer?.disconnect();
+    };
   }, []);
   const toggle = () => {
     const next = theme === "dark" ? "light" : "dark";

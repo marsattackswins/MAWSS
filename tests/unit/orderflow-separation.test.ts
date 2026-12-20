@@ -128,11 +128,15 @@ describe("order flow stays outside trading and the server", () => {
       "@/components/ui/panel-states",
       // The Tape panel hosts the ladder as its DOM tab; still display only.
       "@/components/orderflow/DomLadderPanel",
+      "@/components/orderflow/OrderflowFooter",
+      "@/components/orderflow/OrderflowInspectionCard",
       "@/types",
       "./agg-trade",
       "./agg-trades-rest",
       "./delta-model",
       "./depth",
+      "./depth-rest",
+      "./depth-stream",
       "./dom-ladder-model",
       "./feature",
       "./format",
@@ -143,7 +147,9 @@ describe("order flow stays outside trading and the server", () => {
       "./ring-buffer",
       "./streams",
       "./tape-model",
+      "./use-isomorphic-layout",
       "./use-orderflow",
+      "./warm-cache",
     ]);
     const offenders: string[] = [];
     for (const file of orderflowFiles) {

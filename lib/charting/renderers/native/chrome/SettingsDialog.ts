@@ -100,7 +100,7 @@ function styleLabel(id: string): string {
 }
 
 const SD_STYLE_ID = 'vela-settings-controls';
-const SD_STYLE_REV = '29';
+const SD_STYLE_REV = '30';
 
 /**
  * The dialog's surface palette. It follows the STABLE chrome surface (the tokens written on
@@ -151,13 +151,13 @@ ${overlayScrollbarCss('.vela-sd-rail', 6)}
 .vela-sd-btn--primary{background:var(--vela-accent);border-color:var(--vela-accent);color:var(--vela-fg-on-fill);font-weight:600;}
 .vela-sd-btn--primary:hover{background:var(--vela-accent);border-color:var(--vela-accent);color:var(--vela-fg-on-fill);filter:brightness(1.12);}
 .vela-sd-close{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;color:var(--vela-fg-muted);line-height:0;width:28px;height:28px;border-radius:7px;transition:background var(--vela-dur-fast) ease,color var(--vela-dur-fast) ease;}
-/* Settings-dialog toggles: accent ink when on, so "on" reads as an active control
-   rather than a filled white square. */
+/* Settings-dialog toggles: a light (selected) fill with a dark tick when on, to match
+   the indicator settings' white checkboxes; the accent stays off the checkboxes. */
 .vela-dialog--settings .vela-switch{border-color:var(--vela-border-strong);border-radius:6px;}
 .vela-dialog--settings .vela-switch:not([data-checked]){border-color:var(--vela-fg-muted);background:color-mix(in srgb,var(--vela-fg) 6%,transparent);}
 .vela-dialog--settings .vela-switch:hover{border-color:var(--vela-fg-bright);}
-.vela-dialog--settings .vela-switch[data-checked]{background:var(--vela-accent);border-color:var(--vela-accent);color:var(--vela-fg-on-fill);}
-.vela-dialog--settings .vela-switch[data-checked]:hover{filter:brightness(1.08);}
+.vela-dialog--settings .vela-switch[data-checked]{background:var(--vela-selected-bg);border-color:var(--vela-selected-bg);color:var(--vela-selected-fg);}
+.vela-dialog--settings .vela-switch[data-checked]:hover{background:var(--vela-selected-bg);border-color:var(--vela-selected-bg);filter:brightness(1.08);}
 /* Swatches: a hairline keeps a black or transparent colour readable on the card. */
 .vela-dialog--settings .vela-color-field{border-color:color-mix(in srgb,var(--vela-fg) 20%,var(--vela-border));border-radius:6px;}
 .vela-dialog--settings .vela-color-field:hover{border-color:var(--vela-fg-muted);}
@@ -426,7 +426,8 @@ export class SettingsDialog {
         this.onImport = onImport ?? null;
         this.onReset = onReset ?? null;
 
-        // Scrim + centered box — the reference settings-dialog shell (top-aligned modal,
+        // Scrim + centered box — the reference settings-dialog shell (centred in its
+        // host, same default centre as the command center and indicators panels,
         // left tab rail, scrollable pane, footer). Section markers emitted by `section()`
         // are post-processed into tabs below. The scrim stays TRANSPARENT: the chart must
         // remain fully readable while its settings are edited live; the scrim only exists
@@ -441,7 +442,7 @@ export class SettingsDialog {
             // legend, and the body-portaled popovers (color picker, select lists).
             modal: false,
             contained: true,
-            align: 'top',
+            align: 'center',
             draggable: !mobile,
             flush: true,
             className: 'vela-dialog--settings',
@@ -452,7 +453,6 @@ export class SettingsDialog {
             onOpenChange: (open) => { if (!open && this.ui === ui) this.close(); },
         });
         if (mobile) ui.positioner.classList.add('vela-sd-mobile');
-        ui.positioner.style.paddingTop = mobile ? '0' : '8vh';
 
         this.root = ui.positioner;
         this.ui = ui;
@@ -472,6 +472,9 @@ export class SettingsDialog {
             this.baselineSnapshot = this.captureSnapshot();
             this.dirty = false;
             this.syncApplyButton();
+            // The edits are already live, so applying commits the new baseline and
+            // dismisses the panel — no separate Done step afterwards.
+            this.close();
         });
         const resetBtn = document.createElement('button');
         resetBtn.type = 'button';
@@ -866,13 +869,13 @@ export class SettingsDialog {
         if (this.themeControl) {
             const tc = this.themeControl;
             body.append(sid(this.sectionTitle('Theme'), 'canvas.theme'));
-            const currentLabel = tc.current === 'classic' ? 'Standard Classic' : (tc.current === 'dark' ? 'Vela Muted (Dark)' : 'Light');
+            const currentLabel = tc.current === 'classic' ? 'Classic' : (tc.current === 'dark' ? 'Muted' : 'Light');
             body.append(sid(this.selectRow(
                 'Color theme',
                 currentLabel,
-                ['Vela Muted (Dark)', 'Standard Classic', 'Light'],
+                ['Muted', 'Classic', 'Light'],
                 (v) => {
-                    const mapped: ThemeName = v === 'Standard Classic' ? 'classic' : (v === 'Light' ? 'light' : 'dark');
+                    const mapped: ThemeName = v === 'Classic' ? 'classic' : (v === 'Light' ? 'light' : 'dark');
                     tc.onSelect(mapped);
                 }
             ), 'canvas.theme'));

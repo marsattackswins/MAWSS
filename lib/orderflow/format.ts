@@ -144,6 +144,24 @@ export function formatDomSize(value: number, unit: "usd" | "base" = "usd"): stri
   return unit === "usd" ? value.toFixed(0) : value.toFixed(3);
 }
 
+/** Spread as a percent of mid price, in fixed decimals (never exponent form). */
+export function formatSpreadPct(spread: number | null, mid: number | null): string {
+  if (
+    spread == null ||
+    mid == null ||
+    !Number.isFinite(spread) ||
+    !Number.isFinite(mid) ||
+    mid <= 0 ||
+    spread < 0
+  ) {
+    return "—";
+  }
+  const pct = (spread / mid) * 100;
+  if (pct === 0) return "0%";
+  const decimals = pct >= 1 ? 2 : pct >= 0.01 ? 3 : pct >= 0.0001 ? 4 : 7;
+  return `${pct.toFixed(decimals)}%`;
+}
+
 /** Signed compact DOM size for PULL/STACK and session delta (+403K / -136K). */
 export function formatDomSignedSize(value: number, unit: "usd" | "base" = "usd"): string {
   if (!Number.isFinite(value) || value === 0) return "+0";

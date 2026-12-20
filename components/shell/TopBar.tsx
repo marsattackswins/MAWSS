@@ -11,10 +11,6 @@ import { formatPrice, mawsFeed } from "@/lib/maws/feed";
 import { formatTicker } from "@/lib/maws/universe";
 import { useActivePane, useAppStore } from "@/lib/store";
 import { useLiveStore } from "@/lib/live/store";
-import { liveApi, LiveApiError, LiveAuthError, setCsrf } from "@/lib/live/api";
-import { ProfileAuthDialog } from "@/components/trading/ProfileAuthDialog";
-import { profileErrorMessage, profileLabel, switchLiveProfile } from "@/lib/live/bridge";
-import type { LiveProfileId } from "@/lib/live/types";
 import { TIMEFRAMES } from "@/lib/timeframes";
 import { newClientOrderId, submitOrderFromUi } from "@/lib/trading/ui-orders";
 import {
@@ -35,7 +31,7 @@ import { applyThemeToCharts } from "@/lib/vela-chart-settings";
 import type { Timeframe } from "@/types";
 import { VelaTemplateMenu } from "@/components/shell/VelaTemplateMenu";
 import { VelaLayoutButton } from "@/components/shell/VelaLayoutButton";
-import { FeedStatusIndicator } from "@/components/shell/FeedStatusIndicator";
+import { useFeedHealth } from "@/components/shell/FeedStatusIndicator";
 import {
   Camera,
   ChevronDown,
@@ -46,7 +42,7 @@ import {
   Rewind,
   Settings,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 const BAR_TFS: Timeframe[] = ["1m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"];
 const MORE_TFS: Timeframe[] = ["3m", "2h"];
@@ -88,13 +84,7 @@ function loadTopbarIconOrder(): TopbarIconId[] {
 }
 
 
-function BinanceIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="#f0b90b" className="shrink-0" aria-hidden="true">
-      <path d="M7.0679 12L5.03779 14.0301L3.00256 12L5.03268 9.96989L7.0679 12ZM12.0026 7.06534L15.485 10.5477L17.5151 8.51761L12.0026 3L6.48495 8.51761L8.51506 10.5477L12.0026 7.06534ZM18.9673 9.96989L16.9372 12L18.9673 14.0301L20.9975 12L18.9673 9.96989ZM12.0026 16.9347L8.52018 13.4523L6.49006 15.4824L12.0026 21L17.5151 15.4824L15.485 13.4523L12.0026 16.9347ZM12.0026 14.0301L14.0327 12L12.0026 9.96989L9.96734 12L12.0026 14.0301Z" />
-    </svg>
-  );
-}
+
 
 function CandleIcon() {
   return (
@@ -230,117 +220,9 @@ function BuySellStrip({
 }) {
   const quote = useQuote(symbol);
   const connectedBroker = useAppStore((s) => s.connectedBroker);
-  const setBrokerDialogOpen = useAppStore((s) => s.setBrokerDialogOpen);
   const livePhase = useLiveStore((s) => s.phase);
   const liveProfileId = useLiveStore((s) => s.profileId);
   const liveReady = useLiveStore((s) => s.ready);
-  const searchOpen = useAppStore((s) => s.searchOpen);
-  const indicatorMenuOpen = useAppStore((s) => s.indicatorMenuOpen);
-  const contextMenu = useAppStore((s) => s.contextMenu);
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (searchOpen || indicatorMenuOpen || contextMenu) {
-      setDropdownOpen(false);
-    }
-  }, [searchOpen, indicatorMenuOpen, contextMenu]);
-
-  useEffect(() => {
-    if (!dropdownOpen) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      if (!menuRef.current?.contains(target)) setDropdownOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDropdownOpen(false);
-    };
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [dropdownOpen]);
-
-  const [authTarget, setAuthTarget] = useState<LiveProfileId | null>(null);
-  const [authPassword, setAuthPassword] = useState("");
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [productionConfirmation, setProductionConfirmation] = useState(false);
-  const [productionChecked, setProductionChecked] = useState(false);
-
-  const startSwitch = async (profileId: LiveProfileId, confirmProduction = false) => {
-    try {
-      const result = await switchLiveProfile(profileId, confirmProduction);
-      if (result === "error") {
-        const current = useLiveStore.getState();
-        useLiveStore.getState().notify("error", current.managerError ?? profileErrorMessage(current.reasonCode));
-      }
-    } catch (error: unknown) {
-      useLiveStore.getState().notify(
-        "error",
-        error instanceof LiveApiError ? profileErrorMessage(error.code) : "Server profile status is unavailable."
-      );
-    }
-  };
-
-  const authenticateForProfile = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!authTarget || authBusy || authPassword.length === 0) return;
-    const target = authTarget;
-    setAuthBusy(true);
-    setAuthError(null);
-    try {
-      const session = await liveApi.login(authPassword);
-      setCsrf(session.csrf);
-      const response = await liveApi.profiles();
-      const profile = response.profiles.find((item) => item.profileId === target);
-      if (!profile?.configured) {
-        setAuthError("That Binance profile is not configured on the server.");
-        return;
-      }
-      setAuthTarget(null);
-      setAuthPassword("");
-      if (target === "binance-production") {
-        setProductionChecked(false);
-        setProductionConfirmation(true);
-      } else {
-        void startSwitch(target);
-      }
-    } catch (error: unknown) {
-      if (error instanceof LiveAuthError) {
-        setAuthError("Invalid operator password.");
-      } else {
-        setAuthError("Operator authentication is unavailable. Try again.");
-      }
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleSelectProfile = async (profileId: LiveProfileId) => {
-    setDropdownOpen(false);
-    try {
-      const session = await liveApi.session();
-      if (session.authenticated) {
-        setCsrf(session.csrf ?? null);
-        if (profileId === "binance-production") {
-          setProductionChecked(false);
-          setProductionConfirmation(true);
-        } else {
-          void startSwitch(profileId);
-        }
-        return;
-      }
-    } catch {
-      // Fall through to authentication prompt
-    }
-    setAuthTarget(profileId);
-    setAuthPassword("");
-    setAuthError(null);
-  };
   const timeframe = useAppStore((s) => {
     const pane = s.panes.find((p) => p.id === s.activePaneId);
     return pane?.timeframe ?? "1D";
@@ -388,64 +270,7 @@ function BuySellStrip({
         onContextMenu(e.clientX, e.clientY);
       }}
     >
-      {disconnected ? (
-        <div className="relative" ref={menuRef}>
-          <button
-            type="button"
-            onClick={() => setDropdownOpen((v) => !v)}
-            className={`toolbar-btn gap-1 px-2 text-[12px] ${dropdownOpen ? "is-active" : ""}`}
-            title="Connect a trading profile to trade"
-            aria-haspopup="menu"
-            aria-expanded={dropdownOpen}
-            data-testid="topbar-disconnected"
-          >
-            <span className="size-1.5 shrink-0 rounded-full bg-[var(--app-muted)]" />
-            Disconnected
-            <ChevronDown size={11} className="text-(--app-muted)" />
-          </button>
-
-          {dropdownOpen && (
-            <div
-              className="menu right-0 w-[240px]"
-              data-dropdown-open
-              role="menu"
-              onMouseDown={(e) => e.stopPropagation()}
-            >
-              <div className="menu-section-title">Trading Profiles</div>
-              <button
-                type="button"
-                className="menu-row flex w-full items-center gap-2 px-3 py-2 text-left"
-                onClick={() => void handleSelectProfile("binance-testnet")}
-              >
-                <BinanceIcon />
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-[12px] font-medium text-(--app-text)">Testnet</span>
-                  <span className="truncate text-[11px] text-(--app-muted)">USDT-M Futures (Testnet)</span>
-                </div>
-                <span className="shrink-0 rounded bg-(--app-up)/15 px-2 py-1 text-[11px] font-semibold uppercase text-[var(--app-up)]">
-                  Test
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className="menu-row flex w-full items-center gap-2 px-3 py-2 text-left"
-                onClick={() => void handleSelectProfile("binance-production")}
-              >
-                <BinanceIcon />
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-[12px] font-medium text-(--app-text)">Live</span>
-                  <span className="truncate text-[11px] text-(--app-muted)">USDT-M Futures (Live)</span>
-                </div>
-                <span className="shrink-0 rounded bg-[#f0b90b]/15 px-2 py-1 text-[11px] font-semibold uppercase text-[#f0b90b]">
-                  Live
-                </span>
-              </button>
-
-            </div>
-          )}
-        </div>
-      ) : (
+      {disconnected ? null : (
         <>
       {/* Connected status dot */}
       <span
@@ -537,78 +362,7 @@ function BuySellStrip({
       </button>
         </>
       )}
-      {authTarget ? (
-        <ProfileAuthDialog
-          profileId={authTarget}
-          password={authPassword}
-          error={authError}
-          busy={authBusy}
-          onPasswordChange={setAuthPassword}
-          onCancel={() => {
-            setAuthTarget(null);
-            setAuthPassword("");
-            setAuthError(null);
-          }}
-          onSubmit={authenticateForProfile}
-        />
-      ) : null}
 
-      {productionConfirmation ? (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60"
-          onMouseDown={() => {
-            setProductionConfirmation(false);
-            setProductionChecked(false);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="production-confirm-title"
-            className="w-[430px] max-w-[calc(100vw-32px)] rounded-[8px] border border-(--app-warn)/50 bg-(--app-warn)/10 p-5 shadow-(--app-shadow-dialog)"
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <div id="production-confirm-title" className="text-[16px] font-semibold text-[var(--app-warn)]">
-              You are connecting to Binance Live.
-            </div>
-            <p className="mt-3 text-[13px] leading-5 text-(--app-text)">This uses the server’s production credentials.</p>
-            <p className="text-[13px] leading-5 text-(--app-text)">Existing orders and positions will not be cancelled or closed.</p>
-            <p className="text-[13px] leading-5 text-(--app-text)">Switching may be blocked if exposure exists.</p>
-            <label className="mt-4 flex cursor-pointer items-start gap-2 text-[12px] text-(--app-text)">
-              <input
-                type="checkbox"
-                checked={productionChecked}
-                onChange={(event) => setProductionChecked(event.target.checked)}
-                className="mt-1 accent-[var(--app-warn)]"
-              />
-              <span>I understand and want to continue.</span>
-            </label>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                className="rounded-[4px] px-3 py-2 text-[12px] text-(--app-muted) hover:bg-(--app-warn)/15 hover:text-(--app-text)"
-                onClick={() => {
-                  setProductionConfirmation(false);
-                  setProductionChecked(false);
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!productionChecked}
-                className="rounded-[4px] bg-[var(--app-warn)] px-3 py-2 text-[12px] font-semibold text-[var(--app-warn-ink)] disabled:cursor-not-allowed disabled:opacity-40"
-                onClick={() => {
-                  setProductionConfirmation(false);
-                  void startSwitch("binance-production", true);
-                }}
-              >
-                Connect Production
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -620,8 +374,8 @@ const THEME_CYCLE = ["black", "dark", "classic", "light", "gruvbox"] as const;
 const THEME_STEP_DEG = 360 / THEME_CYCLE.length;
 const THEME_LABEL: Record<string, string> = {
   black: "True Black",
-  dark: "Vela Muted",
-  classic: "Vela Classic",
+  dark: "Muted",
+  classic: "Classic",
   light: "White",
   gruvbox: "Gruvbox",
 };
@@ -660,6 +414,7 @@ function ThemeIcon({ rotation }: { rotation: number }) {
 
 export function TopBar() {
   const pane = useActivePane();
+  const feedHealth = useFeedHealth();
   const setTimeframe = useAppStore((s) => s.setTimeframe);
   const indicatorMenuOpen = useAppStore((s) => s.indicatorMenuOpen);
   const setIndicatorMenuOpen = useAppStore((s) => s.setIndicatorMenuOpen);
@@ -833,7 +588,7 @@ export function TopBar() {
     ),
     theme: (
       <ToolbarBtn
-        label={`Theme · ${THEME_LABEL[themeName] ?? "Vela Muted"}`}
+        label={`Theme · ${THEME_LABEL[themeName] ?? "Muted"}`}
         className="rounded-full"
         onClick={() => {
           closeAllMenus();
@@ -936,13 +691,20 @@ export function TopBar() {
         type="button"
         data-symbol-search-trigger
         onClick={openSymbolSearch}
-        className="relative z-[2] flex h-[28px] w-[140px] shrink-0 items-center justify-between gap-2 rounded-full bg-[var(--app-elevated)] px-3 hover:bg-[var(--app-border)]"
+        style={
+          {
+            "--feed-color": feedHealth.color,
+            boxShadow:
+              "inset 0 0 0 1px color-mix(in srgb, var(--feed-color) 40%, transparent)",
+          } as CSSProperties
+        }
+        title={`Market feed status: ${feedHealth.label}`}
+        data-feed-state={feedHealth.state}
+        className="relative z-[2] flex h-[28px] shrink-0 items-center rounded-full bg-[color-mix(in_srgb,var(--feed-color)_18%,var(--app-elevated))] px-3 hover:bg-[color-mix(in_srgb,var(--feed-color)_28%,var(--app-elevated))]"
       >
-        {/* Market-feed health leads the ticker: the dot describes the series named
-            right beside it, and this block never carries trading controls. */}
-        <FeedStatusIndicator />
-        <span className="min-w-0 flex-1 truncate text-left text-[13px] font-semibold">{formatTicker(pane.symbol)}</span>
-        <ChevronDown size={12} className="shrink-0 text-(--app-muted)" />
+        {/* Market-feed health colours the pill itself: live, connecting,
+            delayed, or reconnecting, matching the order gate. */}
+        <span className="min-w-0 truncate text-left text-[13px] font-semibold">{formatTicker(pane.symbol)}</span>
       </button>
 
       <button

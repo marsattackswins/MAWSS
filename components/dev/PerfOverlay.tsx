@@ -43,6 +43,8 @@ type Snapshot = {
   frame: { samples: number; fps: number; medianMs: number; p99Ms: number };
   paint: { fps: number; draws: number; busiest: { layer: string; draws: number } | null };
   pointer: { eventsPerSecond: number; dragging: boolean };
+  main: { longTasks: number; longMs: number };
+  animations: number;
 };
 
 type PaintCounters = { draws: number; framesWithDraw: number; dirty: boolean; layers: Map<string, number> };
@@ -51,7 +53,67 @@ const EMPTY: Snapshot = {
   frame: { samples: 0, fps: 0, medianMs: 0, p99Ms: 0 },
   paint: { fps: 0, draws: 0, busiest: null },
   pointer: { eventsPerSecond: 0, dragging: false },
+  main: { longTasks: 0, longMs: 0 },
+  animations: 0,
 };
+
+/** Canvas layer backing sizes, so the report shows how many pixels repaint. */
+function layerSizes(): Record<string, string> {
+  const layers: Record<string, string> = {};
+  for (const canvas of document.querySelectorAll<HTMLCanvasElement>("[data-layer]")) {
+    const layer = canvas.dataset.layer ?? "untagged";
+    const key = layers[layer] ? `${layer}#${Object.keys(layers).length}` : layer;
+    layers[key] = `${canvas.width}x${canvas.height}`;
+  }
+  return layers;
+}
+
+/** Size and shape of saved browser state (empty in a private window). */
+function savedStateSummary() {
+  const keys: Record<string, number> = {};
+  let total = 0;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      const bytes = (localStorage.getItem(key) ?? "").length;
+      keys[key] = bytes;
+      total += bytes;
+    }
+  } catch {
+    // storage blocked
+  }
+  let workspace: Record<string, unknown> | null = null;
+  try {
+    const raw = localStorage.getItem("maws.workspace.v6");
+    const state = raw ? (JSON.parse(raw) as { state?: Record<string, unknown> }).state : undefined;
+    if (state) {
+      const panes = Array.isArray(state.panes) ? (state.panes as Array<Record<string, unknown>>) : [];
+      const studies = panes.reduce((n, p) => n + (Array.isArray(p.studies) ? p.studies.length : 0), 0);
+      const drawings = panes.reduce((n, p) => n + (Array.isArray(p.drawings) ? p.drawings.length : 0), 0);
+      const app = (state.appSettings ?? {}) as Record<string, unknown>;
+      const chart = (state.chartSettings ?? {}) as Record<string, unknown>;
+      workspace = {
+        panes: panes.length,
+        studies,
+        drawings,
+        watchlistSymbols: Array.isArray(state.watchlist) ? state.watchlist.length : 0,
+        layoutCount: state.layoutCount,
+        bottomOpen: state.bottomOpen,
+        rightPanelOpen: state.rightPanelOpen,
+        rightDock: state.rightDock,
+        reduceMotion: state.reduceMotion,
+        themeBackground: app.backgroundColor,
+        fontFamily: app.fontFamily,
+        candleStyle: chart.candleStyle,
+        vertGrid: chart.vertGrid,
+      };
+    }
+  } catch {
+    workspace = { error: "unreadable" };
+  }
+  return { localStorageBytes: total, keys, workspace };
+}
 
 /** Wrap the drawing entry points and hand back the undo. */
 function instrumentDraws(counters: PaintCounters): () => void {
@@ -115,6 +177,22 @@ export function PerfOverlay() {
     let drawsInSecond = 0;
     let pointerDown = false;
     let movesInSecond = 0;
+    let longTasks = 0;
+    let longMs = 0;
+    let observer: PerformanceObserver | null = null;
+    if (typeof PerformanceObserver !== "undefined" && PerformanceObserver.supportedEntryTypes?.includes("longtask")) {
+      observer = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          longTasks += 1;
+          longMs += entry.duration;
+        }
+      });
+      try {
+        observer.observe({ entryTypes: ["longtask"] });
+      } catch {
+        observer = null;
+      }
+    }
 
     const onFrame = (time: number) => {
       if (lastFrame) intervals.push({ at: time, ms: time - lastFrame });
@@ -148,13 +226,21 @@ export function PerfOverlay() {
       counters.draws = 0;
       const busiest = [...counters.layers.entries()].sort((a, b) => b[1] - a[1])[0] ?? null;
       counters.layers.clear();
+      const animations =
+        typeof document.getAnimations === "function"
+          ? document.getAnimations().filter((a) => a.playState === "running").length
+          : 0;
       const next: Snapshot = {
         frame: frameStats(intervals.map((entry) => entry.ms)),
         paint: { fps: paintsInSecond, draws: drawsInSecond, busiest: busiest ? { layer: busiest[0], draws: busiest[1] } : null },
         pointer: { eventsPerSecond: movesInSecond, dragging: pointerDown },
+        main: { longTasks, longMs: +longMs.toFixed(1) },
+        animations,
       };
       paintsInSecond = 0;
       movesInSecond = 0;
+      longTasks = 0;
+      longMs = 0;
       latest.current = next;
       setSnapshot(next);
     }, TICK_MS);
@@ -166,6 +252,7 @@ export function PerfOverlay() {
       window.removeEventListener("pointermove", onPointerMove, true);
       window.removeEventListener("pointerup", onPointerUp, true);
       window.removeEventListener("pointercancel", onPointerUp, true);
+      observer?.disconnect();
       restore();
     };
   }, [enabled]);
@@ -182,7 +269,14 @@ export function PerfOverlay() {
     raf: latest.current.frame,
     paint: latest.current.paint,
     pointer: latest.current.pointer,
+    main: latest.current.main,
+    cssAnimations: latest.current.animations,
     visibility: typeof document === "undefined" ? "" : document.visibilityState,
+    screen: typeof screen === "undefined" ? "" : `${screen.width}x${screen.height}`,
+    visualScale: typeof window === "undefined" ? 0 : (window.visualViewport?.scale ?? 1),
+    cores: typeof navigator === "undefined" ? 0 : (navigator.hardwareConcurrency ?? 0),
+    layers: typeof document === "undefined" ? {} : layerSizes(),
+    saved: typeof window === "undefined" ? null : savedStateSummary(),
   });
 
   const copy = async () => {
@@ -225,6 +319,8 @@ export function PerfOverlay() {
       {row("draw calls/s", String(snapshot.paint.draws))}
       {row("busiest layer", snapshot.paint.busiest ? `${snapshot.paint.busiest.layer} ${snapshot.paint.busiest.draws}` : "—")}
       {row("ptr/s in drag", snapshot.pointer.dragging ? String(snapshot.pointer.eventsPerSecond) : "—")}
+      {row("long tasks/s", `${snapshot.main.longTasks} / ${snapshot.main.longMs} ms`)}
+      {row("css animations", String(snapshot.animations))}
       <button
         type="button"
         onClick={() => void copy()}

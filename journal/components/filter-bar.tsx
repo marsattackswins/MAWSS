@@ -62,7 +62,9 @@ function BackToChart() {
       title="Back to the trading view (Esc also closes)"
       onClick={() => {
         if (embedded) window.parent.postMessage({ source: "maws-journal", type: "close" }, "*");
-        else router.push("/");
+        else {
+          router.push("/");
+        }
       }}
     >
       <Undo2 className="h-3.5 w-3.5" />

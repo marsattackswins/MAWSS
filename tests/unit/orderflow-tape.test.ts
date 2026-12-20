@@ -148,6 +148,25 @@ describe("big prints", () => {
   });
 });
 
+test("backfill merges older trades and keeps live prints newest-first", () => {
+  const model = new TapeModel();
+  // Live trade arrives first, then the REST backfill covers older prints.
+  model.ingest(trade({ id: 3, timeMs: BASE + 3_000, qty: 2, side: "buy" }));
+  const changed = model.ingestBackfill([
+    trade({ id: 1, timeMs: BASE + 1_000, qty: 1, side: "sell" }),
+    trade({ id: 2, timeMs: BASE + 2_000, qty: 4, side: "buy" }),
+    trade({ id: 3, timeMs: BASE + 3_000, qty: 2, side: "buy" }),
+  ]);
+  expect(changed).toBe(true);
+  const snapshot = model.snapshot(10);
+  expect(snapshot.rows.map((row) => row.id)).toEqual([3, 2, 1]);
+  expect(snapshot.size).toBe(3);
+  expect(snapshot.oneMinute.buyQty).toBe(6);
+  expect(snapshot.oneMinute.sellQty).toBe(1);
+  // Repeating the same backfill changes nothing.
+  expect(model.ingestBackfill([trade({ id: 1, timeMs: BASE + 1_000, qty: 1, side: "sell" })])).toBe(false);
+});
+
 test("clear resets rows, windows and the threshold", () => {
   const model = new TapeModel();
   model.ingest(trade({ id: 1, qty: 5 }));

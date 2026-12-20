@@ -6,7 +6,8 @@ import { Dialog } from '../ui/components/dialog';
 import { injectStyles } from '../ui/styles';
 import { iconEl } from '../ui/icons';
 import { tickerIconEl, baseOf } from './symbol-icon';
-import { symbolRanking, symbolFavorite } from './contributions';
+import { symbolRanking, symbolFavorite, symbolQuote } from './contributions';
+import { fmtPrice } from './format';
 import { isGroupRow, groupKeyOf, groupMembers, defaultMemberOf } from '../data/symbol-groups';
 
 /** First occurrence wins, keyed by venue+ticker — a ranking hook may inject an entry
@@ -126,52 +127,106 @@ const CSS = `
    scrolling padded body is not an option — browsers pin sticky boxes to the
    scroller's content box, so the head lands one padding below the top and covers
    the first row. */
-.vela-sp-head { flex: none; padding: var(--vela-space-4) var(--vela-space-4) 0; }
+.vela-sp-dialog { width: min(760px, 94vw); max-width: min(760px, 94vw); }
+/* Top block: the title bar and the search block share one tint, closed by the rail —
+   the same palette the settings panel uses for its header (4.5% wash + soft rule). */
+.vela-sp-dialog .vela-dialog-header {
+    gap: 10px;
+    padding: 12px 12px 12px 16px;
+    background: color-mix(in srgb, var(--vela-fg) 4.5%, var(--vela-surface));
+    border-bottom: 1px solid color-mix(in srgb, var(--vela-border) 70%, transparent);
+}
+.vela-dialog-title.vela-sp-title { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.vela-sp-head {
+    flex: none;
+    padding: var(--vela-space-4) var(--vela-space-4) 0;
+    background: color-mix(in srgb, var(--vela-fg) 4.5%, var(--vela-surface));
+}
 .vela-sp-searchrow {
     display: flex;
     align-items: center;
     gap: 8px;
     height: 40px;
     padding: 0 12px;
-    background: var(--vela-surface-elev);
+    background: color-mix(in srgb, var(--vela-fg) 4%, var(--vela-surface));
     border: 1px solid var(--vela-border);
     border-radius: 8px;
+    transition: border-color var(--vela-dur-fast) ease, background var(--vela-dur-fast) ease;
 }
-.vela-sp-searchrow:focus-within { border-color: var(--vela-border-strong); }
+.vela-sp-searchrow:focus-within { border-color: var(--vela-border-strong); background: var(--vela-surface); }
 .vela-sp-searchrow .vela-icon { color: var(--vela-fg-muted); }
 .vela-sp-input {
     flex: 1;
     background: transparent;
     color: var(--vela-fg);
     border: none;
-    font-size: 14px;
+    font-size: 13px;
     outline: none;
     text-transform: uppercase;
 }
-.vela-sp-input::placeholder { text-transform: none; }
-.vela-sp-tabs { display: flex; gap: 14px; margin: 12px 2px 0; border-bottom: 1px solid var(--vela-border); padding-bottom: 8px; }
+.vela-sp-input::placeholder { text-transform: none; color: var(--vela-fg-muted); }
+/* Asset-class strip: a full-bleed rail like the settings panel's — a hairline band
+   with the tabs spread edge to edge and colour-only states. */
+.vela-sp-tabs {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin: 12px calc(var(--vela-space-4) * -1) 0;
+    padding: 8px 2px;
+    background: color-mix(in srgb, var(--vela-fg) 2%, var(--vela-surface));
+    border-bottom: 1px solid var(--vela-border);
+}
+.vela-sp-tab {
+    all: unset;
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    height: 30px;
+    padding: 0 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    color: var(--vela-fg-muted);
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: color 160ms ease;
+}
+.vela-sp-tab:hover, .vela-sp-tab[data-active] { color: var(--vela-fg-bright); }
+.vela-sp-cols, .vela-sp-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 130px 104px 34px;
+    align-items: center;
+    column-gap: 12px;
+}
+.vela-sp-cols {
+    margin: 0 calc(var(--vela-space-4) * -1);
+    padding: 8px var(--vela-space-4);
+    border-bottom: 1px solid var(--vela-border);
+    background: color-mix(in srgb, var(--vela-surface-elev) 35%, transparent);
+    color: var(--vela-fg-muted);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+.vela-sp-col-price { text-align: right; }
+.vela-sp-col-exchange { text-align: right; }
+.vela-sp-col-fav { text-align: right; }
 /* Mobile (fullscreen dialog): the asset-class strip scrolls sideways instead of
    overflowing the body, and the result list stops capping itself — it fills the
    rest of the screen. The bottom inset (+ safe area) is the kit's: every mobile
    dialog body carries it, flush or not, so the list adds none of its own. */
-[data-layout='mobile'] .vela-sp-tabs { overflow-x: auto; scrollbar-width: none; gap: 6px; }
+[data-layout='mobile'] .vela-sp-tabs { overflow-x: auto; scrollbar-width: none; }
 [data-layout='mobile'] .vela-sp-tabs::-webkit-scrollbar { display: none; }
-[data-layout='mobile'] .vela-sp-tab { flex: none; padding: 7px 10px; }
 [data-layout='mobile'] .vela-sp-list { flex: 1 1 auto; max-height: none; margin-bottom: 0; }
-.vela-sp-tab {
-    all: unset;
-    padding: 3px 10px;
-    border-radius: 5px;
-    cursor: pointer;
-    color: var(--vela-fg-muted);
-    font-size: 13px;
-    font-weight: 600;
-}
-.vela-sp-tab:hover { color: var(--vela-fg); }
-.vela-sp-tab[data-active] { background: var(--vela-selected-bg); color: var(--vela-selected-fg); }
+[data-layout='mobile'] .vela-sp-cols,
+[data-layout='mobile'] .vela-sp-row { grid-template-columns: minmax(0, 1fr) 92px 34px; }
+[data-layout='mobile'] .vela-sp-price,
+[data-layout='mobile'] .vela-sp-col-price { display: none; }
 .vela-sp-list {
     min-height: 0;
-    margin: var(--vela-space-2) var(--vela-space-4) var(--vela-space-4);
+    margin: 0;
     max-height: 46vh;
     overflow: auto;
 }
@@ -183,45 +238,63 @@ const CSS = `
     background-clip: padding-box;
 }
 .vela-sp-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 7px 10px;
-    border-radius: 8px;
+    padding: 9px var(--vela-space-4);
+    border-bottom: 1px solid color-mix(in srgb, var(--vela-border) 60%, transparent);
     cursor: pointer;
 }
 .vela-sp-row:hover, .vela-sp-row[data-highlighted] { background: var(--vela-hover); }
+.vela-sp-asset { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .vela-sp-avatar {
-    width: 28px;
-    height: 28px;
+    width: 30px;
+    height: 30px;
     border-radius: 50%;
     flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     color: var(--vela-fg-on-fill);
-    font-size: var(--vela-font-size-md);
+    font-size: var(--vela-font-size-sm);
     font-weight: 700;
 }
-.vela-sp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.vela-sp-ticker { font-weight: 700; color: var(--vela-fg-bright); font-size: 14px; text-transform: uppercase; }
+.vela-sp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.vela-sp-ticker {
+    font-weight: 700;
+    color: var(--vela-fg-bright);
+    font-size: 13px;
+    letter-spacing: 0.01em;
+    text-transform: uppercase;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 .vela-sp-desc { color: var(--vela-fg-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vela-sp-price { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; font-variant-numeric: tabular-nums; }
+.vela-sp-price-val { color: var(--vela-fg-bright); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.vela-sp-price-empty { color: var(--vela-fg-muted); font-size: 12px; }
+.vela-sp-change { font-size: 11px; font-weight: 600; white-space: nowrap; }
+.vela-sp-change[data-dir='up'] { color: var(--vela-up); }
+.vela-sp-change[data-dir='down'] { color: var(--vela-down); }
+.vela-sp-change[data-dir='flat'] { color: var(--vela-fg-muted); }
+.vela-sp-venue { display: flex; justify-content: flex-end; min-width: 0; }
 .vela-sp-badge {
-    flex: none;
-    padding: 2px 8px;
+    max-width: 100%;
+    padding: 3px 7px;
     border-radius: 4px;
-    background: var(--vela-surface-elev);
     border: 1px solid var(--vela-border);
+    background: transparent;
     color: var(--vela-fg-muted);
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 /* Provider brand marks — fixed by the venue, deliberately outside the theme palette. */
 .vela-sp-badge[data-p='binance'] { color: #f0b90b; } /* palette-exempt: venue brand mark */
 .vela-sp-badge[data-p='hyperliquid'] { color: #50d2c1; } /* palette-exempt: venue brand mark */
-.vela-sp-empty { padding: var(--vela-space-3); color: var(--vela-fg-muted); text-align: center; }
+.vela-sp-empty { padding: var(--vela-space-4); color: var(--vela-fg-muted); text-align: center; }
 /* Grouped listings (futures roots): the chevron unfolds members inline, indented. */
 .vela-sp-expander {
     all: unset;
@@ -236,6 +309,7 @@ const CSS = `
     color: var(--vela-fg-muted);
 }
 .vela-sp-expander:hover { background: var(--vela-surface-elev); color: var(--vela-fg); }
+.vela-sp-fav { display: flex; justify-content: flex-end; }
 .vela-sp-star {
     all: unset;
     flex: none;
@@ -247,20 +321,14 @@ const CSS = `
     border-radius: 4px;
     color: var(--vela-fg-muted);
     cursor: pointer;
-    opacity: 0.3;
+    opacity: 0.35;
     transition: opacity 0.15s ease, color 0.15s ease;
 }
-.vela-sp-row:hover .vela-sp-star, .vela-sp-star[data-on="1"] {
-    opacity: 1;
-}
-.vela-sp-star[data-on="1"] {
-    color: #50d2c1;
-}
-.vela-sp-star:hover {
-    color: #80e8db;
-}
+.vela-sp-row:hover .vela-sp-star, .vela-sp-star[data-on="1"] { opacity: 1; }
+.vela-sp-star[data-on="1"] { color: #50d2c1; }
+.vela-sp-star:hover { color: #80e8db; }
 
-.vela-sp-row[data-member] { padding-left: 34px; }
+.vela-sp-row[data-member] .vela-sp-asset { padding-left: 26px; }
 `;
 
 export interface SymbolPickerOptions {
@@ -305,7 +373,7 @@ export class SymbolPicker {
 
         this.input = doc.createElement('input');
         this.input.className = 'vela-sp-input';
-        this.input.placeholder = 'Search symbol…';
+        this.input.placeholder = 'Search symbol or contract…';
         this.input.setAttribute('spellcheck', 'false');
         const searchRow = doc.createElement('div');
         searchRow.className = 'vela-sp-searchrow';
@@ -327,7 +395,20 @@ export class SymbolPicker {
             });
             this.tabs.appendChild(b);
         }
-        head.append(searchRow, this.tabs);
+        const cols = doc.createElement('div');
+        cols.className = 'vela-sp-cols';
+        for (const [label, cls] of [
+            ['Asset', ''],
+            ['Price / 24H', 'vela-sp-col-price'],
+            ['Exchange', 'vela-sp-col-exchange'],
+            ['Fav', 'vela-sp-col-fav'],
+        ] as const) {
+            const cell = doc.createElement('span');
+            if (cls) cell.className = cls;
+            cell.textContent = label;
+            cols.appendChild(cell);
+        }
+        head.append(searchRow, this.tabs, cols);
         this.list = doc.createElement('div');
         this.list.className = 'vela-sp-list';
         // Infinite scroll: nearing the bottom grows the page and APPENDS the new rows —
@@ -344,6 +425,7 @@ export class SymbolPicker {
         this.dialog = new Dialog({
             title: 'Symbol Search',
             host: opts.host,
+            className: 'vela-sp-dialog',
             closeOnInteractOutside: true,
             flush: true,
             content: (body) => body.append(head, this.list),
@@ -365,6 +447,8 @@ export class SymbolPicker {
                 opts.onOpenChange?.(open);
             },
         });
+
+        this.dialog.titleEl.classList.add('vela-sp-title');
 
         this.input.addEventListener('input', () => {
             const next = this.input.value.toUpperCase();
@@ -596,7 +680,9 @@ export class SymbolPicker {
         d.className = 'vela-sp-desc';
         d.textContent = s.description ?? (s.type ?? '');
         main.append(t, d);
-        row.append(av, main);
+        const asset = doc.createElement('span');
+        asset.className = 'vela-sp-asset';
+        asset.append(av, main);
         if (isGroupRow(s)) {
             // The chevron unfolds the members inline; the row itself LOADS (the default
             // member) — a root must never be a dead click.
@@ -605,17 +691,42 @@ export class SymbolPicker {
             expander.className = 'vela-sp-expander';
             expander.setAttribute('aria-label', 'Show contracts');
             expander.appendChild(iconEl(this.expanded.has(groupKeyOf(s)) ? 'chevron-down' : 'chevron-right', doc));
-            row.appendChild(expander);
+            asset.appendChild(expander);
         } else if (s.group != null && this.expanded.has(groupKeyOf(s))) row.dataset.member = '1';
+        row.appendChild(asset);
+        const price = doc.createElement('span');
+        price.className = 'vela-sp-price';
+        const quote = symbolQuote()?.(s.ticker);
+        if (quote) {
+            const val = doc.createElement('span');
+            val.className = 'vela-sp-price-val';
+            val.textContent = `$${fmtPrice(quote.price)}`;
+            const chg = doc.createElement('span');
+            chg.className = 'vela-sp-change';
+            chg.dataset.dir = quote.changePct > 0 ? 'up' : quote.changePct < 0 ? 'down' : 'flat';
+            chg.textContent = `${quote.changePct >= 0 ? '+' : ''}${quote.changePct.toFixed(2)}%`;
+            price.append(val, chg);
+        } else {
+            const empty = doc.createElement('span');
+            empty.className = 'vela-sp-price-empty';
+            empty.textContent = '—';
+            price.appendChild(empty);
+        }
+        row.appendChild(price);
+        const venueCell = doc.createElement('span');
+        venueCell.className = 'vela-sp-venue';
         if (venue) {
             const badge = doc.createElement('span');
             badge.className = 'vela-sp-badge';
             // Brand colors key on the PROVIDER id; the visible text is the venue label.
             badge.dataset.p = s.provider ?? venue;
             badge.textContent = venue;
-            row.appendChild(badge);
+            venueCell.appendChild(badge);
         }
+        row.appendChild(venueCell);
 
+        const favCell = doc.createElement('span');
+        favCell.className = 'vela-sp-fav';
         const fav = symbolFavorite();
         if (fav) {
             const star = doc.createElement('button');
@@ -624,8 +735,9 @@ export class SymbolPicker {
             star.appendChild(iconEl(isFav ? 'diamond-filled' : 'diamond', doc));
             if (isFav) star.dataset.on = '1';
             star.title = isFav ? 'Remove from Wishlist' : 'Add to Wishlist';
-            row.appendChild(star);
+            favCell.appendChild(star);
         }
+        row.appendChild(favCell);
 
         return row;
     }

@@ -8,11 +8,11 @@
  * what blocks the order can never disagree. It leads the ticker in the top-left
  * symbol block, beside the series it describes.
  *
- * Colours come from the app theme's own tokens (`--app-up` / `--app-down` /
- * `--app-muted`), which `applyAppTheme` rewrites whenever the theme changes, so
- * the dot follows Vela Muted / Classic / Light / Gruvbox instead of hardcoding
- * the muted palette. `--app-warn` is not a universal token; it falls back to the
- * TradingView warning orange so the default theme is unchanged.
+ * Colours are fixed, vivid status tones shared by every surface that shows feed
+ * health (this dot and the topbar asset pill). Theme market tokens are too
+ * close together in Muted and Gruvbox (sage vs. rose; tan vs. sienna), so a
+ * tint built from them was hard to tell apart. These four stay distinct on
+ * dark and light surfaces alike.
  *
  * The markup (span[role="status"] + "Market feed status: <state>" aria-label +
  * background color) is the one the e2e suite has asserted since the ChartCanvas
@@ -25,35 +25,34 @@ import { useActivePane } from "@/lib/store";
 import type { Timeframe } from "@/types";
 
 const COLORS = {
-  connecting: "var(--app-muted, #787b86)",
-  live: "var(--app-up, #089981)",
-  delayed: "var(--app-down, #f23645)",
-  reconnecting: "var(--app-warn, #ff9800)",
+  connecting: "#94a3b8",
+  live: "#22c55e",
+  delayed: "#ef4444",
+  reconnecting: "#f59e0b",
 } as const;
 
-type FeedHealth = { label: string; color: string };
+export type FeedState = keyof typeof COLORS;
+export type FeedHealth = { state: FeedState; label: string; color: string };
 
 function readFeedHealth(symbol: string, timeframe: Timeframe): FeedHealth {
   // Recovery outranks the stale snapshot: the socket is already being replaced.
   if (mawsFeed.isKlineRecovering(symbol, timeframe)) {
-    return { label: "Reconnecting", color: COLORS.reconnecting };
+    return { state: "reconnecting", label: "Reconnecting", color: COLORS.reconnecting };
   }
   const status = mawsFeed.getKlineStatus(symbol, timeframe);
-  if (status === "live") return { label: "Live", color: COLORS.live };
-  if (status === "delayed") return { label: "Data delayed", color: COLORS.delayed };
-  // "idle" and "connecting" both read as Connecting: the dot is shown before
+  if (status === "live") {
+    return { state: "live", label: "Live", color: COLORS.live };
+  }
+  if (status === "delayed") {
+    return { state: "delayed", label: "Data delayed", color: COLORS.delayed };
+  }
+  // "idle" and "connecting" both read as Connecting: the state is shown before
   // the first frame, and color is never the only signal.
-  return { label: "Connecting", color: COLORS.connecting };
+  return { state: "connecting", label: "Connecting", color: COLORS.connecting };
 }
 
-export function FeedStatusIndicator({
-  testId = "feed-status",
-  className = "",
-}: {
-  /** Distinct id where a second dot (the bottom bar) lives on the same page. */
-  testId?: string;
-  className?: string;
-} = {}) {
+/** Shared feed-health state for surfaces that colour themselves instead of showing a dot. */
+export function useFeedHealth(): FeedHealth {
   const pane = useActivePane();
   const [health, setHealth] = useState<FeedHealth>(() =>
     readFeedHealth(pane.symbol, pane.timeframe),
@@ -68,12 +67,26 @@ export function FeedStatusIndicator({
     return () => window.clearInterval(id);
   }, [pane.symbol, pane.timeframe]);
 
+  return health;
+}
+
+export function FeedStatusIndicator({
+  testId = "feed-status",
+  className = "",
+}: {
+  /** Distinct id where a second dot (the bottom bar) lives on the same page. */
+  testId?: string;
+  className?: string;
+} = {}) {
+  const health = useFeedHealth();
+
   return (
     <span
       role="status"
       aria-label={`Market feed status: ${health.label}`}
       title={`Market feed status: ${health.label}`}
       data-testid={testId}
+      data-feed-state={health.state}
       className={className}
       style={{
         display: "inline-block",

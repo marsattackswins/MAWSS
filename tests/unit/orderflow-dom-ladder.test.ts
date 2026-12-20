@@ -6,7 +6,12 @@ import {
   DomLadderModel,
   stepDecimals,
 } from "@/lib/orderflow/dom-ladder-model";
-import { formatDomPrice, formatDomSignedSize, formatDomSize } from "@/lib/orderflow/format";
+import {
+  formatDomPrice,
+  formatDomSignedSize,
+  formatDomSize,
+  formatSpreadPct,
+} from "@/lib/orderflow/format";
 
 function makeBook(over: Partial<DepthBook> = {}): DepthBook {
   return {
@@ -57,6 +62,17 @@ describe("DOM ladder auto step and formatting", () => {
     expect(formatDomSize(486, "usd")).toBe("486");
     expect(formatDomSignedSize(403_000, "usd")).toBe("+403K");
     expect(formatDomSignedSize(-136_000, "usd")).toBe("-136K");
+  });
+
+  it("formats the spread percent of mid in fixed decimals, not exponent form", () => {
+    // 0.1 / 45,696.65 * 100 = 0.0002188%
+    expect(formatSpreadPct(0.1, 45_696.65)).toBe("0.0002%");
+    // 1.00 / 94,240.5 * 100 = 0.00106%
+    expect(formatSpreadPct(1, 94_240.5)).toBe("0.0011%");
+    expect(formatSpreadPct(0.5, 100.25)).toBe("0.499%");
+    expect(formatSpreadPct(2, 100)).toBe("2.00%");
+    expect(formatSpreadPct(null, 100)).toBe("—");
+    expect(formatSpreadPct(0.1, null)).toBe("—");
   });
 });
 

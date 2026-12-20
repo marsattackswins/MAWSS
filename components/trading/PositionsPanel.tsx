@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect as useReactEffect, useState as useReactState } from "react";
+import { useEffect as useReactEffect, useState as useReactState, type ReactNode } from "react";
 import { formatPrice } from "@/lib/maws/feed";
 import { formatTicker } from "@/lib/maws/universe";
-import { disconnectLiveBroker, profileLabel, profilePhaseLabel } from "@/lib/live/bridge";
+import { liveApi } from "@/lib/live/api";
 import { useLiveStore } from "@/lib/live/store";
 import { useBrokerBook } from "@/lib/selectors/broker";
 import { useAppStore } from "@/lib/store";
@@ -15,9 +15,30 @@ import {
 import { formatNum, formatSignedNum, formatSignedUsd } from "@/lib/trading/format";
 import { PerformancePanel } from "@/components/trading/PerformancePanel";
 import { timezoneIana } from "@/lib/timezone";
-import { PanelEmpty, PanelWaiting } from "@/components/ui/panel-states";
+import { PanelEmpty, PanelFailed, PanelWaiting } from "@/components/ui/panel-states";
 import { useQuotes } from "@/lib/use-quotes";
-import type { BalanceHistoryEntry, OrderHistoryEntry } from "@/types";
+import type { HistoryIncomeDto, HistoryOrderDto, LiveHistoryDto } from "@/lib/live/types";
+import type { OrderHistoryEntry } from "@/types";
+import { ChevronsDown, Maximize2, RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
+
+// ── Shared table chrome ──────────────────────────────────────────────────────
+// One compact, app-native table look for every tab: small uppercase headers,
+// hairline row borders, tabular numbers, and a subtle row hover.
+
+const PANEL_TAB_TITLE = {
+  positions: "Positions",
+  orders: "Orders",
+  orderHistory: "Order History",
+  balanceHistory: "Balance History",
+  performance: "Performance",
+} as const;
+
+const TABLE = "w-full text-left text-[12px] tabular-nums";
+const THEAD = "sticky top-0 z-10 border-b border-(--app-border) bg-[var(--maws-panel)] text-(--app-muted)";
+const TH = "px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.08em] whitespace-nowrap";
+const TD = "px-3 py-2 whitespace-nowrap";
+const ROW = "border-b border-(--app-border)/60 text-(--app-text) transition-colors hover:bg-(--app-hover)";
 
 /** Re-renders once per second so relative timestamps stay current. */
 function useNowTick(enabled: boolean): number {
@@ -40,32 +61,43 @@ export function FreshnessBadge({ live }: { live: boolean }) {
   const ageS = lastEventAt == null ? null : Math.max(0, Math.round((now - lastEventAt) / 1000));
   const isStale = stale || ageS == null || ageS > 15;
   const label = isStale
-    ? `Stale · last update ${ageS == null ? "—" : `${ageS}s`} ago`
-    : `Live · updated ${ageS}s ago`;
+    ? `Stale · ${ageS == null ? "—" : `${ageS}s`} ago`
+    : `Live · ${ageS}s ago`;
   return (
-    <span className="whitespace-nowrap text-[11px] font-semibold" style={{ color: isStale ? "#f0b90b" : "var(--app-up)" }}>
+    <span
+      className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] font-semibold uppercase tracking-[0.06em]"
+      style={{ color: isStale ? "#f0b90b" : "var(--app-up)" }}
+    >
+      <span
+        className="h-1.5 w-1.5 rounded-full"
+        style={{ backgroundColor: isStale ? "#f0b90b" : "var(--app-up)" }}
+      />
       {label}
     </span>
   );
 }
-import { ChevronDown, ChevronsDown, Columns3, Download, LogOut, Maximize2, Plug } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 
 function Metric({
   label,
   value,
-  tone,
+  tone = "muted",
+  title,
 }: {
   label: string;
   value: string;
   tone?: "up" | "down" | "muted";
+  title?: string;
 }) {
   const color =
-    tone === "up" ? "text-[var(--app-up)]" : tone === "down" ? "text-[var(--app-down)]" : "text-(--app-text)";
+    tone === "up"
+      ? "color-mix(in srgb, var(--app-up) 72%, var(--app-text))"
+      : tone === "down"
+        ? "color-mix(in srgb, var(--app-down) 72%, var(--app-text))"
+        : "var(--app-text)";
   return (
-    <span className="flex flex-col justify-center gap-1 whitespace-nowrap border-l border-[var(--maws-border)] px-4 py-1 first:border-l-0">
-      <span className="text-[11px] font-semibold uppercase leading-none tracking-[0.08em] text-(--app-muted)">{label}</span>
-      <span className={`text-[13px] font-semibold leading-none ${color}`}>{value}</span>
+    <span className="inline-flex shrink-0 items-baseline gap-1 whitespace-nowrap" title={title ?? label}>
+      <span className="text-[10px] font-semibold uppercase leading-none tracking-[0.06em] text-(--app-muted)">{label}</span>
+      <span className="text-[11px] font-semibold leading-none tabular-nums" style={{ color }}>{value}</span>
     </span>
   );
 }
@@ -100,7 +132,7 @@ export function PnlCell({
         <span
           role="status"
           aria-label={ageS != null ? `Unrealized PnL is a fill-time snapshot, mark age ${ageS} seconds` : "Unrealized PnL is a fill-time snapshot"}
-          className="ml-1 align-[2px] text-[11px] font-bold uppercase text-[#f0b90b]"
+          className="ml-1 align-[2px] text-[10px] font-bold uppercase text-[#f0b90b]"
         >
           stale
         </span>
@@ -126,7 +158,7 @@ function RiskBar({ entry, last, sl }: { entry: number; last: number; sl: number 
       role="img"
       aria-label={`Risk: ${pct}% of the way from entry to stop loss`}
       title={`${pct}% of the way from entry to stop loss`}
-      className="mt-1 block h-[3px] w-[64px] overflow-hidden rounded-full bg-(--app-faint)/40"
+      className="mt-1 block h-[3px] w-[60px] overflow-hidden rounded-full bg-(--app-faint)/40"
     >
       <span
         className="block h-full rounded-full"
@@ -156,36 +188,96 @@ function formatStamp(ms: number, timeZone = "UTC") {
   return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")}`;
 }
 
+/** Compact rounded badge tinted with an opaque mix of its color and the panel. */
+function Pill({
+  color,
+  children,
+  title,
+}: {
+  color: string;
+  children: ReactNode;
+  title?: string;
+}) {
+  return (
+    <span
+      title={title}
+      className="inline-flex h-[18px] shrink-0 items-center rounded-[3px] px-1.5 text-[10px] font-semibold uppercase tracking-[0.04em]"
+      style={{
+        color,
+        background: `color-mix(in srgb, ${color} 14%, var(--maws-panel))`,
+        border: `1px solid color-mix(in srgb, ${color} 32%, transparent)`,
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
+function SideBadge({ side }: { side: "long" | "short" | "buy" | "sell" }) {
+  const isUp = side === "long" || side === "buy";
+  return (
+    <Pill color={isUp ? "var(--app-accent)" : "var(--app-down)"}>
+      {isUp ? (side === "buy" ? "Buy" : "Long") : side === "sell" ? "Sell" : "Short"}
+    </Pill>
+  );
+}
+
 function StatusTone({ status }: { status: string }) {
   const color =
     status === "filled"
-      ? "text-[var(--app-up)]"
+      ? "var(--app-up)"
       : status === "cancelled"
-        ? "text-[var(--app-warn)]"
+        ? "var(--app-warn)"
         : status === "rejected"
-          ? "text-[var(--app-down)]"
-          : "text-(--app-muted)";
-  return <span className={`capitalize ${color}`}>{status}</span>;
+          ? "var(--app-down)"
+          : "var(--app-muted)";
+  return <Pill color={color}>{status}</Pill>;
 }
 
 function SymbolChip({ symbol }: { symbol: string }) {
   return (
-    <span className="inline-flex items-center rounded-[4px] bg-(--app-hover) px-2 py-1 text-[11px] text-(--app-text)">
+    <span className="inline-flex items-center rounded-[3px] bg-(--app-hover) px-1.5 py-[3px] text-[11px] font-medium text-(--app-text)">
       {formatTicker(symbol)}
     </span>
   );
 }
 
-function TableTools() {
+/** Small bordered action button used in table rows and tab toolbars. */
+function ActionButton({
+  children,
+  onClick,
+  disabled = false,
+  title,
+  tone = "muted",
+}: {
+  children: ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+  title?: string;
+  tone?: "muted" | "warn" | "danger" | "accent";
+}) {
+  const toneClass =
+    tone === "danger"
+      ? "hover:border-(--app-down) hover:text-(--app-down)"
+      : tone === "warn"
+        ? "hover:border-[#f0b90b] hover:text-[#f0b90b]"
+        : tone === "accent"
+          ? "hover:border-(--app-accent) hover:text-(--app-accent)"
+          : "hover:border-(--app-muted) hover:text-(--app-text)";
   return (
-    <span className="flex justify-end gap-2 text-(--app-muted)">
-      <Download size={13} />
-      <Columns3 size={13} />
-    </span>
+    <button
+      type="button"
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+      className={`inline-flex h-[22px] shrink-0 items-center gap-1 rounded-[4px] border border-(--app-border) bg-transparent px-2 text-[11px] font-medium text-(--app-muted) transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${toneClass}`}
+    >
+      {children}
+    </button>
   );
 }
 
-type OrderFilter = "all" | "filled" | "cancelled" | "rejected";
+// ── Metrics ─────────────────────────────────────────────────────────────────
 
 export function useTradingMetrics() {
   const connected = useAppStore((s) => s.connectedBroker);
@@ -212,18 +304,19 @@ export function useTradingMetrics() {
   const liveMetricsSafe = liveMetrics ?? { realizedPnl: 0, commission: 0, fundingFee: 0, netRealized: 0, fetchedAt: null };
   const unrealized = live ? liveAcc.unrealized : 0;
   const margin = live ? liveAcc.margin : 0;
-  const orderMargin = live ? 0 : 0;
   const equity = live ? liveAcc.equity : 0;
   const accountBalance = live ? liveAcc.balance : 0;
   const available = live ? liveAcc.available : 0;
   const realizedShown = live ? liveMetricsSafe.realizedPnl : 0;
-  const buffer = margin + orderMargin <= 0 ? 100 : (equity / (margin + orderMargin)) * 100;
+  // Share of equity that is still free margin (100% = no margin in use).
+  const buffer = equity > 0 ? Math.max(0, Math.min(100, (1 - margin / equity) * 100)) : 100;
   const pnlTone = (v: number): "up" | "down" | "muted" =>
     v > 0 ? "up" : v < 0 ? "down" : "muted";
 
   return {
     connected,
     live,
+    leverage,
     liveAcc,
     liveMetrics: liveMetricsSafe,
     liveFills,
@@ -236,7 +329,6 @@ export function useTradingMetrics() {
     unrealized,
     margin,
     available,
-    orderMargin,
     buffer,
     pnlTone,
   };
@@ -244,7 +336,6 @@ export function useTradingMetrics() {
 
 export function TradingMetrics() {
   const {
-    connected,
     live,
     liveMetrics,
     accountBalance,
@@ -256,37 +347,52 @@ export function TradingMetrics() {
   } = useTradingMetrics();
 
   return (
-    <div className="ml-auto flex shrink-0 items-stretch">
-      <Metric label="Balance" value={formatNum(accountBalance)} />
-      <Metric label="Equity" value={formatNum(equity)} />
+    <div className="flex shrink-0 items-center gap-3 whitespace-nowrap">
+      <Metric label="BAL" title="Balance" value={formatNum(accountBalance)} />
+      <Metric label="EQ" title="Equity" value={formatNum(equity)} />
       {live ? (
         <>
           <Metric
-            label="Realized"
+            label="RLZ"
+            title="Realized P&L"
             value={formatSigned(liveMetrics.realizedPnl)}
             tone={liveMetrics.realizedPnl >= 0 ? "up" : "down"}
           />
-          <Metric label="Commission" value={formatNum(liveMetrics.commission)} />
+          <Metric label="COM" title="Commission" value={formatNum(liveMetrics.commission)} />
           <Metric
-            label="Funding"
+            label="FND"
+            title="Funding"
             value={formatSigned(liveMetrics.fundingFee)}
             tone={liveMetrics.fundingFee >= 0 ? "up" : "down"}
           />
           <Metric
-            label="Net Realized"
+            label="NET"
+            title="Net realized"
             value={formatSigned(liveMetrics.netRealized)}
             tone={liveMetrics.netRealized >= 0 ? "up" : "down"}
           />
         </>
       ) : (
-        <Metric label="Realized" value={formatSigned(realizedShown)} tone={realizedShown >= 0 ? "up" : "down"} />
+        <Metric
+          label="RLZ"
+          title="Realized P&L"
+          value={formatSigned(realizedShown)}
+          tone={realizedShown >= 0 ? "up" : "down"}
+        />
       )}
-      <Metric label="Unrealized" value={formatSigned(unrealized)} tone={unrealized >= 0 ? "up" : "down"} />
-      <Metric label="Available" value={formatNum(available)} />
-      <Metric label="Buffer" value={`${formatNum(buffer, 0)}%`} />
+      <Metric
+        label="UPNL"
+        title="Unrealized P&L"
+        value={formatSigned(unrealized)}
+        tone={unrealized >= 0 ? "up" : "down"}
+      />
+      <Metric label="AVL" title="Available" value={formatNum(available)} />
+      <Metric label="BUF" title="Buffer (free margin share)" value={`${formatNum(buffer, 0)}%`} />
     </div>
   );
 }
+
+// ── Position rows ───────────────────────────────────────────────────────────
 
 export type PosRow = {
   id: string;
@@ -296,6 +402,7 @@ export type PosRow = {
   qty: number;
   tp: number | null;
   sl: number | null;
+  liq: number | null;
   leverage: number;
   last: number;
   pnl: number;
@@ -331,6 +438,7 @@ export function computePosRows(
           qty: p.qty,
           tp: p.tp,
           sl: p.sl,
+          liq: p.liq,
           leverage: p.leverage,
           last,
           pnl,
@@ -354,6 +462,7 @@ export function computePosRows(
           qty: p.qty,
           tp: p.tp,
           sl: p.sl,
+          liq: p.liq,
           leverage: p.leverage,
           last,
           pnl: p.side === "long" ? (last - p.entry) * p.qty : (p.entry - last) * p.qty,
@@ -363,55 +472,473 @@ export function computePosRows(
       });
 }
 
+// ── Positions tab ───────────────────────────────────────────────────────────
+
+function PositionsTable({
+  rows,
+  live,
+  mutationBlocked,
+}: {
+  rows: PosRow[];
+  live: boolean;
+  mutationBlocked: boolean;
+}) {
+  return (
+    <table className={`${TABLE} min-w-[940px]`}>
+      <thead className={THEAD}>
+        <tr>
+          <th className={TH}>Symbol</th>
+          <th className={`${TH} text-right`}>Entry</th>
+          <th className={`${TH} text-right`}>Mark</th>
+          <th className={`${TH} text-right`}>TP</th>
+          <th className={`${TH} text-right`}>SL</th>
+          <th className={`${TH} text-right`}>Liq.</th>
+          <th className={`${TH} text-right`}>Margin</th>
+          <th className={`${TH} text-right`}>Lev</th>
+          <th className={`${TH} text-right`}>Size</th>
+          <th className={`${TH} text-right`}>Unrealized P&L</th>
+          <th className={`${TH} text-right`}>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((p) => {
+          const pnl = p.pnl;
+          const notional = p.notional;
+          const mgn = p.margin;
+          // Binance ROE% is PnL / initial margin (qty × entry / leverage),
+          // not PnL / notional — otherwise the % ignores leverage.
+          const initialMargin = mgn > 0 ? mgn : notional / Math.max(1, p.leverage);
+          const pct = initialMargin === 0 ? 0 : (pnl / initialMargin) * 100;
+          const pnlTone = pnl >= 0 ? "text-[var(--app-up)]" : "text-[var(--app-down)]";
+          return (
+            <tr key={p.id} className={ROW}>
+              <td className={TD}>
+                <span className="flex items-center gap-1.5">
+                  <span className="font-semibold">{formatTicker(p.symbol)}</span>
+                  <SideBadge side={p.side} />
+                  {p.protectionStatus === "UNPROTECTED" && (
+                    <Pill color="var(--app-down)" title="The recorded TP/SL protection is missing or could not be confirmed">
+                      Unprotected
+                    </Pill>
+                  )}
+                </span>
+                <RiskBar entry={p.entry} last={p.last} sl={p.sl} />
+              </td>
+              <td className={`${TD} text-right`}>{formatPrice(p.symbol, p.entry)}</td>
+              <td className={`${TD} text-right`}>{formatPrice(p.symbol, p.last)}</td>
+              <td className={`${TD} text-right`}>{p.tp == null ? <span className="text-(--app-muted)">—</span> : formatPrice(p.symbol, p.tp)}</td>
+              <td className={`${TD} text-right`}>{p.sl == null ? <span className="text-(--app-muted)">—</span> : formatPrice(p.symbol, p.sl)}</td>
+              <td className={`${TD} text-right text-(--app-muted)`}>{p.liq == null ? "—" : formatPrice(p.symbol, p.liq)}</td>
+              <td className={`${TD} text-right`}>{formatNum(mgn)}</td>
+              <td className={`${TD} text-right text-(--app-muted)`}>{p.leverage}x</td>
+              <td className={`${TD} text-right`}>{formatNum(notional)}</td>
+              <td className={`${TD} text-right`}>
+                <span className={`block font-semibold ${pnlTone}`}>
+                  <PnlCell pnl={pnl} markPriceStale={p.markPriceStale} markAgeMs={p.markAgeMs} />
+                </span>
+                <span className={`block text-[11px] ${pnlTone}`}>{formatSignedNum(pct)}%</span>
+              </td>
+              <td className={`${TD} text-right`}>
+                <span className="inline-flex items-center gap-1.5">
+                  {live && (p.tp != null || p.sl != null || p.protectionStatus != null) && (
+                    <ActionButton
+                      tone="warn"
+                      disabled={mutationBlocked}
+                      title={mutationBlocked ? "Switching profile…" : "Cancel all TP/SL orders for this position"}
+                      onClick={() => {
+                        if (window.confirm(`Remove all TP/SL protection for ${formatTicker(p.symbol)}?`)) {
+                          void dispatchRemoveProtection(p.symbol);
+                        }
+                      }}
+                    >
+                      Remove TP/SL
+                    </ActionButton>
+                  )}
+                  <ActionButton
+                    tone="danger"
+                    disabled={mutationBlocked}
+                    title={mutationBlocked ? "Switching profile…" : "Close this position at market"}
+                    onClick={() => {
+                      void dispatchClosePosition(p.id);
+                    }}
+                  >
+                    Close
+                  </ActionButton>
+                </span>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+// ── Orders tab ──────────────────────────────────────────────────────────────
+
+function OrdersTable({
+  rows,
+  mutationBlocked,
+}: {
+  rows: Array<{ id: string; symbol: string; side: "buy" | "sell"; type: string; qty: number; price: number }>;
+  mutationBlocked: boolean;
+}) {
+  return (
+    <table className={`${TABLE} min-w-[540px]`}>
+      <thead className={THEAD}>
+        <tr>
+          <th className={TH}>Symbol</th>
+          <th className={TH}>Side</th>
+          <th className={TH}>Type</th>
+          <th className={`${TH} text-right`}>Qty</th>
+          <th className={`${TH} text-right`}>Price</th>
+          <th className={`${TH} text-right`} />
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((o) => (
+          <tr key={o.id} className={ROW}>
+            <td className={TD}>
+              <span className="font-semibold">{formatTicker(o.symbol)}</span>
+            </td>
+            <td className={TD}><SideBadge side={o.side} /></td>
+            <td className={`${TD} capitalize`}>{o.type}</td>
+            <td className={`${TD} text-right`}>{formatNum(o.qty)}</td>
+            <td className={`${TD} text-right`}>{formatPrice(o.symbol, o.price)}</td>
+            <td className={`${TD} text-right`}>
+              <ActionButton
+                tone="danger"
+                disabled={mutationBlocked}
+                title={mutationBlocked ? "Switching profile…" : "Cancel this order"}
+                onClick={() => {
+                  void dispatchCancelOrder(o.id);
+                }}
+              >
+                Cancel
+              </ActionButton>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+// ── History tabs ────────────────────────────────────────────────────────────
+
+type OrderFilter = "all" | "filled" | "cancelled" | "rejected";
+type OrderStatusKind = Exclude<OrderFilter, "all"> | "other";
+
+type OrderHistoryRow = {
+  id: string;
+  clientOrderId: string;
+  symbol: string;
+  side: "buy" | "sell";
+  type: string;
+  qty: number;
+  price: number;
+  status: string;
+  statusKind: OrderStatusKind;
+  time: number;
+};
+
+/** Exchange order status → the filter buckets the Order History tab shows. */
+function orderStatusKind(status: string): OrderStatusKind {
+  const s = status.toUpperCase();
+  if (s === "FILLED") return "filled";
+  if (s === "CANCELED" || s === "CANCELLED" || s === "EXPIRED") return "cancelled";
+  if (s === "REJECTED") return "rejected";
+  return "other";
+}
+
+function mapHistoryOrders(orders: HistoryOrderDto[]): OrderHistoryRow[] {
+  return orders.map((o) => {
+    const avg = Number(o.avgPrice);
+    const px = Number(o.price);
+    const executed = Number(o.executedQty);
+    const kind = orderStatusKind(o.status);
+    return {
+      id: o.exchangeOrderId,
+      clientOrderId: o.clientOrderId ?? "",
+      symbol: o.symbol,
+      side: o.side === "SELL" ? "sell" : "buy",
+      type: o.type.toLowerCase(),
+      qty: Number.isFinite(executed) && executed > 0 ? executed : Number(o.origQty),
+      price: Number.isFinite(avg) && avg > 0 ? avg : Number.isFinite(px) ? px : 0,
+      status: kind === "other" ? o.status.toLowerCase() : kind,
+      statusKind: kind,
+      time: o.time,
+    };
+  });
+}
+
+function OrderHistoryTab({
+  orders,
+  stampTz,
+  filter,
+  onFilter,
+  onRefresh,
+  refreshing,
+}: {
+  orders: OrderHistoryRow[];
+  stampTz: string;
+  filter: OrderFilter;
+  onFilter: (filter: OrderFilter) => void;
+  onRefresh: () => void;
+  refreshing: boolean;
+}) {
+  const counts = {
+    all: orders.length,
+    filled: orders.filter((o) => o.statusKind === "filled").length,
+    cancelled: orders.filter((o) => o.statusKind === "cancelled").length,
+    rejected: orders.filter((o) => o.statusKind === "rejected").length,
+  };
+  const visible = filter === "all" ? orders : orders.filter((o) => o.statusKind === filter);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-2 border-b border-(--app-border) px-3 py-2">
+        <div className="inline-flex items-center gap-0.5 rounded-[5px] border border-(--app-border) p-0.5">
+          {(
+            [
+              { id: "all", label: "All", count: counts.all },
+              { id: "filled", label: "Filled", count: counts.filled },
+              { id: "cancelled", label: "Cancelled", count: counts.cancelled },
+              { id: "rejected", label: "Rejected", count: counts.rejected },
+            ] as const
+          ).map((f) => {
+            const on = filter === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => onFilter(f.id)}
+                className={`h-[22px] rounded-[3px] px-2 text-[11px] font-medium transition-colors ${
+                  on
+                    ? "bg-(--app-hover) text-(--app-text)"
+                    : "text-(--app-muted) hover:text-(--app-text)"
+                }`}
+              >
+                {f.label}
+                <span className="ml-1 tabular-nums opacity-70">{f.count}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="ml-auto">
+          <ActionButton tone="accent" onClick={onRefresh} disabled={refreshing} title="Reload order history from the server">
+            <RefreshCw size={11} className={refreshing ? "animate-spin motion-reduce:animate-none" : undefined} />
+            Refresh
+          </ActionButton>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        {visible.length === 0 ? (
+          <PanelEmpty text="No orders match this filter." hint="Choose another filter or refresh." />
+        ) : (
+          <table className={`${TABLE} min-w-[820px]`}>
+            <thead className={THEAD}>
+              <tr>
+                <th className={TH}>Symbol</th>
+                <th className={TH}>Side</th>
+                <th className={TH}>Type</th>
+                <th className={`${TH} text-right`}>Qty</th>
+                <th className={`${TH} text-right`}>Avg fill / price</th>
+                <th className={TH}>Status</th>
+                <th className={TH}>Time</th>
+                <th className={TH}>Order ID</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((o) => (
+                <tr key={`${o.id}-${o.time}`} className={ROW}>
+                  <td className={TD}><SymbolChip symbol={o.symbol} /></td>
+                  <td className={TD}><SideBadge side={o.side} /></td>
+                  <td className={`${TD} capitalize`}>{o.type}</td>
+                  <td className={`${TD} text-right`}>{formatNum(o.qty)}</td>
+                  <td className={`${TD} text-right`}>{o.price > 0 ? formatPrice(o.symbol, o.price) : "—"}</td>
+                  <td className={TD}><StatusTone status={o.status} /></td>
+                  <td className={`${TD} text-(--app-muted)`}>{o.time > 0 ? formatStamp(o.time, stampTz) : "—"}</td>
+                  <td className={`${TD} font-mono text-[11px] text-(--app-muted)`}>{o.id}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const INCOME_LABEL: Record<string, string> = {
+  REALIZED_PNL: "Realized P&L",
+  COMMISSION: "Commission",
+  FUNDING_FEE: "Funding fee",
+};
+
+function incomeLabel(type: string): string {
+  return INCOME_LABEL[type] ?? type.toLowerCase().replace(/_/g, " ");
+}
+
+function incomeTone(type: string): string {
+  if (type === "REALIZED_PNL") return "var(--app-accent)";
+  if (type === "COMMISSION") return "#f0b90b";
+  if (type === "FUNDING_FEE") return "var(--app-text)";
+  return "var(--app-muted)";
+}
+
+function BalanceHistoryTab({
+  income,
+  stampTz,
+  onRefresh,
+  refreshing,
+}: {
+  income: HistoryIncomeDto[];
+  stampTz: string;
+  onRefresh: () => void;
+  refreshing: boolean;
+}) {
+  let realized = 0;
+  let commission = 0;
+  let funding = 0;
+  for (const row of income) {
+    const amount = Number(row.amount);
+    if (!Number.isFinite(amount)) continue;
+    if (row.incomeType === "REALIZED_PNL") realized += amount;
+    else if (row.incomeType === "COMMISSION") commission += amount;
+    else if (row.incomeType === "FUNDING_FEE") funding += amount;
+  }
+  const net = realized + commission + funding;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-(--app-border) px-3 py-2 text-[11px]">
+        <span className="text-(--app-muted)">
+          Recent {income.length} entries
+        </span>
+        <span className="text-(--app-muted)">
+          Realized <span className="ml-1 font-semibold tabular-nums text-[var(--app-text)]">{formatSigned(realized)}</span>
+        </span>
+        <span className="text-(--app-muted)">
+          Commission <span className="ml-1 font-semibold tabular-nums text-[var(--app-text)]">{formatSigned(commission)}</span>
+        </span>
+        <span className="text-(--app-muted)">
+          Funding <span className="ml-1 font-semibold tabular-nums text-[var(--app-text)]">{formatSigned(funding)}</span>
+        </span>
+        <span className="text-(--app-muted)">
+          Net <span className={`ml-1 font-semibold tabular-nums ${net >= 0 ? "text-[var(--app-up)]" : "text-[var(--app-down)]"}`}>{formatSigned(net)}</span>
+        </span>
+        <div className="ml-auto">
+          <ActionButton tone="accent" onClick={onRefresh} disabled={refreshing} title="Reload balance history from the server">
+            <RefreshCw size={11} className={refreshing ? "animate-spin motion-reduce:animate-none" : undefined} />
+            Refresh
+          </ActionButton>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        <table className={`${TABLE} min-w-[620px]`}>
+          <thead className={THEAD}>
+            <tr>
+              <th className={TH}>Time</th>
+              <th className={TH}>Type</th>
+              <th className={TH}>Symbol</th>
+              <th className={`${TH} text-right`}>Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {income.map((row, i) => {
+              const amount = Number(row.amount);
+              const tone = amount > 0 ? "text-[var(--app-up)]" : amount < 0 ? "text-[var(--app-down)]" : "text-(--app-text)";
+              return (
+                <tr key={`${row.ts}-${row.incomeType}-${i}`} className={ROW}>
+                  <td className={`${TD} text-(--app-muted)`}>{formatStamp(row.ts, stampTz)}</td>
+                  <td className={TD}>
+                    <span className="inline-flex items-center gap-2">
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: incomeTone(row.incomeType) }}
+                      />
+                      {incomeLabel(row.incomeType)}
+                    </span>
+                  </td>
+                  <td className={TD}>{row.symbol ? formatTicker(row.symbol) : <span className="text-(--app-muted)">—</span>}</td>
+                  <td className={`${TD} text-right font-semibold ${tone}`}>
+                    {Number.isFinite(amount) ? `${formatSignedNum(amount)} ${row.asset}` : "—"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// ── Bottom panel ────────────────────────────────────────────────────────────
+
 export function PositionsPanel() {
   const tab = useAppStore((s) => s.bottomTab);
   const rowDensity = useAppStore((s) => s.rowDensity);
   const timezone = useAppStore((s) => s.chartSettings.timezone);
   const stampTz = timezoneIana(timezone);
-  const setBrokerDialogOpen = useAppStore((s) => s.setBrokerDialogOpen);
   const setBottomOpen = useAppStore((s) => s.setBottomOpen);
   const setBottomHeight = useAppStore((s) => s.setBottomHeight);
   const liveProfileId = useLiveStore((s) => s.profileId);
   const livePhase = useLiveStore((s) => s.phase);
   const liveReady = useLiveStore((s) => s.ready);
-  const { connected, live, liveAcc, liveFills, orders, positions, lastOf } = useTradingMetrics();
-  const freshness = <FreshnessBadge live={live} />;
-  const [brokerMenuOpen, setBrokerMenuOpen] = useState(false);
+  const { live, liveAcc, liveFills, orders, positions, lastOf } = useTradingMetrics();
   const [orderFilter, setOrderFilter] = useState<OrderFilter>("all");
-  const brokerMenuRef = useRef<HTMLDivElement>(null);
+
+  // Durable history (orders_log + account_income). Loaded lazily, only while a
+  // history tab is open, so the panel does no extra work in the common case.
+  const [history, setHistory] = useState<LiveHistoryDto | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyFailed, setHistoryFailed] = useState(false);
+  const [historyReload, setHistoryReload] = useState(0);
+  const wantsHistory = tab === "orderHistory" || tab === "balanceHistory";
 
   useEffect(() => {
-    if (!brokerMenuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (!(e.target instanceof Node)) return;
-      if (!brokerMenuRef.current?.contains(e.target)) setBrokerMenuOpen(false);
-    };
-    const id = window.setTimeout(() => {
-      window.addEventListener("mousedown", onDown);
-    }, 0);
+    if (!live || !liveReady || !wantsHistory) return;
+    let cancelled = false;
+    setHistoryLoading(true);
+    setHistoryFailed(false);
+    liveApi
+      .history(200)
+      .then((data) => {
+        if (cancelled) return;
+        setHistory(data);
+        setHistoryLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setHistoryFailed(true);
+        setHistoryLoading(false);
+      });
     return () => {
-      window.clearTimeout(id);
-      window.removeEventListener("mousedown", onDown);
+      cancelled = true;
     };
-  }, [brokerMenuOpen]);
+  }, [live, liveReady, wantsHistory, liveProfileId, historyReload]);
+
+  // A profile switch must not show the previous account's history.
+  useEffect(() => {
+    setHistory(null);
+  }, [liveProfileId]);
 
   const mutationBlocked = livePhase === "switching";
-
   /** No account snapshot yet — ghost rows, never an empty table. */
   const waiting = live && !liveReady && liveAcc.fetchedAt == null;
 
   const posRows = computePosRows(positions, live, lastOf);
-
   const ordRows = orders.map((o) => ({
     id: o.id,
     symbol: o.symbol,
-    side: o.side,
+    side: o.side as "buy" | "sell",
     type: o.type as string,
     qty: o.qty,
     price: o.price,
   }));
 
-  const histRows: OrderHistoryEntry[] = live
+  // Performance stays on the confirmed fill feed (FIFO round-trips).
+  const perfRows: OrderHistoryEntry[] = live
     ? liveFills.map((f) => ({
         id: `${f.ts}-${f.symbol}-${f.side}-${f.qty}-${f.price}`,
         time: f.ts,
@@ -428,100 +955,38 @@ export function PositionsPanel() {
       }))
     : [];
 
-  const filledCount = histRows.filter((o) => o.status === "filled").length;
-  const cancelledCount = histRows.filter((o) => o.status === "cancelled").length;
-  const rejectedCount = histRows.filter((o) => o.status === "rejected").length;
-  const filteredOrders =
-    orderFilter === "all"
-      ? histRows
-      : histRows.filter((o) => o.status === orderFilter);
+  const historyOrders = history ? mapHistoryOrders(history.orders) : [];
+  const historyIncome: HistoryIncomeDto[] = history?.income ?? [];
+  const tabTitle = PANEL_TAB_TITLE[tab as keyof typeof PANEL_TAB_TITLE] ?? "Positions";
+  const tabCount =
+    tab === "positions"
+      ? `${posRows.length} open`
+      : tab === "orders"
+        ? `${ordRows.length} working`
+        : tab === "orderHistory"
+          ? `${historyOrders.length} orders`
+          : tab === "balanceHistory"
+            ? `${historyIncome.length} entries`
+            : "";
 
-  // Live fills are the exchange-side record of every execution, including
-  // closing ones (non-zero realized P&L).
-  const balanceRows: BalanceHistoryEntry[] = live
-    ? liveFills.map((f) => ({
-        id: `fill-${f.ts}-${f.symbol}-${f.side}-${f.qty}-${f.price}`,
-        time: f.ts,
-        type: "realized_pnl" as const,
-        amount: f.realizedPnl,
-        balanceAfter: liveAcc.balance,
-        note: `${f.realizedPnl !== 0 ? "Close" : "Open"} fill for symbol ${f.symbol} at price ${f.price} for ${f.qty} units${f.realizedPnl !== 0 ? `. Realized P&L ${f.realizedPnl >= 0 ? "+" : ""}${f.realizedPnl.toFixed(2)} USD` : ""}.`,
-        symbol: f.symbol,
-      }))
-    : [];
-
-  const journalRows = live
-    ? liveFills
-        .filter((f) => f.realizedPnl !== 0)
-        .map((f) => ({
-          id: `live-journal-${f.ts}-${f.symbol}-${f.side}-${f.qty}-${f.price}`,
-          time: f.ts,
-          text: `Close position for symbol ${f.symbol} at price ${f.price} for ${f.qty} units. Realized P&L ${f.realizedPnl >= 0 ? "+" : ""}${f.realizedPnl.toFixed(2)} USD.`,
-        }))
-    : [];
+  const historyBody = historyLoading && !history ? (
+    <PanelWaiting label="Loading account history" rows={6} className="px-3 py-2" />
+  ) : historyFailed && !history ? (
+    <PanelFailed
+      text="Could not load account history."
+      detail="The server did not return the stored order and balance records."
+      onRetry={() => setHistoryReload((n) => n + 1)}
+    />
+  ) : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--maws-panel)]">
-      <div className="relative z-20 flex h-[28px] shrink-0 items-center gap-3 px-2">
-        <div className="relative shrink-0" ref={brokerMenuRef}>
-          <button
-            type="button"
-            className="flex items-center gap-1 text-[13px] font-semibold text-(--app-text) hover:text-white"
-            onClick={() => setBrokerMenuOpen((v) => !v)}
-          >
-            {connected === "binance"
-              ? liveProfileId
-                ? profileLabel(liveProfileId)
-                : "Binance Futures"
-              : "Trade with your broker"}
-            <ChevronDown size={14} className="text-(--app-muted)" />
-            {freshness}
-            {live && !liveReady ? <span className="ml-1 text-[11px] font-normal text-[#f0b90b]">{profilePhaseLabel(livePhase)}</span> : null}
-          </button>
-          {brokerMenuOpen && (
-            <div
-              className="absolute top-full left-0 z-50 mt-1 w-[210px] rounded-[8px] border border-(--app-border) bg-(--app-menu) py-1 shadow-(--app-shadow-menu)"
-              role="menu"
-              onMouseDown={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                className="menu-row w-full"
-                onClick={() => {
-                  setBrokerMenuOpen(false);
-                  setBrokerDialogOpen(true);
-                }}
-              >
-                <Plug size={14} className="shrink-0 text-(--app-muted)" />
-                Connect to a broker
-              </button>
-              <button
-                type="button"
-                className="menu-row w-full"
-                onClick={() => {
-                  setBrokerMenuOpen(false);
-                  if (connected === "binance") {
-                    void disconnectLiveBroker();
-                  }
-                  setBottomOpen(false);
-                }}
-              >
-                <LogOut size={14} className="shrink-0 text-(--app-muted)" />
-                Log out
-              </button>
-            </div>
-          )}
+      <div className="flex h-[34px] shrink-0 items-center gap-3 border-b border-(--app-border) pl-3 pr-1">
+        <div className="flex shrink-0 items-baseline gap-2">
+          <span className="text-[12px] font-semibold text-(--app-text)">{tabTitle}</span>
+          {tabCount ? <span className="text-[11px] text-(--app-muted)">{tabCount}</span> : null}
         </div>
-
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-(--app-muted) hover:bg-(--app-hover) hover:text-(--app-text)"
-            title="Collapse"
-            onClick={() => setBottomOpen(false)}
-          >
-            <ChevronsDown size={14} />
-          </button>
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             className="flex h-6 w-6 items-center justify-center rounded-[4px] text-(--app-muted) hover:bg-(--app-hover) hover:text-(--app-text)"
@@ -539,382 +1004,85 @@ export function PositionsPanel() {
           >
             <Maximize2 size={13} />
           </button>
+          <button
+            type="button"
+            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-(--app-muted) hover:bg-(--app-hover) hover:text-(--app-text)"
+            title="Collapse"
+            onClick={() => setBottomOpen(false)}
+          >
+            <ChevronsDown size={14} />
+          </button>
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 flex-1 overflow-auto" data-density={rowDensity}>
         {tab === "positions" ? (
           waiting ? (
-            <PanelWaiting label="Loading your account" rows={6} className="px-2 py-2" />
+            <PanelWaiting label="Loading your account" rows={6} className="px-3 py-2" />
           ) : posRows.length === 0 ? (
             <PanelEmpty
               text="No open positions right now."
               hint="Open a trade and it will show up here."
             />
           ) : (
-            <table className="w-full min-w-[980px] text-left text-[12px]" data-density={rowDensity}>
-              <thead className="sticky top-0 bg-[var(--maws-panel)] text-(--app-muted)">
-                <tr>
-                  <th className="px-2 py-2 font-normal">Symbol</th>
-                  <th className="px-2 py-2 font-normal">Side</th>
-                  <th className="px-2 py-2 font-normal">Avg fill price</th>
-                  <th className="px-2 py-2 font-normal">Take profit</th>
-                  <th className="px-2 py-2 font-normal">Stop loss</th>
-                  <th className="px-2 py-2 font-normal">Margin</th>
-                  <th className="px-2 py-2 font-normal">Leverage</th>
-                  <th className="px-2 py-2 font-normal">Trade value</th>
-                  <th className="px-2 py-2 font-normal">Unrealized P&L %</th>
-                  <th className="px-2 py-2 font-normal">Unrealized P&L</th>
-                  <th className="px-2 py-2 font-normal">Expiration date</th>
-                  <th className="px-2 py-2 font-normal">
-                    <span className="flex justify-end gap-1 text-(--app-muted)">
-                      <Download size={13} />
-                      <Columns3 size={13} />
-                    </span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {posRows.map((p) => {
-                  const pnl = p.pnl;
-                  const notional = p.notional;
-                  const mgn = p.margin;
-                  // Binance ROE% is PnL / initial margin (qty × entry / leverage),
-                  // not PnL / notional — otherwise the % ignores leverage and
-                  // diverges from the Futures UI by the leverage factor.
-                  const initialMargin = mgn > 0 ? mgn : notional / Math.max(1, p.leverage);
-                  const pct = initialMargin === 0 ? 0 : (pnl / initialMargin) * 100;
-                  return (
-                    <tr key={p.id} className="border-t border-(--app-border) text-(--app-text)">
-                      <td className="px-2 py-2">
-                        {formatTicker(p.symbol)}
-                        <RiskBar entry={p.entry} last={p.last} sl={p.sl} />
-                        {p.protectionStatus === "UNPROTECTED" && (
-                          <span className="ml-1 text-[var(--app-down)]" title="The recorded TP/SL protection is missing or could not be confirmed">
-                            UNPROTECTED
-                          </span>
-                        )}
-                      </td>
-                      <td className={`px-2 py-2 ${p.side === "long" ? "text-[var(--app-accent)]" : "text-[var(--app-down)]"}`}>
-                        {p.side === "long" ? "Buy" : "Sell"}
-                      </td>
-                      <td className="px-2 py-2">{formatPrice(p.symbol, p.entry)}</td>
-                      <td className="px-2 py-2">{p.tp == null ? "—" : formatPrice(p.symbol, p.tp)}</td>
-                      <td className="px-2 py-2">{p.sl == null ? "—" : formatPrice(p.symbol, p.sl)}</td>
-                      <td className="px-2 py-2">{formatNum(mgn)}</td>
-                      <td className="px-2 py-2">{p.leverage}x</td>
-                      <td className="px-2 py-2">{formatNum(notional)}</td>
-                      <td className={`px-2 py-2 ${pct >= 0 ? "text-[var(--app-up)]" : "text-[var(--app-down)]"}`}>
-
-                        {formatSignedNum(pct)}%
-                      </td>
-                      <td className={`px-2 py-2 ${pnl >= 0 ? "text-[var(--app-up)]" : "text-[var(--app-down)]"}`}>
-                        <PnlCell pnl={pnl} markPriceStale={p.markPriceStale} markAgeMs={p.markAgeMs} />
-                      </td>
-                      <td className="px-2 py-2 text-(--app-muted)">—</td>
-                      <td className="px-2 py-2 text-right">
-                        {live && (p.tp != null || p.sl != null || p.protectionStatus != null) && (
-                          <button
-                            type="button"
-                            disabled={mutationBlocked}
-                            title={mutationBlocked ? "Switching profile…" : "Cancel all TP/SL orders for this position"}
-                            className="mr-2 text-[#f0b90b] hover:text-(--app-text) disabled:cursor-not-allowed disabled:text-(--app-disabled) disabled:hover:text-(--app-disabled)"
-                            onClick={() => {
-                              if (window.confirm(`Remove all TP/SL protection for ${formatTicker(p.symbol)}?`)) {
-                                void dispatchRemoveProtection(p.symbol);
-                              }
-                            }}
-                          >
-                            Remove TP/SL
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={mutationBlocked}
-                          title={mutationBlocked ? "Switching profile…" : undefined}
-                          className="text-(--app-muted) hover:text-(--app-text) disabled:cursor-not-allowed disabled:text-(--app-disabled) disabled:hover:text-(--app-disabled)"
-                          onClick={() => {
-                            void dispatchClosePosition(p.id);
-                          }}
-                        >
-                          Close
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <PositionsTable rows={posRows} live={live} mutationBlocked={mutationBlocked} />
           )
         ) : null}
 
         {tab === "orders" ? (
           waiting ? (
-            <PanelWaiting label="Loading your account" rows={5} className="px-2 py-2" />
+            <PanelWaiting label="Loading your account" rows={5} className="px-3 py-2" />
           ) : ordRows.length === 0 ? (
             <PanelEmpty
               text="No working orders right now."
               hint="Limit and stop orders stay here until they fill."
             />
           ) : (
-            <table className="w-full text-left text-[12px]" data-density={rowDensity}>
-              <thead className="sticky top-0 bg-[var(--maws-panel)] text-(--app-muted)">
-                <tr>
-                  <th className="px-2 py-2 font-normal">Symbol</th>
-                  <th className="px-2 py-2 font-normal">Side</th>
-                  <th className="px-2 py-2 font-normal">Type</th>
-                  <th className="px-2 py-2 font-normal">Qty</th>
-                  <th className="px-2 py-2 font-normal">Price</th>
-                  <th className="px-2 py-2 font-normal" />
-                </tr>
-              </thead>
-              <tbody>
-                {ordRows.map((o) => (
-                  <tr key={o.id} className="border-t border-(--app-border) text-(--app-text)">
-                    <td className="px-2 py-2">{formatTicker(o.symbol)}</td>
-                    <td className={`px-2 py-2 ${o.side === "buy" ? "text-[var(--app-accent)]" : "text-[var(--app-down)]"}`}>
-                      {o.side === "buy" ? "Buy" : "Sell"}
-                    </td>
-                    <td className="px-2 py-2 capitalize">{o.type}</td>
-                    <td className="px-2 py-2">{o.qty}</td>
-                    <td className="px-2 py-2">{formatPrice(o.symbol, o.price)}</td>
-                    <td className="px-2 py-2 text-right">
-                      <button
-                        type="button"
-                        disabled={mutationBlocked}
-                        title={mutationBlocked ? "Switching profile…" : undefined}
-                        className="text-(--app-muted) hover:text-(--app-text) disabled:cursor-not-allowed disabled:text-(--app-disabled) disabled:hover:text-(--app-disabled)"
-                        onClick={() => {
-                          void dispatchCancelOrder(o.id);
-                        }}
-                      >
-                        Cancel
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <OrdersTable rows={ordRows} mutationBlocked={mutationBlocked} />
           )
         ) : null}
 
         {tab === "orderHistory" ? (
           waiting ? (
-            <PanelWaiting label="Loading your account" rows={6} className="px-2 py-2" />
-          ) : histRows.length === 0 ? (
-            <PanelEmpty text="No order history yet." hint="Fills from your live account appear here." />
+            <PanelWaiting label="Loading your account" rows={6} className="px-3 py-2" />
+          ) : historyBody ? (
+            historyBody
+          ) : historyOrders.length === 0 ? (
+            <PanelEmpty text="No order history yet." hint="Filled and cancelled exchange orders appear here." />
           ) : (
-            <div className="flex h-full min-h-0 flex-col">
-              <div className="flex shrink-0 items-center gap-2 px-2 py-2">
-                {(
-                  [
-                    { id: "all", label: "All", count: histRows.length },
-                    { id: "filled", label: "Filled", count: filledCount },
-                    { id: "cancelled", label: "Cancelled", count: cancelledCount },
-                    { id: "rejected", label: "Rejected", count: rejectedCount },
-                  ] as const
-                ).map((f) => {
-                  const on = orderFilter === f.id;
-                  return (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setOrderFilter(f.id)}
-                      className={`h-[22px] rounded-[4px] px-2 text-[12px] ${
-                        on
-                          ? "bg-(--app-hover) text-(--app-text)"
-                          : "text-(--app-muted) hover:text-(--app-text)"
-                      }`}
-                    >
-                      {f.label}
-                      {f.count > 0 || f.id !== "rejected" ? ` ${f.count}` : ""}
-                    </button>
-                  );
-                })}
-                <div className="ml-auto">
-                  <TableTools />
-                </div>
-              </div>
-              <div className="min-h-0 flex-1 overflow-auto">
-                <table className="w-full min-w-[1280px] text-left text-[12px]">
-                  <thead className="sticky top-0 bg-[var(--maws-panel)] text-(--app-muted)">
-                    <tr>
-                      <th className="px-2 py-2 font-normal">Symbol</th>
-                      <th className="px-2 py-2 font-normal">Side</th>
-                      <th className="px-2 py-2 font-normal">Type</th>
-                      <th className="px-2 py-2 font-normal">Qty</th>
-                      <th className="px-2 py-2 font-normal">Limit price</th>
-                      <th className="px-2 py-2 font-normal">Stop price</th>
-                      <th className="px-2 py-2 font-normal">Fill price</th>
-                      <th className="px-2 py-2 font-normal">Status</th>
-                      <th className="px-2 py-2 font-normal">Placing time</th>
-                      <th className="px-2 py-2 font-normal">Closing time</th>
-                      <th className="px-2 py-2 font-normal">Order ID</th>
-                      <th className="px-2 py-2 font-normal">Level ID</th>
-                      <th className="px-2 py-2 font-normal">Leverage</th>
-                      <th className="px-2 py-2 font-normal">Margin</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredOrders.map((o) => (
-                      <tr key={o.id} className="border-t border-(--app-border) text-(--app-text)">
-                        <td className="px-2 py-2">
-                          <SymbolChip symbol={o.symbol} />
-                        </td>
-                        <td
-                          className={`px-2 py-2 ${
-                            o.side === "buy" ? "text-[var(--app-accent)]" : "text-[var(--app-down)]"
-                          }`}
-                        >
-                          {o.side === "buy" ? "Buy" : "Sell"}
-                        </td>
-                        <td className="px-2 py-2 capitalize">{o.type}</td>
-                        <td className="px-2 py-2">{o.qty}</td>
-                        <td className="px-2 py-2 text-(--app-muted)">
-                          {o.limitPrice != null
-                            ? formatPrice(o.symbol, o.limitPrice)
-                            : ""}
-                        </td>
-                        <td className="px-2 py-2 text-(--app-muted)">
-                          {o.stopPrice != null
-                            ? formatPrice(o.symbol, o.stopPrice)
-                            : ""}
-                        </td>
-                        <td className="px-2 py-2">
-                          {o.fillPrice != null || o.status === "filled"
-                            ? formatPrice(o.symbol, o.fillPrice ?? o.price)
-                            : ""}
-                        </td>
-                        <td className="px-2 py-2">
-                          <StatusTone status={o.status} />
-                        </td>
-                        <td className="px-2 py-2 whitespace-nowrap text-(--app-text)">
-                          {formatStamp(o.time, stampTz)}
-                        </td>
-                        <td className="px-2 py-2 whitespace-nowrap text-(--app-text)">
-                          {formatStamp(o.closingTime ?? o.time, stampTz)}
-                        </td>
-                        <td className="px-2 py-2 font-mono text-[11px] text-(--app-muted)">
-                          {o.id}
-                        </td>
-                        <td className="px-2 py-2 text-(--app-muted)" />
-                        <td className="px-2 py-2">
-                          {o.leverage != null ? `${o.leverage}x` : "—"}
-                        </td>
-                        <td className="px-2 py-2 whitespace-nowrap">
-                          {o.margin != null
-                            ? `${formatNum(o.margin)} usd`
-                            : "—"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <OrderHistoryTab
+              orders={historyOrders}
+              stampTz={stampTz}
+              filter={orderFilter}
+              onFilter={setOrderFilter}
+              onRefresh={() => setHistoryReload((n) => n + 1)}
+              refreshing={historyLoading}
+            />
           )
         ) : null}
 
         {tab === "balanceHistory" ? (
           waiting ? (
-            <PanelWaiting label="Loading your account" rows={6} className="px-2 py-2" />
-          ) : balanceRows.length === 0 ? (
+            <PanelWaiting label="Loading your account" rows={6} className="px-3 py-2" />
+          ) : historyBody ? (
+            historyBody
+          ) : historyIncome.length === 0 ? (
             <PanelEmpty
               text="No balance history yet."
-              hint="Balance changes appear here after your first fill."
+              hint="Realized P&L, commission and funding rows appear here after your first fill."
             />
           ) : (
-            <div className="flex h-full min-h-0 flex-col">
-              <div className="flex shrink-0 justify-end px-2 py-1">
-                <TableTools />
-              </div>
-              <div className="min-h-0 flex-1 overflow-auto">
-                <table className="w-full min-w-[960px] text-left text-[12px]">
-                  <thead className="sticky top-0 bg-[var(--maws-panel)] text-(--app-muted)">
-                    <tr>
-                      <th className="px-2 py-2 font-normal">Time</th>
-                      <th className="px-2 py-2 font-normal">Balance before</th>
-                      <th className="px-2 py-2 font-normal">Realized PnL</th>
-                      <th className="px-2 py-2 font-normal">Balance after</th>
-                      <th className="px-2 py-2 font-normal">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {balanceRows.map((b) => {
-                      const before = b.balanceAfter - b.amount;
-                      const isPnl = b.type === "realized_pnl";
-                      const pnlColor =
-                        b.amount > 0
-                          ? "text-[var(--app-up)]"
-                          : b.amount < 0
-                            ? "text-[var(--app-down)]"
-                            : "text-(--app-text)";
-                      return (
-                        <tr key={b.id} className="border-t border-(--app-border) text-(--app-text)">
-                          <td className="px-2 py-2 whitespace-nowrap">
-                            {formatStamp(b.time, stampTz)}
-                          </td>
-                          <td className="px-2 py-2">{formatNum(before)}</td>
-                          <td className={`px-2 py-2 whitespace-nowrap ${isPnl ? pnlColor : "text-(--app-muted)"}`}>
-                            {isPnl
-                              ? `${formatSignedNum(b.amount)} USD`
-                              : b.type === "deposit" || b.type === "withdrawal"
-                                ? `${b.amount < 0 ? "-" : ""}${formatNum(Math.abs(b.amount))} USD`
-                                : "—"}
-                          </td>
-                          <td className="px-2 py-2">{formatNum(b.balanceAfter)}</td>
-                          <td className="max-w-[520px] px-2 py-2 text-[11px] leading-snug text-(--app-text)">
-                            {b.note}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <BalanceHistoryTab
+              income={historyIncome}
+              stampTz={stampTz}
+              onRefresh={() => setHistoryReload((n) => n + 1)}
+              refreshing={historyLoading}
+            />
           )
         ) : null}
 
         {tab === "performance" ? (
-          <PerformancePanel histRows={histRows} waiting={waiting} />
-        ) : null}
-
-        {tab === "journal" ? (
-          waiting ? (
-            <PanelWaiting label="Loading your account" rows={5} className="px-2 py-2" />
-          ) : journalRows.length === 0 ? (
-            <PanelEmpty
-              text="Your trading journal is empty."
-              hint="Closed trades are written here automatically."
-            />
-          ) : (
-            <div className="flex h-full min-h-0 flex-col">
-              <div className="flex shrink-0 justify-end px-2 py-1">
-                <TableTools />
-              </div>
-              <div className="min-h-0 flex-1 overflow-auto">
-                <table className="w-full min-w-[640px] text-left text-[12px]">
-                  <thead className="sticky top-0 bg-[var(--maws-panel)] text-(--app-muted)">
-                    <tr>
-                      <th className="w-[180px] px-2 py-2 font-normal">Time</th>
-                      <th className="px-2 py-2 font-normal">Text</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {journalRows.map((j) => (
-                      <tr key={j.id} className="border-t border-(--app-border) text-(--app-text)">
-                        <td className="px-2 py-2 whitespace-nowrap align-top">
-                          {formatStamp(j.time, stampTz)}
-                        </td>
-                        <td className="px-2 py-2 leading-snug">{j.text}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )
+          <PerformancePanel histRows={perfRows} waiting={waiting} />
         ) : null}
       </div>
     </div>

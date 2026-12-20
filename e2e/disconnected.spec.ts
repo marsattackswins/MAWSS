@@ -120,7 +120,7 @@ async function broadcastPriceUntilLive(
 // 1. Disconnected startup
 // ---------------------------------------------------------------------------
 
-test("disconnected startup: topbar shows Disconnected label, no Sell/Buy buttons", async ({
+test("disconnected startup: no topbar Disconnected control and no Sell/Buy buttons", async ({
   page,
 }) => {
   const feed = new FakeBinanceFeed(8787);
@@ -130,11 +130,9 @@ test("disconnected startup: topbar shows Disconnected label, no Sell/Buy buttons
     await waitForKlineClient(feed);
     await broadcastPriceUntilLive(page, feed, 100);
 
-    // The "Disconnected" label must be visible in the topbar trading strip
-    // when no broker is connected.
+    // Profiles connect from the journal pane; the topbar has no Disconnected control.
     const disconnectedLabel = page.locator('[data-testid="topbar-disconnected"]');
-    await expect(disconnectedLabel).toBeVisible({ timeout: 10_000 });
-    await expect(disconnectedLabel).toHaveText("Disconnected");
+    await expect(disconnectedLabel).toHaveCount(0);
 
     // No Sell / Buy action buttons are rendered when disconnected.
     await expect(page.locator('button[aria-label="Sell at bid"]')).toHaveCount(0);
@@ -173,14 +171,8 @@ test("disconnected startup: profile menu and API list exactly Testnet and Live",
     await waitForKlineClient(feed);
     await broadcastPriceUntilLive(page, feed, 100);
 
-    // Open the topbar profile menu from the Disconnected label.
-    await page.locator('[data-testid="topbar-disconnected"]').click();
-    await expect(page.getByText("Trading Profiles")).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByRole("button", { name: /USDT-M Futures \(Testnet\)/ })).toBeVisible();
-    await expect(page.getByRole("button", { name: /USDT-M Futures \(Live\)/ })).toBeVisible();
-
-    // The two-mode product has no paper option anywhere in the menu.
-    await expect(page.locator('[role="menu"][data-dropdown-open="true"]')).not.toContainText("Paper");
+    // The topbar no longer carries a profile menu; the journal pane owns it.
+    await expect(page.locator('[data-testid="topbar-disconnected"]')).toHaveCount(0);
 
     // And the server metadata agrees: exactly the two profiles, authenticated.
     const profilesResp = await page.request.get("/api/live/profiles");
@@ -265,10 +257,10 @@ test("failed live profile phase keeps bottom panel hidden", async ({ page }) => 
 
     // With a failed profile and no attachment, the bottom panel must not render.
     await expect(page.locator('button:has-text("Positions")')).toHaveCount(0, { timeout: 5_000 });
-    // The Disconnected label must still appear (connectedBroker remains null
-    // until a server-confirmed attachment completes).
+    // The topbar stays free of a Disconnected control (connectedBroker remains
+    // null until a server-confirmed attachment completes).
     const disconnectedLabel = page.locator('[data-testid="topbar-disconnected"]');
-    await expect(disconnectedLabel).toBeVisible({ timeout: 5_000 });
+    await expect(disconnectedLabel).toHaveCount(0);
   } finally {
     await feed.close();
   }

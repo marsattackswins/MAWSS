@@ -109,6 +109,9 @@ export async function GET(req: Request): Promise<Response> {
             sendFinal("session-expired", { at: Date.now() });
             return;
           }
+          // Refresh health on every heartbeat so clock offset, ping (rttMs)
+          // and stream signals stay current while the browser stays open.
+          send("health", buildHealthStatus(activeProfileConfig()));
           send("ping", { at: Date.now() });
         }, SSE_HEARTBEAT_MS);
 
