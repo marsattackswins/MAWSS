@@ -7,6 +7,17 @@ import { useLiveStore } from "@/lib/live/store";
 import type { LiveProfileId, LiveProfilePhase } from "@/lib/live/types";
 import type { BrokerId } from "@/lib/brokers";
 import { useAppStore } from "@/lib/store";
+import {
+  buildFpsDiagnosticReport,
+  computeFpsStats,
+  filledFpsBars,
+  formatFpsTooltip,
+  gpuLabel,
+  gpuTone,
+  useFpsMeter,
+  type FpsTone,
+  type GpuInfo,
+} from "@/lib/perf/fps-meter";
 import { timezoneIana } from "@/lib/timezone";
 import { useRouter } from "next/navigation";
 import {
@@ -16,7 +27,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
-import { ChevronDown, ChevronRight, LogOut, Plug, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, ChevronRight, Check, Copy, LogOut, Plug, SlidersHorizontal } from "lucide-react";
 
 export const PANEL_TABS = [
   { id: "positions", label: "Positions" },
@@ -253,6 +264,385 @@ function ActionCard({
   );
 }
 
+const FPS_BAR_COUNT = 14;
+
+function fpsAccentColor(tone: FpsTone): string {
+  return tone === "muted" ? "var(--app-muted)" : TONE_TOKEN[tone];
+}
+
+/**
+ * Device-pixel-locked segmented bar meter on <canvas>. Every bar and gap is
+ * snapped to integer physical pixels (`devicePixelRatio`), so bars stay
+ * razor-sharp with identical width and spacing at any browser zoom level.
+ */
+function FpsBarMeter({
+  litBars,
+  tone,
+  height = 11,
+}: {
+  litBars: number;
+  tone: FpsTone;
+  height?: number;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const fallbackWidth = FPS_BAR_COUNT * 3 - 1;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const draw = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const barPx = Math.max(1, Math.round(2 * dpr));
+      const gapPx = Math.max(1, Math.round(1 * dpr));
+      const stepPx = barPx + gapPx;
+      const totalPxW = FPS_BAR_COUNT * stepPx - gapPx;
+      const totalPxH = Math.max(1, Math.round(height * dpr));
+
+      if (canvas.width !== totalPxW) canvas.width = totalPxW;
+      if (canvas.height !== totalPxH) canvas.height = totalPxH;
+      canvas.style.width = `${totalPxW / dpr}px`;
+      canvas.style.height = `${totalPxH / dpr}px`;
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      const styles = getComputedStyle(canvas);
+      const tokenVar =
+        tone === "green"
+          ? "--app-up"
+          : tone === "yellow"
+            ? "--app-warn"
+            : tone === "red"
+              ? "--app-down"
+              : "--app-muted";
+      const litColor =
+        styles.getPropertyValue(tokenVar).trim() ||
+        (tone === "green"
+          ? "#089981"
+          : tone === "yellow"
+            ? "#f0b90b"
+            : tone === "red"
+              ? "#f23645"
+              : "#757882");
+
+      ctx.clearRect(0, 0, totalPxW, totalPxH);
+      for (let i = 0; i < FPS_BAR_COUNT; i++) {
+        ctx.fillStyle = i < litBars ? litColor : "rgba(128, 128, 128, 0.2)";
+        ctx.fillRect(i * stepPx, 0, barPx, totalPxH);
+      }
+    };
+
+    draw();
+    window.addEventListener("resize", draw);
+    const themeObserver =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(draw);
+    themeObserver?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["style", "class", "data-theme"],
+    });
+    return () => {
+      window.removeEventListener("resize", draw);
+      themeObserver?.disconnect();
+    };
+  }, [litBars, tone, height]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={fallbackWidth}
+      height={height}
+      style={{ width: fallbackWidth, height }}
+      className="block shrink-0"
+      aria-hidden
+    />
+  );
+}
+
+const TIMELINE_SLOTS = 30;
+const TIMELINE_GROUP = 10;
+
+/**
+ * 30-second segmented timeline / heartbeat bar on a device-pixel-locked
+ * <canvas>, with taller vertical tick dividers every 10s (0s, 10s, 20s, 30s).
+ */
+function TimelineBarMeter({
+  history,
+}: {
+  history: readonly FpsTone[];
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const height = 14;
+  // 30 bars * 2px + 29 gaps * 1px + 4 dividers * 3px ≈ 101px fallback
+  const fallbackWidth = 103;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const draw = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const barPx = Math.max(1, Math.round(2 * dpr));
+      const gapPx = Math.max(1, Math.round(1 * dpr));
+      const divPx = Math.max(1, Math.round(1 * dpr));
+      const divPadPx = Math.max(1, Math.round(2 * dpr));
+      const totalPxH = Math.max(1, Math.round(height * dpr));
+      const barH = Math.max(1, Math.round(10 * dpr));
+      const barY = Math.floor((totalPxH - barH) / 2);
+
+      // Layout: [div][pad] [10 bars] [pad][div][pad] [10 bars] [pad][div][pad] [10 bars] [pad][div]
+      const groupW = TIMELINE_GROUP * barPx + (TIMELINE_GROUP - 1) * gapPx;
+      const totalPxW =
+        4 * divPx + 6 * divPadPx + 3 * groupW;
+
+      if (canvas.width !== totalPxW) canvas.width = totalPxW;
+      if (canvas.height !== totalPxH) canvas.height = totalPxH;
+      canvas.style.width = `${totalPxW / dpr}px`;
+      canvas.style.height = `${totalPxH / dpr}px`;
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      const styles = getComputedStyle(canvas);
+      const upColor = styles.getPropertyValue("--app-up").trim() || "#089981";
+      const warnColor = styles.getPropertyValue("--app-warn").trim() || "#f0b90b";
+      const downColor = styles.getPropertyValue("--app-down").trim() || "#f23645";
+      const unlitColor = "rgba(128, 128, 128, 0.2)";
+      const divColor = "rgba(160, 165, 175, 0.45)";
+
+      const colorFor = (t: FpsTone | undefined) =>
+        t === "green"
+          ? upColor
+          : t === "yellow"
+            ? warnColor
+            : t === "red"
+              ? downColor
+              : unlitColor;
+
+      ctx.clearRect(0, 0, totalPxW, totalPxH);
+
+      const offset = Math.max(0, TIMELINE_SLOTS - history.length);
+      let x = 0;
+      for (let g = 0; g < 3; g++) {
+        // Leading divider for group g
+        ctx.fillStyle = divColor;
+        ctx.fillRect(x, 0, divPx, totalPxH);
+        x += divPx + divPadPx;
+
+        for (let k = 0; k < TIMELINE_GROUP; k++) {
+          const slotIdx = g * TIMELINE_GROUP + k;
+          const histIdx = slotIdx - offset;
+          const tone = histIdx >= 0 ? history[histIdx] : undefined;
+          ctx.fillStyle = colorFor(tone);
+          ctx.fillRect(x, barY, barPx, barH);
+          x += barPx + (k < TIMELINE_GROUP - 1 ? gapPx : 0);
+        }
+
+        x += divPadPx;
+      }
+      // Trailing divider at 30s
+      ctx.fillStyle = divColor;
+      ctx.fillRect(x, 0, divPx, totalPxH);
+    };
+
+    draw();
+    window.addEventListener("resize", draw);
+    const themeObserver =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(draw);
+    themeObserver?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["style", "class", "data-theme"],
+    });
+    return () => {
+      window.removeEventListener("resize", draw);
+      themeObserver?.disconnect();
+    };
+  }, [history]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={fallbackWidth}
+      height={height}
+      style={{ width: fallbackWidth, height }}
+      className="block shrink-0"
+      aria-hidden
+    />
+  );
+}
+
+/**
+ * Compact FPS & refresh-rate trigger: segmented vertical bar meter, WebGL2/GPU
+ * lamp, and live FPS readout. Clicking opens the display/performance card.
+ */
+export function FpsBadge({
+  fps,
+  refreshRate,
+  lateFrames = 0,
+  gpu = { status: "unknown", webgl2: false, renderer: null },
+  open,
+  onToggle,
+}: {
+  fps: number;
+  refreshRate: number;
+  lateFrames?: number;
+  gpu?: GpuInfo;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const stats = computeFpsStats(fps, refreshRate, lateFrames);
+  const litBars = filledFpsBars(stats.fps, stats.refreshRate, FPS_BAR_COUNT);
+  const accent = fpsAccentColor(stats.tone);
+  const lampTone = gpu.status === "unknown" ? stats.tone : gpuTone(gpu.status);
+  const lampColor = fpsAccentColor(lampTone);
+  const activeTone = stats.tone === "muted" ? "blue" : stats.tone;
+
+  return (
+    <button
+      type="button"
+      data-status="fps"
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      onClick={onToggle}
+      title={formatFpsTooltip(stats, gpu)}
+      className="inline-flex h-[24px] shrink-0 items-center gap-1.5 rounded-[4px] border px-1.5 text-[10px] outline-none transition-colors hover:brightness-110 focus-visible:ring-1 focus-visible:ring-(--app-accent)"
+      style={
+        open
+          ? {
+              borderColor: `color-mix(in srgb, ${TONE_TOKEN[activeTone]} 65%, var(--app-border))`,
+              background: `color-mix(in srgb, ${TONE_TOKEN[activeTone]} 18%, var(--app-menu))`,
+              boxShadow: `0 0 0 1px color-mix(in srgb, ${TONE_TOKEN[activeTone]} 40%, transparent), inset 0 1px 0 color-mix(in srgb, var(--app-text) 8%, transparent)`,
+            }
+          : {
+              borderColor: "var(--app-border)",
+              background: MENU_BADGE_BG,
+            }
+      }
+    >
+      <FpsBarMeter litBars={litBars} tone={stats.tone} />
+      <span
+        className="mt-[3px] h-1.5 w-1.5 shrink-0 self-start rounded-full"
+        style={{ backgroundColor: lampColor }}
+        aria-hidden
+      />
+      <span
+        className="font-semibold uppercase leading-none tracking-[0.04em] tabular-nums"
+        style={{ color: accent }}
+      >
+        {stats.fps > 0 ? `${stats.fps} FPS` : "— FPS"}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * Unified bottom-bar trigger: combines the live FPS / GPU meter and the broker
+ * environment badge into a single interactive pill. Clicking anywhere on it
+ * opens the unified status & diagnostics card.
+ */
+export function UnifiedStatusBadge({
+  envName,
+  envTone,
+  detail,
+  pingMs = null,
+  pingTone = "muted",
+  fps,
+  refreshRate,
+  lateFrames = 0,
+  gpu = { status: "unknown", webgl2: false, renderer: null },
+  open,
+  onToggle,
+}: {
+  envName: string;
+  envTone: StatusTone;
+  detail: string;
+  pingMs?: number | null;
+  pingTone?: ChipTone;
+  fps: number;
+  refreshRate: number;
+  lateFrames?: number;
+  gpu?: GpuInfo;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const stats = computeFpsStats(fps, refreshRate, lateFrames);
+  const litBars = filledFpsBars(stats.fps, stats.refreshRate, FPS_BAR_COUNT);
+  const accent = fpsAccentColor(stats.tone);
+  const lampTone = gpu.status === "unknown" ? stats.tone : gpuTone(gpu.status);
+  const lampColor = fpsAccentColor(lampTone);
+
+  return (
+    <button
+      type="button"
+      data-status="unified"
+      aria-haspopup="menu"
+      aria-expanded={open}
+      onClick={onToggle}
+      className="inline-flex h-[24px] shrink-0 items-center gap-1.5 rounded-[4px] border pl-1.5 pr-1 text-[10px] outline-none transition-colors hover:brightness-110 focus-visible:ring-0"
+      style={{
+        borderColor: "var(--app-border)",
+        background: open ? MENU_BLOCK_BG : MENU_BADGE_BG,
+      }}
+    >
+      <span
+        data-status="fps"
+        title={formatFpsTooltip(stats, gpu)}
+        className="inline-flex items-center gap-1.5"
+      >
+        <FpsBarMeter litBars={litBars} tone={stats.tone} />
+        <span
+          className="mt-[3px] h-1.5 w-1.5 shrink-0 self-start rounded-full"
+          style={{ backgroundColor: lampColor }}
+          aria-hidden
+        />
+        <span
+          className="font-semibold uppercase leading-none tracking-[0.04em] tabular-nums"
+          style={{ color: accent }}
+        >
+          {stats.fps > 0 ? `${stats.fps} FPS` : "— FPS"}
+        </span>
+      </span>
+      <span className="h-3 w-px shrink-0 bg-(--app-border)" aria-hidden />
+      <span
+        data-status="account"
+        title={detail}
+        className="inline-flex items-center gap-1.5 rounded-[3px] border px-1.5 py-[3px] text-[10px] font-semibold uppercase leading-none tracking-[0.06em]"
+        style={{
+          color: toneColor(envTone),
+          borderColor: `color-mix(in srgb, ${TONE_TOKEN[envTone]} 32%, transparent)`,
+          background: `color-mix(in srgb, ${TONE_TOKEN[envTone]} 10%, transparent)`,
+        }}
+      >
+        <span
+          className="h-1.5 w-1.5 shrink-0 rounded-full"
+          style={{ backgroundColor: toneColor(envTone) }}
+        />
+        {envName}
+      </span>
+      <span
+        data-status="ping"
+        title={pingMs == null ? "Ping: measuring" : `Ping: ${pingMs} ms`}
+        className="font-semibold leading-none tracking-[0.04em] tabular-nums"
+        style={{ color: pingTone === "muted" ? "var(--app-muted)" : TONE_TOKEN[pingTone] }}
+      >
+        {pingMs == null ? "—" : `${pingMs}ms`}
+      </span>
+      <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+        <ChevronDown
+          size={11}
+          className={`transition-transform duration-150 ${
+            open ? "rotate-180 text-(--app-text)" : "text-(--app-muted)"
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
+
 /**
  * The account trigger: the environment badge and a chevron only.
  * Connection, order gate, stream and book details live in the menu that the
@@ -330,9 +720,12 @@ function LiveStatusIndicator() {
   const connectedBroker = useAppStore((s) => s.connectedBroker);
   const router = useRouter();
   const setBottomOpen = useAppStore((s) => s.setBottomOpen);
+  const { snapshot, gpu } = useFpsMeter();
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [pingStreamHistory, setPingStreamHistory] = useState<FpsTone[]>([]);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuPanelRef = useRef<HTMLDivElement>(null);
 
@@ -370,6 +763,12 @@ function LiveStatusIndicator() {
     setActiveIndex(0);
     menuPanelRef.current?.focus();
   }, [menuOpen]);
+
+  useEffect(() => {
+    if (!copied) return;
+    const id = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(id);
+  }, [copied]);
 
   const conn: { tone: ChipTone; pulse: boolean; value: string } = connectionReady
     ? { tone: "green", pulse: false, value: "Ready" }
@@ -417,6 +816,24 @@ function LiveStatusIndicator() {
         : clockOffsetMs <= 1_000
           ? "yellow"
           : "red";
+
+  const currentHeartbeatTone: FpsTone =
+    !streamOn || !connectionReady ? "red" : pingTone;
+
+  const heartbeatRef = useRef<FpsTone>(currentHeartbeatTone);
+  heartbeatRef.current = currentHeartbeatTone;
+
+  useEffect(() => {
+    setPingStreamHistory([heartbeatRef.current]);
+    const id = window.setInterval(() => {
+      setPingStreamHistory((prev) => {
+        const next = prev.length >= TIMELINE_SLOTS ? prev.slice(1) : [...prev];
+        next.push(heartbeatRef.current);
+        return next;
+      });
+    }, 1_000);
+    return () => window.clearInterval(id);
+  }, []);
 
 
   const detail = [
@@ -474,28 +891,63 @@ function LiveStatusIndicator() {
     }
   };
 
+  const fpsStats = computeFpsStats(snapshot.fps, snapshot.refreshRate, snapshot.lateFrames);
+  const fpsLitBars = filledFpsBars(fpsStats.fps, fpsStats.refreshRate, FPS_BAR_COUNT);
+  const fpsAccent = fpsAccentColor(fpsStats.tone);
+  const fpsBadgeTone = fpsStats.tone === "muted" ? "blue" : fpsStats.tone;
+  const gTone = gpuTone(gpu.status);
+  const lateTone: FpsTone =
+    fpsStats.fps === 0
+      ? "muted"
+      : fpsStats.lateFrames === 0
+        ? "green"
+        : fpsStats.lateFrames <= 3
+          ? "yellow"
+          : "red";
+  const fpsHint =
+    gpu.status === "unavailable" || gpu.status === "software"
+      ? "Hardware acceleration is off or unavailable — charts fall back to CPU rendering."
+      : fpsStats.tone === "red"
+        ? "Frame rate is well below display rate — check power mode, GPU load, or display Hz."
+        : null;
+
+  const handleCopyDiagnostics = async () => {
+    const report = buildFpsDiagnosticReport(fpsStats, gpu);
+    try {
+      await navigator.clipboard.writeText(report);
+      setCopied(true);
+    } catch {
+      // Clipboard may be blocked in non-secure contexts; ignore silently.
+    }
+  };
+
   return (
-    <div className="flex shrink-0 items-center gap-1.5">
-      <div className="relative" ref={menuRef}>
-        <AccountBadge
-          envName={envName}
-          envTone={envTone}
-          detail={detail}
-          open={menuOpen}
-          onToggle={() => setMenuOpen((v) => !v)}
-        />
-        {menuOpen && (
-          <div
-            ref={menuPanelRef}
-            tabIndex={-1}
-            className="absolute bottom-full left-0 z-50 mb-1.5 w-[284px] overflow-hidden rounded-[12px] border shadow-(--app-shadow-menu) outline-none"
-            role="menu"
-            aria-label="Account menu"
-            style={{ borderColor: "var(--app-border)", background: "var(--app-menu)" }}
-            onMouseDown={(e) => e.stopPropagation()}
-            onKeyDown={onMenuKeyDown}
-          >
-            {/* Zone 1: environment header */}
+    <div className="relative flex shrink-0 items-center gap-1.5" ref={menuRef}>
+      <UnifiedStatusBadge
+        envName={envName}
+        envTone={envTone}
+        detail={detail}
+        pingMs={pingMs}
+        pingTone={pingTone}
+        fps={snapshot.fps}
+        refreshRate={snapshot.refreshRate}
+        lateFrames={snapshot.lateFrames}
+        gpu={gpu}
+        open={menuOpen}
+        onToggle={() => setMenuOpen((v) => !v)}
+      />
+      {menuOpen && (
+        <div
+          ref={menuPanelRef}
+          tabIndex={-1}
+          className="absolute bottom-full left-0 right-0 z-50 mb-1.5 max-h-[calc(100vh-56px)] overflow-y-auto overflow-x-hidden rounded-[12px] border shadow-(--app-shadow-menu) outline-none"
+          role="menu"
+          aria-label="Account and performance menu"
+          style={{ borderColor: "var(--app-border)", background: "var(--app-menu)" }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onKeyDown={onMenuKeyDown}
+        >
+            {/* Zone 1: environment & FPS header */}
             <div
               className="flex items-center justify-between gap-2 border-b px-3.5 py-2.5"
               style={{ borderColor: "var(--app-border)", background: MENU_HEADER_BG }}
@@ -509,42 +961,119 @@ function LiveStatusIndicator() {
                   {envName}
                 </span>
               </span>
-              <span
-                className="shrink-0 rounded-[5px] border px-1.5 py-[3px] text-[9px] font-semibold uppercase leading-none tracking-[0.08em]"
-                style={{
-                  color: toneColor(envTone),
-                  borderColor: `color-mix(in srgb, ${TONE_TOKEN[envTone]} 32%, transparent)`,
-                  background: `color-mix(in srgb, ${TONE_TOKEN[envTone]} 8%, transparent)`,
-                }}
-              >
-                {profilePhaseLabel(livePhase)}
+              <span className="inline-flex shrink-0 items-center gap-1.5">
+                <span
+                  className="rounded-[5px] border px-1.5 py-[3px] text-[9px] font-semibold uppercase leading-none tracking-[0.08em]"
+                  style={{
+                    color: fpsAccent,
+                    borderColor: `color-mix(in srgb, ${TONE_TOKEN[fpsBadgeTone]} 32%, transparent)`,
+                    background: `color-mix(in srgb, ${TONE_TOKEN[fpsBadgeTone]} 8%, transparent)`,
+                  }}
+                >
+                  {fpsStats.fps > 0 ? `${fpsStats.fps} FPS` : fpsStats.statusLabel}
+                </span>
+                <span
+                  className="rounded-[5px] border px-1.5 py-[3px] text-[9px] font-semibold uppercase leading-none tracking-[0.08em]"
+                  style={{
+                    color: toneColor(envTone),
+                    borderColor: `color-mix(in srgb, ${TONE_TOKEN[envTone]} 32%, transparent)`,
+                    background: `color-mix(in srgb, ${TONE_TOKEN[envTone]} 8%, transparent)`,
+                  }}
+                >
+                  {profilePhaseLabel(livePhase)}
+                </span>
               </span>
             </div>
 
-            {/* Zone 2: status block */}
-            <div className="px-3 pb-3 pt-3">
-              <div
-                className="min-w-0 space-y-1 rounded-[8px] border px-2.5 py-2"
-                style={{ borderColor: "var(--app-border)", background: MENU_BLOCK_BG }}
-              >
-                <StatusDetail label="Connection" value={conn.value} tone={conn.tone} pulse={conn.pulse} />
-                <StatusDetail label="Orders" value={ord.value} tone={ord.tone} />
-                <StatusDetail label="Stream" value={live.value} tone={live.tone} />
-                <StatusDetail
-                  label="Ping"
-                  value={pingMs == null ? "—" : `${pingMs}ms`}
-                  tone={pingTone}
-                />
-                <StatusDetail
-                  label="Clock offset"
-                  value={clockOffsetMs == null ? "—" : `${clockOffsetMs}ms`}
-                  tone={clockTone}
-                  pulse={clockOffsetMs != null}
-                />
+            {/* Zone 2: broker status rows */}
+            <div className="space-y-1 px-3.5 py-2.5">
+              <StatusDetail label="Connection" value={conn.value} tone={conn.tone} pulse={conn.pulse} />
+              <StatusDetail label="Orders" value={ord.value} tone={ord.tone} />
+              <StatusDetail label="Stream" value={live.value} tone={live.tone} />
+              <StatusDetail
+                label="Ping"
+                value={pingMs == null ? "—" : `${pingMs}ms`}
+                tone={pingTone}
+              />
+              <StatusDetail
+                label="Clock offset"
+                value={clockOffsetMs == null ? "—" : `${clockOffsetMs}ms`}
+                tone={clockTone}
+                pulse={clockOffsetMs != null}
+              />
+              <div className="flex items-center justify-between gap-2 pt-1.5">
+                <TimelineBarMeter history={pingStreamHistory} />
+                <span className="text-[10px] font-semibold tabular-nums text-(--app-meta)">
+                  {streamOn ? "30s heartbeat" : "Stream down"}
+                </span>
               </div>
               {frozen && frozenReason ? (
-                <div className="pt-2 text-[10px] leading-4 text-(--app-meta)">{frozenReason}</div>
+                <div className="pt-1 text-[10px] leading-4 text-(--app-meta)">{frozenReason}</div>
               ) : null}
+            </div>
+
+            {/* Zone 3: display & FPS rows */}
+            <div className="border-t px-3.5 py-2.5" style={{ borderColor: "var(--app-border)" }}>
+              <MenuSectionLabel>Display &amp; FPS</MenuSectionLabel>
+              <div className="space-y-1">
+                <StatusDetail
+                  label="App FPS"
+                  value={fpsStats.fps > 0 ? `${fpsStats.fps} FPS` : "—"}
+                  tone={fpsStats.tone}
+                />
+                <StatusDetail
+                  label="Refresh rate"
+                  value={`${fpsStats.refreshRate} Hz`}
+                  tone="plain"
+                />
+                <StatusDetail
+                  label="Frame time"
+                  value={fpsStats.fps > 0 ? `${fpsStats.frameTimeMs.toFixed(1)} ms` : "—"}
+                  tone={fpsStats.tone}
+                />
+                <StatusDetail
+                  label="Frame budget"
+                  value={`${fpsStats.budgetMs.toFixed(1)} ms`}
+                  tone="muted"
+                />
+                <StatusDetail
+                  label="Late frames"
+                  value={fpsStats.fps > 0 ? String(fpsStats.lateFrames) : "—"}
+                  tone={lateTone}
+                />
+                <StatusDetail
+                  label="Renderer"
+                  value={gpuLabel(gpu.status)}
+                  tone={gTone}
+                />
+                {gpu.renderer ? (
+                  <StatusDetail label="GPU" value={gpu.renderer} tone="muted" />
+                ) : null}
+                <div className="flex items-center justify-between gap-2 pt-1.5">
+                  <TimelineBarMeter history={snapshot.history} />
+                  <span className="text-[10px] font-semibold tabular-nums text-(--app-meta)">
+                    {fpsStats.fps > 0
+                      ? `${fpsStats.fps} / ${fpsStats.refreshRate} Hz`
+                      : `${fpsStats.refreshRate} Hz`}
+                  </span>
+                </div>
+              </div>
+              {fpsHint ? (
+                <div className="pt-1.5 text-[10px] leading-[14px] text-(--app-meta)">
+                  {fpsHint}
+                </div>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  void handleCopyDiagnostics();
+                }}
+                className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-[6px] border px-2.5 py-1.5 text-[11px] font-medium text-(--app-text) outline-none transition-colors hover:bg-(--app-hover)"
+                style={{ borderColor: "var(--app-border)", background: MENU_BLOCK_BG }}
+              >
+                {copied ? <Check size={12} /> : <Copy size={12} />}
+                {copied ? "Copied diagnostics" : "Copy for AI"}
+              </button>
             </div>
 
             {/* Zone 4: actions and log out */}
@@ -600,7 +1129,6 @@ function LiveStatusIndicator() {
             </div>
           </div>
         )}
-      </div>
       <button
         type="button"
         disabled={busy}
@@ -706,7 +1234,7 @@ export function BottomPanel() {
         className="absolute bottom-0 left-0 right-0 box-border flex h-[32px] min-h-[32px] items-center gap-2 border-t px-2"
         style={{ borderColor: "var(--maws-border)" }}
       >
-        <div className="flex min-w-0 shrink-0 items-center gap-2">
+        <div className="flex min-w-0 shrink-0 items-center gap-1.5">
           {connected === "binance" ? <LiveStatusIndicator /> : null}
         </div>
         <span className="h-4 w-px shrink-0 bg-(--app-border)" aria-hidden />

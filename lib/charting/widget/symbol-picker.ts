@@ -10,6 +10,15 @@ import { symbolRanking, symbolFavorite, symbolQuote } from './contributions';
 import { fmtPrice } from './format';
 import { isGroupRow, groupKeyOf, groupMembers, defaultMemberOf } from '../data/symbol-groups';
 
+/** Column header cells: label + align class, in the same order as the row cells. */
+const HEADERS: readonly { label: string; cls?: string }[] = [
+    { label: 'Asset' },
+    { label: 'Price', cls: 'vela-sp-col-price' },
+    { label: '24H Change', cls: 'vela-sp-col-change' },
+    { label: 'Exchange', cls: 'vela-sp-col-exchange' },
+    { label: 'Fav', cls: 'vela-sp-col-fav' },
+];
+
 /** First occurrence wins, keyed by venue+ticker — a ranking hook may inject an entry
  *  that also exists later in the pool; the injected one keeps position AND data. */
 function dedupeSymbols(list: readonly SymbolDescriptor[]): SymbolDescriptor[] {
@@ -122,144 +131,249 @@ export function filterSymbols(list: readonly SymbolDescriptor[], query: string, 
 
 const STYLE_ID = 'vela-widget-symbolpicker';
 const CSS = `
-/* The dialog body is flush (a flex column): search + market tabs are a fixed head
-   and the result list is the ONLY scroller, in both layouts. A sticky head over a
-   scrolling padded body is not an option — browsers pin sticky boxes to the
-   scroller's content box, so the head lands one padding below the top and covers
-   the first row. */
-.vela-sp-dialog { width: min(760px, 94vw); max-width: min(760px, 94vw); }
-/* Top block: the title bar and the search block share one tint, closed by the rail —
-   the same palette the settings panel uses for its header (4.5% wash + soft rule). */
-.vela-sp-dialog .vela-dialog-header {
-    gap: 10px;
-    padding: 12px 12px 12px 16px;
-    background: color-mix(in srgb, var(--vela-fg) 4.5%, var(--vela-surface));
-    border-bottom: 1px solid color-mix(in srgb, var(--vela-border) 70%, transparent);
+/* ── Symbol Search — matches the Command Center dialog chrome ──────────────
+   Same card size, header row (title + search bar + close), category tabs and
+   result list rhythm as the command center panel. The dialog body is flush (a
+   flex column): the head never scrolls; only the result list does. */
+
+/* Card: same dimensions, radius, border, surfaces and shadow as the command center. */
+/* Two-class selector: the base .vela-dialog sheet loads after this one and
+   caps dialogs at 560 px wide and 70 vh tall, so a single class loses to it. */
+.vela-dialog.vela-sp-dialog {
+    /* Percentages resolve against the positioner, which is pinned to the host
+       (the workspace) because the dialog opens contained. The card never
+       outgrows the chart area, so the right edge cannot be clipped. */
+    width: min(840px, calc(100% - 24px));
+    max-width: min(840px, calc(100% - 24px));
+    height: min(760px, calc(100% - 24px));
+    max-height: min(760px, calc(100% - 24px));
+    border-radius: 12px;
+    border: 1px solid var(--app-border, var(--vela-border));
+    background: var(--app-elevated, var(--vela-surface));
+    box-shadow: var(--app-shadow-dialog, var(--vela-shadow-dialog));
 }
-.vela-dialog-title.vela-sp-title { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.vela-sp-dialog .vela-dialog-body {
+    background: var(--app-panel, var(--vela-surface));
+}
+
+/* Header: title + search bar + close in one row — same tint (4.5% text wash),
+   same padding, same soft bottom rule as the command center header. */
+.vela-sp-dialog .vela-dialog-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 13px 12px 20px;
+    background: color-mix(in srgb, var(--app-text, var(--vela-fg)) 4.5%, var(--app-panel, var(--vela-surface)));
+    border-bottom: 1px solid color-mix(in srgb, var(--app-border, var(--vela-border)) 70%, transparent);
+}
+
+/* Title: 16 px semibold, shrink-wrapped beside the search bar — command center's h1. */
+.vela-dialog-title.vela-sp-title {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+    color: var(--app-text, var(--vela-fg-bright));
+    white-space: nowrap;
+}
+
+/* Close button: 28×28, same size and muted colour as the command center's. */
+.vela-sp-dialog .vela-dialog-close {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    color: var(--app-muted, var(--vela-fg-muted));
+    transition: color 120ms ease, background 120ms ease;
+}
+.vela-sp-dialog .vela-dialog-close:hover {
+    background: var(--app-hover, var(--vela-hover));
+    color: var(--app-text, var(--vela-fg));
+}
+
+/* Head block: category tabs + column headers below the header row. */
 .vela-sp-head {
     flex: none;
-    padding: var(--vela-space-4) var(--vela-space-4) 0;
-    background: color-mix(in srgb, var(--vela-fg) 4.5%, var(--vela-surface));
 }
+
+/* Search bar: in the header row, flexes between the title and close button —
+   h-[34px], rounded-[8px], border, same tint-at-rest / plain-on-focus treatment
+   as the command center search (.command-center-search). */
 .vela-sp-searchrow {
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 40px;
-    padding: 0 12px;
-    background: color-mix(in srgb, var(--vela-fg) 4%, var(--vela-surface));
-    border: 1px solid var(--vela-border);
+    flex: 1;
+    min-width: 0;
+    height: 34px;
+    padding: 0 8px 0 12px;
+    background: color-mix(in srgb, var(--app-text, var(--vela-fg)) 4%, var(--app-panel, var(--vela-surface)));
+    border: 1px solid var(--app-border, var(--vela-border));
     border-radius: 8px;
-    transition: border-color var(--vela-dur-fast) ease, background var(--vela-dur-fast) ease;
+    transition: border-color 120ms ease, background 120ms ease;
 }
-.vela-sp-searchrow:focus-within { border-color: var(--vela-border-strong); background: var(--vela-surface); }
-.vela-sp-searchrow .vela-icon { color: var(--vela-fg-muted); }
+.vela-sp-searchrow:focus-within {
+    background: var(--app-panel, var(--vela-surface));
+}
+.vela-sp-searchrow .vela-icon { color: var(--app-meta, var(--vela-fg-muted)); }
+
+/* Input: 13 px, app text, no outline — the search row's border is the cue. */
 .vela-sp-input {
     flex: 1;
     background: transparent;
-    color: var(--vela-fg);
+    color: var(--app-text, var(--vela-fg));
     border: none;
     font-size: 13px;
     outline: none;
     text-transform: uppercase;
 }
-.vela-sp-input::placeholder { text-transform: none; color: var(--vela-fg-muted); }
-/* Asset-class strip: a full-bleed rail like the settings panel's — a hairline band
-   with the tabs spread edge to edge and colour-only states. */
+.vela-sp-input::placeholder { text-transform: none; color: var(--app-meta, var(--vela-fg-muted)); }
+.vela-sp-input:focus-visible { outline: none; }
+
+/* Tab strip: 2% text wash, hairline bottom, tabs identical to the command
+   center's category tabs (command-center-category-tab). */
 .vela-sp-tabs {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 6px;
-    margin: 12px calc(var(--vela-space-4) * -1) 0;
-    padding: 8px 2px;
-    background: color-mix(in srgb, var(--vela-fg) 2%, var(--vela-surface));
-    border-bottom: 1px solid var(--vela-border);
+    margin: 0;
+    /* Left 6 px lines the first tab up with the row overlays below. Right 14 px
+       is the row's 6 px margin plus the 8 px scrollbar gutter the list reserves,
+       so the last tab's right edge also lines up with the rows. */
+    padding: 8px 14px 8px 6px;
+    background: color-mix(in srgb, var(--app-text, var(--vela-fg)) 2%, var(--app-panel, var(--vela-surface)));
+    border-bottom: 1px solid var(--app-border, var(--vela-border));
+    /* The seven tabs share the strip width: each one grows and shrinks
+       equally, so the strip always fits the panel and never scrolls. */
+    min-width: 0;
+    overflow: hidden;
 }
+
 .vela-sp-tab {
     all: unset;
     display: inline-flex;
     align-items: center;
-    flex: none;
+    justify-content: center;
+    flex: 1 1 0;
+    min-width: 0;
     height: 30px;
-    padding: 0 14px;
+    padding: 0 10px;
     border-radius: 6px;
     cursor: pointer;
-    color: var(--vela-fg-muted);
+    color: var(--app-meta, var(--vela-fg-muted));
     font-size: 12.5px;
     font-weight: 500;
     white-space: nowrap;
-    transition: color 160ms ease;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: color 160ms ease, background 160ms ease;
 }
-.vela-sp-tab:hover, .vela-sp-tab[data-active] { color: var(--vela-fg-bright); }
-.vela-sp-cols, .vela-sp-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 130px 104px 34px;
-    align-items: center;
-    column-gap: 12px;
+.vela-sp-tab:hover { color: var(--app-text, var(--vela-fg-bright)); }
+.vela-sp-tab[data-active] {
+    color: var(--app-text, var(--vela-fg-bright));
+    font-weight: 600;
+    /* Same overlay as a hovered row. */
+    background: var(--app-overlay, color-mix(in srgb, var(--vela-fg, #fff) 18%, transparent));
 }
+
+/* Column header bar: lives INSIDE the scroll container (sticky top), so it
+   shares the rows' width — including the scrollbar gutter. Both the header
+   and every row use ONE grid template (--sp-cols on the scroll container),
+   with the same 6 px side margin + 12 px padding, so every track aligns. */
 .vela-sp-cols {
-    margin: 0 calc(var(--vela-space-4) * -1);
-    padding: 8px var(--vela-space-4);
-    border-bottom: 1px solid var(--vela-border);
-    background: color-mix(in srgb, var(--vela-surface-elev) 35%, transparent);
-    color: var(--vela-fg-muted);
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: grid;
+    grid-template-columns: var(--sp-cols);
+    align-items: center;
+    column-gap: 16px;
+    margin: 0 6px;
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--app-border, var(--vela-border));
+    background: color-mix(in srgb, var(--app-text, var(--vela-fg)) 2%, var(--app-panel, var(--vela-surface)));
+    color: var(--app-meta, var(--vela-fg-muted));
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
 }
-.vela-sp-col-price { text-align: right; }
-.vela-sp-col-exchange { text-align: right; }
-.vela-sp-col-fav { text-align: right; }
-/* Mobile (fullscreen dialog): the asset-class strip scrolls sideways instead of
-   overflowing the body, and the result list stops capping itself — it fills the
-   rest of the screen. The bottom inset (+ safe area) is the kit's: every mobile
-   dialog body carries it, flush or not, so the list adds none of its own. */
-[data-layout='mobile'] .vela-sp-tabs { overflow-x: auto; scrollbar-width: none; }
-[data-layout='mobile'] .vela-sp-tabs::-webkit-scrollbar { display: none; }
-[data-layout='mobile'] .vela-sp-list { flex: 1 1 auto; max-height: none; margin-bottom: 0; }
-[data-layout='mobile'] .vela-sp-cols,
-[data-layout='mobile'] .vela-sp-row { grid-template-columns: minmax(0, 1fr) 92px 34px; }
-[data-layout='mobile'] .vela-sp-price,
-[data-layout='mobile'] .vela-sp-col-price { display: none; }
+/* Column labels and their cells share the SAME left edge in every column:
+   the label sits directly above the start of its data. */
+.vela-sp-col-price { text-align: left; }
+.vela-sp-col-change { text-align: left; }
+.vela-sp-col-exchange { text-align: left; }
+/* The star glyph is 13 px, centred in a 24 px button at the track's left edge,
+   so its visible start sits 5 px inside the track. Inset the label by 5 px too. */
+.vela-sp-col-fav { text-align: left; padding-left: 5px; }
+
+/* Result list: fills the remaining card height, thin scrollbar. */
 .vela-sp-list {
+    --sp-cols: minmax(0, 1fr) 100px 96px 140px 36px;
     min-height: 0;
+    flex: 1 1 auto;
     margin: 0;
-    max-height: 46vh;
     overflow: auto;
+    /* Always reserve the vertical scrollbar's width. Without this, a category
+       with only a few rows has no scrollbar, so its grid tracks are wider and
+       every column shifts right by the scrollbar width compared with a full
+       category. The stable value keeps the track positions the same either way. */
+    scrollbar-gutter: stable;
+    padding: 0;
 }
-.vela-sp-list::-webkit-scrollbar { width: 8px; }
+.vela-sp-rows { padding: 8px 0 12px; }
+.vela-sp-list::-webkit-scrollbar { width: 6px; }
 .vela-sp-list::-webkit-scrollbar-thumb {
-    background: var(--vela-scroll);
+    background: var(--app-faint, var(--vela-scroll));
     border-radius: 4px;
     border: 2px solid transparent;
     background-clip: padding-box;
 }
+.vela-sp-list::-webkit-scrollbar-thumb:hover { background: var(--app-muted, var(--vela-fg-muted)); }
+
+/* Rows: grid matching the column header, rounded, hover-tinted — command center
+   row rhythm (min-h-[36px], rounded-[6px], px-2, hover uses --app-overlay).
+   No per-row divider: spacing comes from the 2px gap between rows. */
 .vela-sp-row {
-    padding: 9px var(--vela-space-4);
-    border-bottom: 1px solid color-mix(in srgb, var(--vela-border) 60%, transparent);
+    display: grid;
+    grid-template-columns: var(--sp-cols);
+    align-items: center;
+    column-gap: 16px;
+    min-height: 36px;
+    padding: 6px 12px;
+    margin: 1px 6px;
+    border-radius: 6px;
     cursor: pointer;
+    transition: background 120ms ease;
 }
-.vela-sp-row:hover, .vela-sp-row[data-highlighted] { background: var(--vela-hover); }
-.vela-sp-asset { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.vela-sp-row:hover, .vela-sp-row[data-highlighted] {
+    background: var(--app-overlay, color-mix(in srgb, var(--vela-fg, #fff) 18%, transparent));
+}
+
+.vela-sp-asset { display: flex; align-items: center; gap: 10px; min-width: 0; }
+
+/* Avatar: slightly smaller (28 px) to match the compact indicator-row density. */
 .vela-sp-avatar {
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
     border-radius: 50%;
     flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: var(--vela-fg-on-fill);
-    font-size: var(--vela-font-size-sm);
+    color: #fff;
+    font-size: 10px;
     font-weight: 700;
 }
-.vela-sp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+
+.vela-sp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+
+/* Ticker: app text colour, 13 px bold — matches the command center row labels. */
 .vela-sp-ticker {
     font-weight: 700;
-    color: var(--vela-fg-bright);
+    color: var(--app-text, var(--vela-fg-bright));
     font-size: 13px;
     letter-spacing: 0.01em;
     text-transform: uppercase;
@@ -267,22 +381,56 @@ const CSS = `
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.vela-sp-desc { color: var(--vela-fg-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vela-sp-price { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; font-variant-numeric: tabular-nums; }
-.vela-sp-price-val { color: var(--vela-fg-bright); font-size: 12px; font-weight: 600; white-space: nowrap; }
-.vela-sp-price-empty { color: var(--vela-fg-muted); font-size: 12px; }
+
+/* Description: 11 px meta — same as the indicators row's ROW_LEAD. */
+.vela-sp-desc {
+    color: var(--app-meta, var(--vela-fg-muted));
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Price column: left-aligned (label and values share the left edge), tabular nums. */
+.vela-sp-price {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+}
+.vela-sp-price-val {
+    color: var(--app-text, var(--vela-fg-bright));
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.vela-sp-price-empty { color: var(--app-meta, var(--vela-fg-muted)); font-size: 12px; }
+/* 24H change column: its own grid track, left-aligned like the rest. */
+.vela-sp-chg {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+}
 .vela-sp-change { font-size: 11px; font-weight: 600; white-space: nowrap; }
-.vela-sp-change[data-dir='up'] { color: var(--vela-up); }
-.vela-sp-change[data-dir='down'] { color: var(--vela-down); }
-.vela-sp-change[data-dir='flat'] { color: var(--vela-fg-muted); }
-.vela-sp-venue { display: flex; justify-content: flex-end; min-width: 0; }
+.vela-sp-change[data-dir='up'] { color: var(--app-up, var(--vela-up)); }
+.vela-sp-change[data-dir='down'] { color: var(--app-down, var(--vela-down)); }
+.vela-sp-change[data-dir='flat'] { color: var(--app-meta, var(--vela-fg-muted)); }
+
+/* Exchange badge: left-aligned (starts under the label), no border fill — coloured
+   text only. The brand colour is the venue's own (Binance amber, Hyperliquid teal);
+   unknown venues get the app's warn amber as a readable neutral accent. */
+.vela-sp-venue { display: flex; justify-content: flex-start; min-width: 0; }
 .vela-sp-badge {
     max-width: 100%;
-    padding: 3px 7px;
-    border-radius: 4px;
-    border: 1px solid var(--vela-border);
+    padding: 2px 0;
     background: transparent;
-    color: var(--vela-fg-muted);
+    border: none;
+    color: var(--app-meta, var(--vela-fg-muted));
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.06em;
@@ -290,12 +438,70 @@ const CSS = `
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    text-align: left;
 }
-/* Provider brand marks — fixed by the venue, deliberately outside the theme palette. */
-.vela-sp-badge[data-p='binance'] { color: #f0b90b; } /* palette-exempt: venue brand mark */
-.vela-sp-badge[data-p='hyperliquid'] { color: #50d2c1; } /* palette-exempt: venue brand mark */
-.vela-sp-empty { padding: var(--vela-space-4); color: var(--vela-fg-muted); text-align: center; }
-/* Grouped listings (futures roots): the chevron unfolds members inline, indented. */
+/* Provider brand marks — palette-exempt: these are venue identity colours. */
+.vela-sp-badge[data-p='binance'] { color: #f0b90b; }
+.vela-sp-badge[data-p='hyperliquid'] { color: #50d2c1; }
+.vela-sp-badge[data-p='coinbase'] { color: #0052ff; }
+
+/* Exchange lockup: the venue's own mark + wordmark, like the Binance logo in
+   the search rows (mark on the left, bold uppercase brand name beside it). */
+.vela-sp-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    line-height: 1;
+}
+.vela-sp-brand-mark {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+}
+.vela-sp-brand-mark svg { width: 100%; height: 100%; display: block; }
+.vela-sp-brand-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: currentColor;
+}
+.vela-sp-brand[data-p='binance'] { color: #f0b90b; }
+.vela-sp-brand[data-p='binance'] .vela-sp-brand-name {
+    font-family: 'Segoe UI', 'Trebuchet MS', Arial, sans-serif !important;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+}
+.vela-sp-brand[data-p='hyperliquid'] { color: #50d2c1; }
+.vela-sp-brand[data-p='hyperliquid'] .vela-sp-brand-name {
+    font-family: 'Segoe UI', 'Trebuchet MS', Arial, sans-serif !important;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+}
+.vela-sp-brand[data-p='coinbase'] { color: #0052ff; }
+.vela-sp-brand[data-p='coinbase'] .vela-sp-brand-name {
+    font-family: 'Segoe UI', 'Trebuchet MS', Arial, sans-serif !important;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+}
+
+/* Empty state. */
+.vela-sp-empty {
+    padding: 40px 16px;
+    color: var(--app-meta, var(--vela-fg-muted));
+    font-size: 13px;
+    text-align: center;
+}
+
+/* Group expander chevron. */
 .vela-sp-expander {
     all: unset;
     flex: none;
@@ -306,10 +512,16 @@ const CSS = `
     height: 22px;
     border-radius: 5px;
     cursor: pointer;
-    color: var(--vela-fg-muted);
+    color: var(--app-muted, var(--vela-fg-muted));
+    transition: background 120ms ease, color 120ms ease;
 }
-.vela-sp-expander:hover { background: var(--vela-surface-elev); color: var(--vela-fg); }
-.vela-sp-fav { display: flex; justify-content: flex-end; }
+.vela-sp-expander:hover {
+    background: var(--app-hover, var(--vela-surface-elev));
+    color: var(--app-text, var(--vela-fg));
+}
+
+/* Favourite (watchlist) diamond: same teal accent as the indicators dialog. */
+.vela-sp-fav { display: flex; justify-content: flex-start; }
 .vela-sp-star {
     all: unset;
     flex: none;
@@ -319,17 +531,62 @@ const CSS = `
     align-items: center;
     justify-content: center;
     border-radius: 4px;
-    color: var(--vela-fg-muted);
+    color: var(--app-muted, var(--vela-fg-muted));
     cursor: pointer;
     opacity: 0.35;
-    transition: opacity 0.15s ease, color 0.15s ease;
+    transition: opacity 120ms ease, color 120ms ease;
 }
 .vela-sp-row:hover .vela-sp-star, .vela-sp-star[data-on="1"] { opacity: 1; }
 .vela-sp-star[data-on="1"] { color: #50d2c1; }
-.vela-sp-star:hover { color: #80e8db; }
+.vela-sp-star:hover { background: var(--app-hover, var(--vela-hover)); color: #80e8db; opacity: 1; }
 
+/* Member rows (expanded futures group) are indented. */
 .vela-sp-row[data-member] .vela-sp-asset { padding-left: 26px; }
+
+/* ── Mobile (fullscreen): strip scrolls, list fills. ────────────────────── */
+[data-layout='mobile'] .vela-dialog.vela-sp-dialog {
+    width: 100%;
+    max-width: none;
+    height: auto;
+    max-height: none;
+}
+[data-layout='mobile'] .vela-sp-tabs { overflow-x: auto; scrollbar-width: none; }
+[data-layout='mobile'] .vela-sp-tabs::-webkit-scrollbar { display: none; }
+[data-layout='mobile'] .vela-sp-tab { flex: none; padding: 0 14px; }
+[data-layout='mobile'] .vela-sp-list { flex: 1 1 auto; max-height: none; margin-bottom: 0; }
+[data-layout='mobile'] .vela-sp-list { --sp-cols: minmax(0, 1fr) 108px 34px; }
+[data-layout='mobile'] .vela-sp-price,
+[data-layout='mobile'] .vela-sp-chg,
+[data-layout='mobile'] .vela-sp-col-price,
+[data-layout='mobile'] .vela-sp-col-change { display: none; }
 `;
+
+/** Known venue lockups: official mark (inline SVG, currentColor) + brand wordmark. */
+const VENUE_MARKS: Record<string, { label?: string; mark: string }> = {
+    binance: {
+        label: 'Binance',
+        mark:
+            '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
+            '<path d="M7.0679 12L5.03779 14.0301L3.00256 12L5.03268 9.96989L7.0679 12ZM12.0026 7.06534L15.485 10.5477L17.5151 8.51761L12.0026 3L6.48495 8.51761L8.51506 10.5477L12.0026 7.06534ZM18.9673 9.96989L16.9372 12L18.9673 14.0301L20.9975 12L18.9673 9.96989ZM12.0026 16.9347L8.52018 13.4523L6.49006 15.4824L12.0026 21L17.5151 15.4824L15.485 13.4523L12.0026 16.9347ZM12.0026 14.0301L14.0327 12L12.0026 9.96989L9.96734 12L12.0026 14.0301Z"/>' +
+            '</svg>',
+    },
+    hyperliquid: {
+        label: 'Hyperliquid',
+        mark:
+            '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+            '<circle cx="12" cy="12" r="10" fill="currentColor"/>' +
+            '<path fill="#0b0b0b" d="M8.2 7.5v9h2.1v-3.4h1.6v3.4h2.1v-9h-2.1v3.6h-1.6V7.5Z"/>' +
+            '</svg>',
+    },
+    coinbase: {
+        label: 'Coinbase',
+        mark:
+            '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+            '<circle cx="12" cy="12" r="10" fill="currentColor"/>' +
+            '<path fill="#fff" d="M12 6.8a5.2 5.2 0 1 0 0 10.4 5.1 5.1 0 0 0 3.6-1.45l-1.6-1.6A2.8 2.8 0 1 1 12 9.2c.78 0 1.5.3 2 .8l1.6-1.6A5.1 5.1 0 0 0 12 6.8Z"/>' +
+            '</svg>',
+    },
+};
 
 export interface SymbolPickerOptions {
     /** `provider` is the venue of the chosen row — absent only for a source that has none. */
@@ -351,6 +608,10 @@ export class SymbolPicker {
     private readonly dialog: Dialog;
     private readonly input: HTMLInputElement;
     private readonly list: HTMLElement;
+    /** Row container inside the scroll element (the sticky column header sits above it). */
+    private readonly rowsEl: HTMLElement;
+    /** Column header bar (sticky top row). */
+    private readonly colsEl: HTMLElement;
     private source: () => readonly SymbolDescriptor[] = () => [];
     private rows: SymbolDescriptor[] = [];
     private highlighted = 0;
@@ -395,22 +656,24 @@ export class SymbolPicker {
             });
             this.tabs.appendChild(b);
         }
-        const cols = doc.createElement('div');
-        cols.className = 'vela-sp-cols';
-        for (const [label, cls] of [
-            ['Asset', ''],
-            ['Price / 24H', 'vela-sp-col-price'],
-            ['Exchange', 'vela-sp-col-exchange'],
-            ['Fav', 'vela-sp-col-fav'],
-        ] as const) {
+        // Column header bar: one span per column, same order and classes as the rows.
+        this.colsEl = doc.createElement('div');
+        this.colsEl.className = 'vela-sp-cols';
+        this.colsEl.setAttribute('aria-hidden', 'true');
+        for (const h of HEADERS) {
             const cell = doc.createElement('span');
-            if (cls) cell.className = cls;
-            cell.textContent = label;
-            cols.appendChild(cell);
+            if (h.cls) cell.className = h.cls;
+            cell.textContent = h.label;
+            this.colsEl.appendChild(cell);
         }
-        head.append(searchRow, this.tabs, cols);
+        head.append(this.tabs);
         this.list = doc.createElement('div');
         this.list.className = 'vela-sp-list';
+        this.rowsEl = doc.createElement('div');
+        this.rowsEl.className = 'vela-sp-rows';
+        // The column header and rows scroll together in one container, so the
+        // header shares the rows' exact width and the columns stay aligned.
+        this.list.append(this.colsEl, this.rowsEl);
         // Infinite scroll: nearing the bottom grows the page and APPENDS the new rows —
         // `filterSymbols` is a pure re-run with a larger limit whose result is a stable
         // superset (same ranking, same order), so appended rows never reshuffle the ones
@@ -425,7 +688,12 @@ export class SymbolPicker {
         this.dialog = new Dialog({
             title: 'Symbol Search',
             host: opts.host,
+            // Contained: the overlay is pinned to the workspace instead of the
+            // viewport. Fixed positioning centred the card on the window, so the
+            // chart area's right edge (the side panel) clipped the Fav column.
+            contained: true,
             className: 'vela-sp-dialog',
+            align: 'center',
             closeOnInteractOutside: true,
             flush: true,
             content: (body) => body.append(head, this.list),
@@ -449,6 +717,11 @@ export class SymbolPicker {
         });
 
         this.dialog.titleEl.classList.add('vela-sp-title');
+        // Put the search bar in the header row, between the title and the close button —
+        // same layout as the command center panel.
+        const header = this.dialog.panel.querySelector('.vela-dialog-header');
+        const close = header?.querySelector('.vela-dialog-close');
+        if (header && close) header.insertBefore(searchRow, close);
 
         this.input.addEventListener('input', () => {
             const next = this.input.value.toUpperCase();
@@ -544,8 +817,8 @@ export class SymbolPicker {
         const scrollTop = this.list.scrollTop;
         const focus = this.rows[this.highlighted];
         this.rows = this.computeRows();
-        this.list.replaceChildren();
-        this.rows.forEach((r, i) => this.list.appendChild(this.rowEl(r, i)));
+        this.rowsEl.replaceChildren();
+        this.rows.forEach((row, i) => this.rowsEl.appendChild(this.rowEl(row, i)));
         const at = focus ? this.rows.indexOf(focus) : -1;
         this.highlighted = at >= 0 ? at : Math.min(this.highlighted, Math.max(0, this.rows.length - 1));
         this.renderHighlight();
@@ -568,7 +841,7 @@ export class SymbolPicker {
     }
 
     private renderHighlight(): void {
-        [...this.list.children].forEach((el, i) => {
+        [...this.rowsEl.children].forEach((el, i) => {
             if (i === this.highlighted) {
                 (el as HTMLElement).dataset.highlighted = '1';
                 (el as HTMLElement).scrollIntoView({ block: 'nearest' });
@@ -640,15 +913,15 @@ export class SymbolPicker {
         this.visible = PAGE; // a new query/tab starts back at one page
         this.rows = this.computeRows();
         this.highlighted = 0;
-        this.list.replaceChildren();
+        this.rowsEl.replaceChildren();
         if (!this.rows.length) {
             const empty = doc.createElement('div');
             empty.className = 'vela-sp-empty';
             empty.textContent = this.input.value ? 'No symbols match.' : 'No symbols indexed (provider still loading?).';
-            this.list.appendChild(empty);
+            this.rowsEl.appendChild(empty);
             return;
         }
-        this.rows.forEach((s, i) => this.list.appendChild(this.rowEl(s, i)));
+        this.rows.forEach((s, i) => this.rowsEl.appendChild(this.rowEl(s, i)));
         this.renderHighlight();
     }
 
@@ -656,20 +929,30 @@ export class SymbolPicker {
     private grow(): void {
         const already = this.rows.length;
         this.rows = this.computeRows();
-        this.rows.slice(already).forEach((s, j) => this.list.appendChild(this.rowEl(s, already + j)));
+        for (let i = already; i < this.rows.length; i++) this.rowsEl.appendChild(this.rowEl(this.rows[i]!, i));
     }
 
-    private rowEl(s: SymbolDescriptor, i: number): HTMLElement {
+    /** One row element: wrapper attributes + the four cells, in column order. */
+    private rowEl(s: SymbolDescriptor, index: number): HTMLElement {
         const doc = this.list.ownerDocument;
-        const row = doc.createElement('div');
-        row.className = 'vela-sp-row';
-        row.dataset.i = String(i);
-        row.dataset.ticker = s.ticker;
+        const el = doc.createElement('div');
+        el.className = 'vela-sp-row';
+        el.dataset.i = String(index);
+        el.dataset.ticker = s.ticker;
         // The venue the user is pointing at travels with the pick — the same ticker can be
         // listed by several providers, and dropping it would silently route to another one.
         // The LISTING prefix wins over the provider id: it is the canonical spelling.
         const venue = s.prefix ?? s.provider;
-        if (venue) row.dataset.venue = venue;
+        if (venue) el.dataset.venue = venue;
+        if (isGroupRow(s)) el.dataset.group = '1';
+        else if (s.group != null && this.expanded.has(groupKeyOf(s))) el.dataset.member = '1';
+        el.append(this.assetCell(s), this.priceCell(s), this.changeCell(s), this.venueCell(s), this.favCell(s));
+        return el;
+    }
+
+    /** Asset cell: avatar, ticker + description, group expander. */
+    private assetCell(s: SymbolDescriptor): HTMLElement {
+        const doc = this.list.ownerDocument;
         const av = tickerIconEl(doc, baseOf(s), s.ticker, 'vela-sp-avatar', this.opts.iconFor?.(s));
         const main = doc.createElement('span');
         main.className = 'vela-sp-main';
@@ -686,14 +969,18 @@ export class SymbolPicker {
         if (isGroupRow(s)) {
             // The chevron unfolds the members inline; the row itself LOADS (the default
             // member) — a root must never be a dead click.
-            row.dataset.group = '1';
             const expander = doc.createElement('button');
             expander.className = 'vela-sp-expander';
             expander.setAttribute('aria-label', 'Show contracts');
             expander.appendChild(iconEl(this.expanded.has(groupKeyOf(s)) ? 'chevron-down' : 'chevron-right', doc));
             asset.appendChild(expander);
-        } else if (s.group != null && this.expanded.has(groupKeyOf(s))) row.dataset.member = '1';
-        row.appendChild(asset);
+        }
+        return asset;
+    }
+
+    /** Price cell: live quote price when the provider has one, else an em dash. */
+    private priceCell(s: SymbolDescriptor): HTMLElement {
+        const doc = this.list.ownerDocument;
         const price = doc.createElement('span');
         price.className = 'vela-sp-price';
         const quote = symbolQuote()?.(s.ticker);
@@ -701,21 +988,62 @@ export class SymbolPicker {
             const val = doc.createElement('span');
             val.className = 'vela-sp-price-val';
             val.textContent = `$${fmtPrice(quote.price)}`;
-            const chg = doc.createElement('span');
-            chg.className = 'vela-sp-change';
-            chg.dataset.dir = quote.changePct > 0 ? 'up' : quote.changePct < 0 ? 'down' : 'flat';
-            chg.textContent = `${quote.changePct >= 0 ? '+' : ''}${quote.changePct.toFixed(2)}%`;
-            price.append(val, chg);
+            price.appendChild(val);
         } else {
             const empty = doc.createElement('span');
             empty.className = 'vela-sp-price-empty';
             empty.textContent = '—';
             price.appendChild(empty);
         }
-        row.appendChild(price);
+        return price;
+    }
+
+    /** 24H change cell: percent change when there is a quote, else an em dash. */
+    private changeCell(s: SymbolDescriptor): HTMLElement {
+        const doc = this.list.ownerDocument;
+        const cell = doc.createElement('span');
+        cell.className = 'vela-sp-chg';
+        const quote = symbolQuote()?.(s.ticker);
+        if (quote) {
+            const chg = doc.createElement('span');
+            chg.className = 'vela-sp-change';
+            chg.dataset.dir = quote.changePct > 0 ? 'up' : quote.changePct < 0 ? 'down' : 'flat';
+            chg.textContent = `${quote.changePct >= 0 ? '+' : ''}${quote.changePct.toFixed(2)}%`;
+            cell.appendChild(chg);
+        } else {
+            const empty = doc.createElement('span');
+            empty.className = 'vela-sp-price-empty';
+            empty.textContent = '—';
+            cell.appendChild(empty);
+        }
+        return cell;
+    }
+
+    /** Exchange cell: known venue lockup (mark + wordmark), else a plain venue badge. */
+    private venueCell(s: SymbolDescriptor): HTMLElement {
+        const doc = this.list.ownerDocument;
+        const venue = s.prefix ?? s.provider;
         const venueCell = doc.createElement('span');
         venueCell.className = 'vela-sp-venue';
-        if (venue) {
+        if (!venue) return venueCell;
+        const key = (s.provider ?? venue).toLowerCase();
+        const brand = VENUE_MARKS[key];
+        if (brand) {
+            // Known venue: its own logo mark + brand wordmark.
+            const lockup = doc.createElement('span');
+            lockup.className = 'vela-sp-brand';
+            lockup.dataset.p = key;
+            lockup.title = venue;
+            const mark = doc.createElement('span');
+            mark.className = 'vela-sp-brand-mark';
+            mark.setAttribute('aria-hidden', 'true');
+            mark.innerHTML = brand.mark;
+            const name = doc.createElement('span');
+            name.className = 'vela-sp-brand-name';
+            name.textContent = brand.label ?? venue;
+            lockup.append(mark, name);
+            venueCell.appendChild(lockup);
+        } else {
             const badge = doc.createElement('span');
             badge.className = 'vela-sp-badge';
             // Brand colors key on the PROVIDER id; the visible text is the venue label.
@@ -723,8 +1051,12 @@ export class SymbolPicker {
             badge.textContent = venue;
             venueCell.appendChild(badge);
         }
-        row.appendChild(venueCell);
+        return venueCell;
+    }
 
+    /** Favourite cell: the watchlist diamond toggle. */
+    private favCell(s: SymbolDescriptor): HTMLElement {
+        const doc = this.list.ownerDocument;
         const favCell = doc.createElement('span');
         favCell.className = 'vela-sp-fav';
         const fav = symbolFavorite();
@@ -737,8 +1069,6 @@ export class SymbolPicker {
             star.title = isFav ? 'Remove from Wishlist' : 'Add to Wishlist';
             favCell.appendChild(star);
         }
-        row.appendChild(favCell);
-
-        return row;
+        return favCell;
     }
 }

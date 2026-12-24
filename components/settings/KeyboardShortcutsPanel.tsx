@@ -229,7 +229,7 @@ export function KeyboardShortcutsPanel({
             </div>
             <nav
               aria-label="Command categories"
-              className="command-center-inline-categories flex items-center justify-between gap-1.5 overflow-x-auto border-b border-(--app-border) bg-[color-mix(in_srgb,var(--app-text)_2%,var(--app-panel))] px-1.5 py-2"
+              className="command-center-inline-categories flex items-center justify-between gap-1.5 overflow-x-auto border-b border-(--app-border) bg-[color-mix(in_srgb,var(--app-text)_2%,var(--app-panel))] py-2 pl-3 pr-5"
             >
                 <button
                   type="button"
@@ -332,7 +332,10 @@ export function KeyboardShortcutsPanel({
 
           {/* 12px side inset + 8px row padding = 20px text edge, matching the
               indicators panel rows; the list also keeps a 12px bottom margin. */}
-          <div className="mb-3 min-h-0 w-0 min-w-full flex-1 space-y-0.5 overflow-y-auto px-3 py-2">
+          {/* Scrollbar gutter always reserved: the row overlay's right edge stays at
+              12 px + 8 px gutter in every category, matching the category strip's
+              pl-3 / pr-5 insets. */}
+          <div className="mb-3 min-h-0 w-0 min-w-full flex-1 space-y-0.5 overflow-y-auto px-3 py-2 [scrollbar-gutter:stable]">
             {visibleGroups.length === 0 ? (
               <div className="flex min-h-[220px] flex-col items-center justify-center text-center">
                 <Search size={20} className="mb-3 text-(--app-muted)" aria-hidden="true" />
@@ -359,7 +362,7 @@ export function KeyboardShortcutsPanel({
                       return (
                         <div
                           key={def.id}
-                          className="group/shortcut grid min-h-[36px] grid-cols-[58px_minmax(0,1fr)_auto] items-center gap-2 rounded-[6px] px-2 transition-colors hover:bg-(--app-hover)/55 sm:grid-cols-[90px_minmax(0,1fr)_auto]"
+                          className="group/shortcut grid min-h-[36px] grid-cols-[58px_minmax(0,1fr)_auto] items-center gap-2 rounded-[6px] px-2 transition-colors hover:bg-(--app-overlay) sm:grid-cols-[90px_minmax(0,1fr)_auto]"
                         >
                           <span className="truncate text-[10px] text-(--app-meta) sm:text-[11px]">
                             {category}

@@ -1,4 +1,4 @@
-import type { AxisLongPressEvent, ClickEvent, CrosshairEvent, DataWindowReadout, IChartRenderer, LegendActionView, LegendCalloutView, RendererCapabilities, VisibleRange } from './ports/IChartRenderer';
+import type { AxisLongPressEvent, ClickEvent, CrosshairEvent, DataWindowReadout, IChartRenderer, LegendActionView, LegendCalloutView, RendererCapabilities, VisibleRange, ZoomCandlesInfo } from './ports/IChartRenderer';
 import type { Unsubscribe } from './util/types';
 import type { WallClock } from './util/wall-clock';
 import type { SymbolPickerFn } from './model/inputs';
@@ -234,6 +234,16 @@ export class RendererControl {
      */
     dataWindowReadout(): DataWindowReadout | null {
         return this.renderer.getDataWindowReadout?.() ?? null;
+    }
+
+    /**
+     * Zoomed-out candle aggregation state: while the chart is zoomed far enough out its
+     * candles are drawn at a coarser time bucket than the chart timeframe, and the status
+     * line notes that interval and reads the aggregated candle's OHLCV. Null on a renderer
+     * without the seam; `label` is null while the base timeframe candles are shown.
+     */
+    zoomCandles(): ZoomCandlesInfo | null {
+        return this.renderer.getZoomCandlesInfo?.() ?? null;
     }
 
     /**

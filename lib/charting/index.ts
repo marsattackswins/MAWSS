@@ -137,6 +137,7 @@ export type {
     DataWindowGroup,
     DataWindowRow,
     DataWindowOHLC,
+    ZoomCandlesInfo,
 } from './core/ports/IChartRenderer';
 export type {
     ScriptingEngine,

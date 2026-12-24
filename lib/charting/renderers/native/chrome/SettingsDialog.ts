@@ -100,7 +100,7 @@ function styleLabel(id: string): string {
 }
 
 const SD_STYLE_ID = 'vela-settings-controls';
-const SD_STYLE_REV = '30';
+const SD_STYLE_REV = '31';
 
 /**
  * The dialog's surface palette. It follows the STABLE chrome surface (the tokens written on
@@ -120,7 +120,10 @@ function ensureControlStyles(): void {
     st.id = SD_STYLE_ID;
     st.dataset.rev = SD_STYLE_REV;
     st.textContent = `
-${overlayScrollbarCss('.vela-sd-pane')}
+/* Local: the content pane scrolls but never shows a scrollbar (it took room on the
+   right edge in categories such as Scales and lines). */
+.vela-sd-pane{scrollbar-width:none;}
+.vela-sd-pane::-webkit-scrollbar{display:none;}
 ${overlayScrollbarCss('.vela-sd-rail', 6)}
 /* Tab rail / footer button / header close: base styles live HERE, not inline on the
    elements — inline declarations always beat stylesheet :hover rules, which is exactly
@@ -138,13 +141,13 @@ ${overlayScrollbarCss('.vela-sd-rail', 6)}
 .vela-sd-search input::-webkit-search-cancel-button{display:none;}
 .vela-sd-kbd{flex:none;display:inline-flex;align-items:center;height:22px;padding:0 7px;border:1px solid var(--vela-border);border-radius:5px;background:var(--vela-surface);font-family:inherit;font-size:11px;font-weight:600;letter-spacing:0.02em;color:var(--vela-fg-muted);}
 /* One row, never two: the pills scroll sideways when the card is too narrow. */
-.vela-sd-rail{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:8px 6px;background:color-mix(in srgb,var(--vela-fg) 2%,var(--vela-surface));border-bottom:1px solid var(--vela-border);}
+.vela-sd-rail{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:8px 20px;background:color-mix(in srgb,var(--vela-fg) 2%,var(--vela-surface));border-bottom:1px solid var(--vela-border);}
 .vela-sd-rail::-webkit-scrollbar{display:none;}
-/* No background fill: hover and selection smoothly scale (+1px visual) on the inner label and brighten without reflow. */
-.vela-sd-tab{flex:none;display:inline-flex;align-items:center;height:30px;padding:0 14px;background:transparent;border:none;border-radius:6px;color:var(--vela-fg-muted);font-weight:500;font-size:12.5px;font-family:inherit;cursor:pointer;white-space:nowrap;transition:color 160ms ease;}
-.vela-sd-tab-label{display:inline-block;transform-origin:center center;transition:transform 160ms cubic-bezier(0.22,1,0.36,1);}
-.vela-sd-tab:hover,.vela-sd-tab.on{color:var(--vela-fg-bright);}
-.vela-sd-tab:hover .vela-sd-tab-label,.vela-sd-tab.on .vela-sd-tab-label{transform:scale(1.08);}
+/* Same treatment as the symbol picker's category tabs: hover only brightens the label
+   (no fill), and only the active tab wears the tint pill. Nothing scales or lifts. */
+.vela-sd-tab{flex:none;display:inline-flex;align-items:center;height:30px;padding:0 14px;background:transparent;border:none;border-radius:6px;color:var(--vela-fg-muted);font-weight:500;font-size:12.5px;font-family:inherit;cursor:pointer;white-space:nowrap;transition:color 160ms ease,background 160ms ease;}
+.vela-sd-tab:hover{color:var(--vela-fg-bright);}
+.vela-sd-tab.on{color:var(--vela-fg-bright);font-weight:600;background:var(--app-overlay,var(--vela-hover));}
 .vela-sd-empty{padding:26px 2px;color:var(--vela-fg-muted);font-size:12.5px;}
 .vela-sd-btn{height:32px;padding:0 15px;font-size:12.5px;font-weight:500;color:var(--vela-fg);background:var(--vela-surface);border:1px solid var(--vela-border-strong);border-radius:8px;cursor:pointer;font-family:inherit;transition:background var(--vela-dur-fast) ease,border-color var(--vela-dur-fast) ease,color var(--vela-dur-fast) ease;}
 .vela-sd-btn:hover{background:var(--vela-hover);border-color:var(--vela-border-strong);color:var(--vela-fg-bright);}

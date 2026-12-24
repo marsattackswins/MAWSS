@@ -1,4 +1,5 @@
 import type { OHLCV } from '../../../core/model/ohlcv';
+import type { ZoomCandleSeries } from './zoom-candles';
 
 import type { VolumeLayerData, VpvrLayerData } from '../../../core/model/volume-layers';
 import type { PaneKind } from '../../../core/model/scene';
@@ -160,6 +161,9 @@ export class SceneGraph {
     priceStyle: PriceStyle = 'candles';
     /** Price-series base painting for the ACTIVE style (see ChartTypeDefinition.basePainting). */
     basePainting: 'candles' | 'none' = 'candles';
+    /** Zoomed-out candle aggregation for this frame (null while the base candles are readable);
+     *  set per data frame by the renderer, drawn by the geometry backends in place of the base bars. */
+    priceCandles: ZoomCandleSeries | null = null;
     /** The ACTIVE style's own candle cosmetics (`chartTypes.<id>.candle*`) when it is a
      *  candle-based plugin type; null ⇒ paint with the shared `style.candle` block. */
     candleOverride: CandlePaintOverride | null = null;

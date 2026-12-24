@@ -167,7 +167,9 @@ export function VelaWorkspaceHost() {
         timeframe: s.layoutSync.interval,
         crosshair: s.layoutSync.crosshair,
       },
-      maxWebglCells: 8,
+      // Keep the GPU chart count small (the rest of a grid uses the canvas2d backend):
+      // fewer live WebGL contexts leave more GPU time for each visible chart.
+      maxWebglCells: 4,
       persist: false,
     };
 

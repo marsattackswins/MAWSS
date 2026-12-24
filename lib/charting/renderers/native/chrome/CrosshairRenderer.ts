@@ -5,6 +5,7 @@ import type { SceneGraph, PaneNode } from '../core/SceneGraph';
 import { formatAxisValue, formatTimeStamp } from './ticks';
 import { readableText } from '../backend/gl/color';
 import { percentScaleFor } from './ChromeRenderer';
+import { zoomCandleAt, zoomCandleCenter } from '../core/zoom-candles';
 
 /**
  * Renderer-owned crosshair layer (chrome). Lives on its OWN transparent canvas
@@ -97,12 +98,18 @@ export class CrosshairRenderer {
         ctx.font = `${scene.style.fontSize}px ${theme.fontFamily}`;
         ctx.textBaseline = 'middle';
 
-        // snap the vertical line to the nearest bar center
-        const logical = Math.round(coords.xToLogical(ch.x));
+        // Snap the vertical line to the nearest displayed candle center. Zoomed out, the
+        // candles are time-aggregated buckets — snap to the bucket's center and stamp its
+        // open time on the chip, so the crosshair reads the candle it points at.
+        const rawLogical = Math.round(coords.xToLogical(ch.x));
+        const zoom = scene.priceCandles;
+        const zi = zoom ? zoomCandleAt(zoom.candles, rawLogical) : -1;
+        const zc = zi >= 0 ? zoom!.candles[zi] : undefined;
+        const logical = zc ? zoomCandleCenter(zc) : rawLogical;
         const x = crisp(coords.logicalToX(logical), ov?.width ?? cs.width);
         if (vertical && ov?.shadeRight) {
             // From the bar's right edge: the bar under the line stays in the clear.
-            const from = Math.max(0, Math.round(coords.logicalToX(logical + 0.5)));
+            const from = Math.max(0, Math.round(coords.logicalToX(zc ? zc.last + 0.5 : logical + 0.5)));
             if (from < dataW) {
                 ctx.fillStyle = ov.shadeRight.color;
                 ctx.globalAlpha = ov.shadeRight.opacity ?? 1;
@@ -148,7 +155,7 @@ export class CrosshairRenderer {
             this.chip(ctx, dataW + 1, ch.y, formatAxisValue(pane.scale, pane.bounds.height, price, percentScaleFor(scene, pane), scene.priceMintick, pane.axisFormat), chipBg, 'left', false, theme.background);
         }
         // time chip on the bottom axis
-        if (vertical) this.chip(ctx, x, dataH + 1, formatTimeStamp(coords.logicalToTime(logical), scene.timezone, coords.barInterval, scene.timeLabelFormat), chipBg, 'center', true, theme.background);
+        if (vertical) this.chip(ctx, x, dataH + 1, formatTimeStamp(zc ? zc.time : coords.logicalToTime(logical), scene.timezone, coords.barInterval, scene.timeLabelFormat), chipBg, 'center', true, theme.background);
         } finally {
             this.dirty = this.pending;
             this.pending = [];

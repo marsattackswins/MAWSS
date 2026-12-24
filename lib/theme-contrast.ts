@@ -28,6 +28,8 @@ export const CONTRAST = {
   accentInk: 4.5,
   /** Bullish / bearish values against their surface. */
   market: 4.5,
+  /** Selected tab / hovered row overlay against its surface (visible, not readable). */
+  overlay: 1.5,
 } as const;
 
 /** Meta text sits a step above body-legibility: easy to read at 11–12px. */
@@ -153,6 +155,43 @@ export function withMinContrast(color: string, surface: string, min: number): st
     }
   }
   return best;
+}
+
+/**
+ * Translucent selected/hover overlay: the theme's text colour as a wash whose
+ * alpha is raised until the wash stands clear of `surface` by at least
+ * `minRatio`. One fixed alpha cannot suit every palette: the same wash that
+ * reads on classic vanishes on OLED black. Returns an `rgba(...)` string.
+ */
+export function overlayWash(
+  text: string,
+  surface: string,
+  minRatio = CONTRAST.overlay,
+): string {
+  const ink = parseHex(text);
+  const base = parseHex(surface);
+  if (!ink || !base) return "rgba(255, 255, 255, 0.18)";
+  let best = 1;
+  let bestRatio = -1;
+  for (let step = 4; step <= 40; step += 1) {
+    const alpha = step / 100;
+    const mixed = toHex([
+      ink[0] * alpha + base[0] * (1 - alpha),
+      ink[1] * alpha + base[1] * (1 - alpha),
+      ink[2] * alpha + base[2] * (1 - alpha),
+    ]);
+    const ratio = contrastRatio(mixed, surface);
+    if (ratio >= minRatio) {
+      best = alpha;
+      bestRatio = ratio;
+      break;
+    }
+    if (ratio > bestRatio) {
+      best = alpha;
+      bestRatio = ratio;
+    }
+  }
+  return `rgba(${ink[0]}, ${ink[1]}, ${ink[2]}, ${best})`;
 }
 
 /**

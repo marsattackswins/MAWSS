@@ -33,8 +33,9 @@ import { MarkIconRaster, paintMarkLane } from './marks/paint';
 export class ChromeRenderer {
     private canvas: HTMLCanvasElement | null = null;
     private ctx: CanvasRenderingContext2D | null = null;
-    // The color for axis tick labels — the host-passed surface text, set each frame in render().
+    // The color for axis tick labels & gutter background — the host-passed surface colors, set each frame in render().
     private axisTextColor = DARK_THEME.textColor;
+    private axisBackground = DARK_THEME.background;
     // Shared Pine-drawing renderer, used here for autoscale geometry only; widthCache persists.
     private readonly drawScene = new DrawingSceneRenderer({ timeToLogical: () => 0, barAt: () => null, theme: {} as VelaTheme });
     /** The timeline-mark lane as laid out by the last frame — what hover/click hit-test against. */
@@ -129,6 +130,7 @@ export class ChromeRenderer {
         // The gutters (and their labels) use the surface the host passes (the live chart
         // background); everything data-side keeps the live theme.
         this.axisTextColor = surface?.textColor ?? theme.textColor;
+        this.axisBackground = surface?.background ?? theme.background;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         // A resized canvas is already blank — only clear the old rects on the same surface.
         if (canvas.width !== this.lastW || canvas.height !== this.lastH) {
@@ -220,6 +222,14 @@ export class ChromeRenderer {
             dataW,
             expanded: scene.marksExpandedStack,
         });
+        // The lane paints INSIDE the data area (above the time axis), which the gutter
+        // clear does not cover — record the band so the next frame wipes old glyphs.
+        // Without this, hover/pan/zoom left stale tokens piled on the lane.
+        if (this.markLayout.glyphs.length > 0) {
+            let top = dataH;
+            for (const g of this.markLayout.glyphs) top = Math.min(top, g.y - g.size * 0.55 - 6);
+            this.pending.push([0, top, dataW, dataH + 2 - top]);
+        }
         const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
         paintMarkLane(ctx, this.markLayout, {
             axisY: dataH,
@@ -466,32 +476,57 @@ export class ChromeRenderer {
         // Text color chosen for contrast against the chip's own color (so a white candle
         // color yields dark text, a dark color yields light text).
         const textColor = tagTextColor(color, theme.background);
+        const baseFont = `${scene.style.fontSize}px ${theme.fontFamily}`;
+        const cdFont = `${Math.max(8, scene.style.fontSize - 2)}px ${theme.fontFamily}`;
+        const top = Math.round(y) - 8;
         ctx.textBaseline = 'middle';
 
         if (showLabel && cdText !== null) {
-            // Merged block: label row on top (centered on the price line), countdown row
-            // under it. Same width, text flushed left.
-            const w = Math.max(ctx.measureText(priceText).width, ctx.measureText(cdText).width) + PAD;
-            const top = y - 8;
+            // Merged block: solid label row on top (centered on the price line), outlined
+            // countdown row under it. Same width, text flushed left.
+            const priceW = ctx.measureText(priceText).width;
+            ctx.font = cdFont;
+            const cdW = ctx.measureText(cdText).width;
+            const w = Math.ceil(Math.max(priceW, cdW) + PAD);
             const tx = x + PAD / 2;
             ctx.fillStyle = color;
-            ctx.fillRect(x, top, w, 32);
-            ctx.fillStyle = textColor;
+            ctx.fillRect(x, top, w, 16);
+            ctx.fillStyle = this.axisBackground;
+            ctx.fillRect(x, top + 16, w, 16);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x + 0.5, top + 16.5, w - 1, 15);
             ctx.textAlign = 'left';
+            ctx.font = baseFont;
+            ctx.fillStyle = textColor;
             ctx.fillText(priceText, tx, top + 8);
+            ctx.font = cdFont;
+            ctx.fillStyle = tagTextColor(this.axisBackground, this.axisBackground);
             ctx.fillText(cdText, tx, top + 24);
+            ctx.font = baseFont;
             ctx.textAlign = 'start';
             return;
         }
 
         // Lone label or countdown — centered on the price level, text centered.
         const text = showLabel ? priceText : (cdText ?? '');
-        const w = ctx.measureText(text).width + PAD;
-        ctx.fillStyle = color;
-        ctx.fillRect(x, y - 8, w, 16);
-        ctx.fillStyle = textColor;
+        if (!showLabel) ctx.font = cdFont;
+        const w = Math.ceil(ctx.measureText(text).width + PAD);
+        if (showLabel) {
+            ctx.fillStyle = color;
+            ctx.fillRect(x, top, w, 16);
+            ctx.fillStyle = textColor;
+        } else {
+            ctx.fillStyle = this.axisBackground;
+            ctx.fillRect(x, top, w, 16);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x + 0.5, top + 0.5, w - 1, 15);
+            ctx.fillStyle = tagTextColor(this.axisBackground, this.axisBackground);
+        }
         ctx.textAlign = 'center';
-        ctx.fillText(text, x + w / 2, y);
+        ctx.fillText(text, x + w / 2, top + 8);
+        ctx.font = baseFont;
         ctx.textAlign = 'start';
     }
 

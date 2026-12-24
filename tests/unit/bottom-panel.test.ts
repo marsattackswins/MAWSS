@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, test } from "@jest/globals";
 import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";import { AccountBadge, BottomPanel,
+import { renderToStaticMarkup } from "react-dom/server";import {
+  AccountBadge,
+  BottomPanel,
+  FpsBadge,
+  UnifiedStatusBadge,
   formatPanelDateTime,
   hasConfirmedBroker,
   isPanelTabActive,
@@ -9,6 +13,17 @@ import { renderToStaticMarkup } from "react-dom/server";import { AccountBadge, B
   PANEL_TOOLBAR_HEIGHT,
   panelHeightLimit,
 } from "@/components/shell/BottomPanel";
+import {
+  buildFpsDiagnosticReport,
+  computeFpsStats,
+  filledFpsBars,
+  formatBrowserLabel,
+  formatFpsTooltip,
+  gpuLabel,
+  gpuTone,
+  measureRefreshRateFromDeltas,
+  snapRefreshRate,
+} from "@/lib/perf/fps-meter";
 import { computePosRows, PositionsPanel, TradingMetrics } from "@/components/trading/PositionsPanel";
 import { useLiveStore } from "@/lib/live/store";
 import { useAppStore } from "@/lib/store";
@@ -367,5 +382,96 @@ describe("bottom trading panel attachment visibility", () => {
     expect(rowNoType.marginType).toBeUndefined();
     // Should use estimate: notional / leverage = 120,000 / 10 = 12,000
     expect(rowNoType.margin).toBe(12_000);
+  });
+
+  test("FPS meter detects refresh rate, snaps standard Hz, and computes 90%/60% tones", () => {
+    expect(snapRefreshRate(119.4)).toBe(120);
+    expect(snapRefreshRate(60.2)).toBe(60);
+    expect(snapRefreshRate(143.8)).toBe(144);
+    expect(snapRefreshRate(NaN)).toBe(60);
+
+    // Occasional slow frames (33ms) should not drag down a 120Hz display detection.
+    const deltas = [8.3, 8.4, 8.3, 33.2, 8.3, 8.4, 8.3, 8.2, 8.4, 25.0];
+    expect(measureRefreshRateFromDeltas(deltas)).toBe(120);
+
+    // 90% / 60% thresholds
+    expect(computeFpsStats(108, 120).tone).toBe("green");
+    expect(computeFpsStats(100, 120).tone).toBe("yellow");
+    expect(computeFpsStats(72, 120).tone).toBe("yellow");
+    expect(computeFpsStats(70, 120).tone).toBe("red");
+    expect(computeFpsStats(0, 60).tone).toBe("muted");
+
+    expect(filledFpsBars(120, 120, 14)).toBe(14);
+    expect(filledFpsBars(60, 120, 14)).toBe(7);
+    expect(filledFpsBars(0, 120, 14)).toBe(0);
+
+    expect(gpuTone("hardware")).toBe("green");
+    expect(gpuTone("software")).toBe("yellow");
+    expect(gpuTone("unavailable")).toBe("red");
+    expect(gpuLabel("hardware")).toBe("WebGL2 (GPU)");
+    expect(gpuLabel("unavailable")).toBe("Canvas2D (No WebGL2)");
+
+    expect(formatBrowserLabel("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36")).toBe("Chrome 159 (Windows)");
+    expect(formatBrowserLabel("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0")).toBe("Edge 131 (Windows)");
+    expect(formatBrowserLabel("Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0")).toBe("Firefox 133 (macOS)");
+
+    const stats = computeFpsStats(120, 120, 0);
+    const gpu = { status: "hardware" as const, webgl2: true, renderer: "ANGLE (NVIDIA RTX)" };
+    expect(formatFpsTooltip(stats, gpu)).toContain("Running smoothly at 120 FPS on a 120 Hz display");
+    const report = buildFpsDiagnosticReport(
+      stats,
+      gpu,
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    );
+    expect(report).toContain("App FPS: 120 FPS (Smooth)");
+    expect(report).toContain("Display Refresh Rate: 120 Hz");
+    expect(report).toContain("GPU: ANGLE (NVIDIA RTX)");
+    expect(report).toContain("Browser: Chrome 159 (Windows)");
+  });
+
+  test("FPS badge renders segmented bar meter, GPU lamp, and dynamic FPS readout", () => {
+    const fullMarkup = renderToStaticMarkup(
+      createElement(FpsBadge, {
+        fps: 120,
+        refreshRate: 120,
+        lateFrames: 0,
+        gpu: { status: "hardware", webgl2: true, renderer: "ANGLE (NVIDIA RTX)" },
+        open: false,
+        onToggle: () => {},
+      }),
+    );
+    expect(fullMarkup).toContain('data-status="fps"');
+    expect(fullMarkup).toContain('aria-haspopup="dialog"');
+    expect(fullMarkup).toContain("Running smoothly at 120 FPS on a 120 Hz display");
+    expect(fullMarkup).toContain("120 FPS");
+
+    const measuringMarkup = renderToStaticMarkup(
+      createElement(FpsBadge, { fps: 0, refreshRate: 60, open: true, onToggle: () => {} }),
+    );
+    expect(measuringMarkup).toContain("— FPS");
+    expect(measuringMarkup).toContain('aria-expanded="true"');
+
+    const unifiedMarkup = renderToStaticMarkup(
+      createElement(UnifiedStatusBadge, {
+        envName: "Testnet",
+        envTone: "yellow",
+        detail: "Testnet · Connection: Ready",
+        pingMs: 42,
+        pingTone: "green",
+        fps: 120,
+        refreshRate: 120,
+        lateFrames: 0,
+        gpu: { status: "hardware", webgl2: true, renderer: "ANGLE (NVIDIA RTX)" },
+        open: false,
+        onToggle: () => {},
+      }),
+    );
+    expect(unifiedMarkup).toContain('data-status="unified"');
+    expect(unifiedMarkup).toContain('data-status="fps"');
+    expect(unifiedMarkup).toContain('data-status="account"');
+    expect(unifiedMarkup).toContain('data-status="ping"');
+    expect(unifiedMarkup).toContain("120 FPS");
+    expect(unifiedMarkup).toContain("Testnet");
+    expect(unifiedMarkup).toContain("42ms");
   });
 });

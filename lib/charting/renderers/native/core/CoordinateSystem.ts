@@ -45,12 +45,17 @@ export class CoordinateSystem {
         this.devicePixelRatio = dpr > 0 ? dpr : 1;
     }
 
-    setBars(times: readonly number[]): void {
+    /**
+     * Replace the bar times. `keepInterval` is for a same-series depth change (an on-demand
+     * history prepend or trim): the bar cadence is unchanged, so the full median re-sort is
+     * skipped and the expensive part of a mid-gesture reload disappears.
+     */
+    setBars(times: readonly number[], keepInterval = false): void {
         // Copy so the instance OWNS its buffer — `appendBar` mutates it in place, so
         // it must not alias an array the caller retains. Cost is one O(n) copy on a
         // (rare) full setData, dwarfed by the median sort below.
         this.times = times.slice();
-        this.intervalMs = medianInterval(this.times);
+        if (!keepInterval || !(this.intervalMs > 0)) this.intervalMs = medianInterval(this.times);
     }
 
     /**

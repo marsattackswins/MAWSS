@@ -54,7 +54,7 @@ type FavoriteKey = string; // native: `<type>`; pine: `pine:<id>`
 
 /** One row grid, same tracks as the command center's command rows. */
 const ROW_CLASS =
-  "group grid min-h-[36px] grid-cols-[96px_minmax(0,1fr)_auto] items-center gap-4 rounded-[6px] px-2 transition-colors hover:bg-(--app-hover)/55 sm:grid-cols-[116px_minmax(0,1fr)_auto]";
+  "group grid min-h-[36px] grid-cols-[96px_minmax(0,1fr)_auto] items-center gap-4 rounded-[6px] px-2 transition-colors hover:bg-(--app-overlay) sm:grid-cols-[116px_minmax(0,1fr)_auto]";
 const ROW_LEAD = "truncate text-[10px] text-(--app-meta) sm:text-[11px]";
 const ICON_BTN =
   "flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-(--app-muted) transition-colors hover:bg-(--app-hover) hover:text-(--app-text)";
@@ -307,6 +307,24 @@ export function IndicatorsDialog() {
                 </button>
               ) : null}
             </div>
+            {/* Main category tabs: in the header row, right of the search bar and
+                left of the close button. */}
+            <nav
+              aria-label="Indicator sections"
+              className="command-center-inline-categories flex shrink-0 items-center gap-1.5 overflow-x-auto"
+            >
+              {TABS.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  aria-pressed={tab === t}
+                  onClick={() => setTab(t)}
+                  className="command-center-category-tab h-[30px] shrink-0 whitespace-nowrap rounded-[6px] px-3.5 text-[12.5px] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
+                >
+                  {t}
+                </button>
+              ))}
+            </nav>
             <button
               type="button"
               aria-label="Close indicators"
@@ -317,31 +335,13 @@ export function IndicatorsDialog() {
             </button>
           </div>
 
-          {/* Tabs */}
-          <nav
-            aria-label="Indicator sections"
-            className="command-center-inline-categories flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-(--app-border) bg-[color-mix(in_srgb,var(--app-text)_2%,var(--app-panel))] px-1.5 py-2"
-          >
-            {TABS.map((t) => (
-              <button
-                key={t}
-                type="button"
-                aria-pressed={tab === t}
-                onClick={() => setTab(t)}
-                className="command-center-category-tab h-[30px] shrink-0 whitespace-nowrap rounded-[6px] px-3.5 text-[12.5px] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
-              >
-                {t}
-              </button>
-            ))}
-          </nav>
-
           {/* Category strip — filters the native catalog by type. On the other tabs it
               stays in the layout (invisible, zero height) so the panel width keeps
               fitting the strip and never resizes when tabs or categories change. */}
           <nav
             aria-label="Indicator categories"
             aria-hidden={tab !== "Indicators" ? true : undefined}
-            className="indicators-category-strip flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-(--app-border)/70 bg-[color-mix(in_srgb,var(--app-text)_2%,var(--app-panel))] px-2 py-1.5"
+            className="indicators-category-strip flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-(--app-border)/70 bg-[color-mix(in_srgb,var(--app-text)_2%,var(--app-panel))] px-3 py-2.5"
             style={
               tab === "Indicators"
                 ? undefined
@@ -363,7 +363,7 @@ export function IndicatorsDialog() {
                 type="button"
                 aria-pressed={category === c}
                 onClick={() => setCategory(c)}
-                className="command-center-category-tab h-[26px] shrink-0 whitespace-nowrap rounded-[6px] px-3 text-[12px] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
+                className="indicators-subcategory-tab h-[26px] shrink-0 whitespace-nowrap rounded-[6px] px-3 text-[12px] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
               >
                 {c}
               </button>

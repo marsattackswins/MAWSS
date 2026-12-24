@@ -870,7 +870,6 @@ export function TopBar() {
         >
           <IndicatorsIcon />
           Indicators
-          <ChevronDown size={11} className="text-inherit" />
         </ToolbarBtn>
 
         <span className="top-sep" />

@@ -7,6 +7,7 @@ import { isLineLikeSeries, seriesShownOn } from '../../../core/model/series';
 import type { CoordinateSystem } from '../core/CoordinateSystem';
 import type { SceneGraph, PaneNode } from '../core/SceneGraph';
 import { candleTier, wickWidth, candleGeometry, snapY, aggregateCandleColumns } from './candle-lod';
+import { zoomCandleCenter, type ZoomCandleSeries } from '../core/zoom-candles';
 import { BASELINE_TOP_LINE, BASELINE_BOTTOM_LINE, BASELINE_FILL_ALPHA, BASELINE_FILL_ALPHA_FAR, withAlpha, effectiveCandlePaint } from '../core/chartConfig';
 import type { IRenderBackend } from './IRenderBackend';
 
@@ -184,9 +185,10 @@ export class Canvas2dBackend implements IRenderBackend {
         if (scene.basePainting === 'none') return; // plugin style fully replaces the price series
         const bars = scene.bars;
         const st = scene.style;
+        const zoom = scene.priceCandles;
         switch (scene.priceStyle) {
             case 'bars':
-                this.drawBars(ctx, bars, i0, i1, coords, pane, st.bars.upColor ?? theme.upColor, st.bars.downColor ?? theme.downColor, barColors);
+                this.drawBars(ctx, bars, i0, i1, coords, pane, st.bars.upColor ?? theme.upColor, st.bars.downColor ?? theme.downColor, barColors, zoom);
                 return;
             case 'line':
                 this.drawPriceLine(ctx, bars, i0, i1, coords, pane, st.line.color ?? theme.upColor, st.line.width);
@@ -202,7 +204,7 @@ export class Canvas2dBackend implements IRenderBackend {
                 return;
             default: // 'candles' + candle-drawn styles (a plugin style may fade candles to reveal its
                 // order-flow layer) and 'heikinashi' (the bars themselves arrive already transformed)
-                this.drawCandles(ctx, scene, bars, i0, i1, coords, pane, theme, barColors);
+                this.drawCandles(ctx, scene, bars, i0, i1, coords, pane, theme, barColors, zoom);
         }
     }
 
@@ -217,8 +219,9 @@ export class Canvas2dBackend implements IRenderBackend {
         up: string,
         down: string,
         barColors: ReadonlyMap<number, string>,
+        zoom: ZoomCandleSeries | null = null,
     ): void {
-        const spacing = coords.bodySpacing();
+        const spacing = coords.bodySpacing() * (zoom ? zoom.factor : 1);
         const tier = candleTier(spacing);
         if (tier === 'aggregate') {
             this.drawCandlesAggregated(ctx, bars, i0, i1, coords, pane, (b) => barColors.get(b.time) ?? (b.close >= b.open ? up : down));
@@ -227,11 +230,12 @@ export class Canvas2dBackend implements IRenderBackend {
         const tickW = Math.max(1, Math.round(spacing * 0.35));
         const drawTicks = tier === 'full';
         ctx.lineWidth = 1;
-        for (let i = i0; i <= i1; i += 1) {
-            const b = bars[i];
+        const count = zoom ? zoom.candles.length : Math.max(0, i1 - i0 + 1);
+        for (let k = 0; k < count; k += 1) {
+            const b = zoom ? zoom.candles[k] : bars[i0 + k];
             if (!b || b.high <= b.low) continue;
-            const x = Math.round(coords.logicalToX(i)) + 0.5;
-            const color = barColors.get(b.time) ?? (b.close >= b.open ? up : down);
+            const x = Math.round(coords.logicalToX(zoom ? zoomCandleCenter(zoom.candles[k]!) : i0 + k)) + 0.5;
+            const color = (zoom ? undefined : barColors.get(b.time)) ?? (b.close >= b.open ? up : down);
             const hY = coords.priceToY(b.high, pane.scale, pane.bounds);
             const lY = coords.priceToY(b.low, pane.scale, pane.bounds);
             ctx.strokeStyle = color;
@@ -422,8 +426,9 @@ export class Canvas2dBackend implements IRenderBackend {
         pane: PaneNode,
         theme: VelaTheme,
         barColors: ReadonlyMap<number, string>,
+        zoom: ZoomCandleSeries | null = null,
     ): void {
-        const spacing = coords.bodySpacing();
+        const spacing = coords.bodySpacing() * (zoom ? zoom.factor : 1);
         const tier = candleTier(spacing);
         // A candle-based plugin style paints with its OWN cosmetics (unset keys inherit
         // the shared candles block); built-ins pass through untouched.
@@ -442,16 +447,18 @@ export class Canvas2dBackend implements IRenderBackend {
         // When a fading style drops the body below the structure, draw a body outline even
         // if no border is configured — so the candle keeps a visible (hollow) skeleton.
         const fading = this.candleStructureAlpha > this.candleBodyAlpha + 0.001;
-        for (let i = i0; i <= i1; i += 1) {
-            const b = bars[i];
+        const count = zoom ? zoom.candles.length : Math.max(0, i1 - i0 + 1);
+        for (let k = 0; k < count; k += 1) {
+            const pos = zoom ? zoomCandleCenter(zoom.candles[k]!) : i0 + k;
+            const b = zoom ? zoom.candles[k] : bars[i0 + k];
             if (!b || b.high <= b.low) continue; // skip zero-range candles (e.g. the intro reveal's un-started state)
             // Wick + body snapped to the device grid as one unit, so the wick is always
             // dead-center in the body and the gap between candles stays uniform.
-            const g = candleGeometry(coords.logicalToX(i), spacing, coords.dpr, this.candleBodyScale);
+            const g = candleGeometry(coords.logicalToX(pos), spacing, coords.dpr, this.candleBodyScale);
             const x = g.center;
             const up = b.close >= b.open;
             const dir = up ? paint.up : paint.down;
-            const bc = barColors.get(b.time);
+            const bc = zoom ? undefined : barColors.get(b.time);
             const color = bc ?? dir;
             // Body geometry up front so the wick can be clipped to it when the body is hollow.
             let top = 0;

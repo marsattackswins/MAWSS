@@ -80,6 +80,25 @@ const SINGLE_LOAD_BARS = 5_000;
  */
 const CHUNK_BARS = 10_000;
 /**
+ * On-demand history for zoomed-out charts: the initial `bars` depth stays the baseline,
+ * and older 1m (or base-timeframe) history is fetched ONE chunk at a time only when the
+ * user zooms out far enough that the loaded bars nearly fill the screen. A hard ceiling
+ * bounds memory and indicator work; zooming back in trims older bars beyond the viewport
+ * back down to the baseline. The trim keeps {@link DYNAMIC_HISTORY_WARMUP_BARS} older
+ * bars for indicator warmup and halves the visible-window ratio so a zoom jitter cannot
+ * load/trim in a loop.
+ */
+const DYNAMIC_HISTORY_MAX_BARS = 10_000;
+const DYNAMIC_HISTORY_CHUNK_BARS = 2_000;
+/** Load one older chunk once this share of the loaded bars is visible on screen. */
+const DYNAMIC_HISTORY_LOAD_FRACTION = 0.75;
+const DYNAMIC_HISTORY_TRIM_DEBOUNCE_MS = 350;
+const DYNAMIC_HISTORY_WARMUP_BARS = 500;
+/** Never trim fewer bars than this (avoids thrash on small zoom moves). */
+const DYNAMIC_HISTORY_TRIM_MIN_BARS = 500;
+/** Backoff after a failed on-demand fetch so a viewport frame cannot hammer the feed. */
+const DYNAMIC_HISTORY_RETRY_MS = 5_000;
+/**
  * A progressive source's FIRST paint waits for at least this many bars (or the full ask,
  * whichever is smaller): the first paint is the frame the renderer sizes the view against,
  * and framing onto a 2-3 bar head draws a few giant candles that later view-preserved
@@ -155,6 +174,16 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private visibleRange: VisibleBarRange | null = null;
     private viewportUnsub: Unsubscribe | null = null;
     private viewportTimer: ReturnType<typeof setTimeout> | null = null;
+    // ── on-demand history while zoomed out ──
+    /** The configured depth of the current market (the floor a zoom-in trim stops at). */
+    private depthBaseBars = 0;
+    private depthExtendInFlight = false;
+    private depthExhausted = false;
+    private depthRetryAt = 0;
+    private depthTrimTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Loaded depths reached by on-demand chunks (base, base+chunk, …). Trims land on one
+     *  of these so the trimmed bars are still covered by the range cache's previous fetch. */
+    private depthCheckpoints: number[] = [];
     // ── live gap-heal state (missed bars while a tab was backgrounded/frozen) ──
     /** A backfill fetch is in flight; live ticks arriving meanwhile buffer + replay after it. */
     private healing = false;
@@ -376,6 +405,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private onViewportChange(range: VisibleRange): void {
         this.visibleRange = { left: range.from, right: range.to };
         this.events.emit('viewport:changed', { from: range.from, to: range.to });
+        this.maybeExtendHistoryOnZoomOut(range);
+        this.scheduleHistoryTrim();
         if (this.viewportTimer != null) clearTimeout(this.viewportTimer);
         this.viewportTimer = setTimeout(() => {
             this.viewportTimer = null;
@@ -468,6 +499,10 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private async loadMarketInner(gen: number, opts: { firstLoad: boolean }): Promise<void> {
         const market = this.config.market;
         const requested = market.bars ?? 500;
+        this.depthBaseBars = requested;
+        this.depthExhausted = false;
+        this.depthRetryAt = 0;
+        this.depthCheckpoints = [requested];
         const initialRange = market.visibleRange;
         // Only a DEEP request is worth splitting, and only when a requested initial window
         // does not pin the frame (a chunked load would paint the wrong range, then jump).
@@ -617,6 +652,10 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.resolveHistoryComplete();
         this.historyCompleted = false;
         this.historyState = 'complete';
+        this.depthExtendInFlight = false;
+        this.depthExhausted = false;
+        this.depthRetryAt = 0;
+        this.depthCheckpoints = [];
         this.pendingSessionRelease = false; // a new load owns the release again
         this.historyCompletePromise = new Promise<void>((resolve) => {
             this.resolveHistoryComplete = resolve;
@@ -762,6 +801,10 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             }
             this.visibleRange = null; // the old market's window means nothing on the new one
             this.resetHistoryTracking();
+            if (this.depthTrimTimer != null) {
+                clearTimeout(this.depthTrimTimer);
+                this.depthTrimTimer = null;
+            }
 
             // Mutate the market in place (the config object is what every reader holds).
             if (next.symbol !== undefined) m.symbol = next.symbol;
@@ -928,6 +971,10 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
      * a trim leaves every value they already computed valid.
      */
     private extendDepth(gen: number, requested: number): void {
+        this.depthBaseBars = requested;
+        this.depthExhausted = false;
+        this.depthRetryAt = 0;
+        this.depthCheckpoints = [requested];
         if (this.rawBars.length > requested) {
             this.setBarSeries(this.rawBars.slice(this.rawBars.length - requested), { preserveView: true });
             this.completeHistory('depth');
@@ -951,6 +998,152 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
      * pokes the sessions with `'backfill'` so run policy stays with the engines. The
      * generation check after each await abandons the loop when the chart is superseded.
      */
+    /** Index span of the base bars inside a visible time range (binary search, no copy). */
+    private visibleBarSpan(range: { from: number; to: number }): { leftIndex: number; rightIndex: number; count: number } | null {
+        const bars = this.rawBars;
+        const n = bars.length;
+        if (n === 0 || !(range.to >= range.from)) return null;
+        let lo = 0;
+        let hi = n;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (bars[mid]!.time < range.from) lo = mid + 1;
+            else hi = mid;
+        }
+        const leftIndex = lo;
+        lo = 0;
+        hi = n;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (bars[mid]!.time <= range.to) lo = mid + 1;
+            else hi = mid;
+        }
+        const rightIndex = lo - 1;
+        if (leftIndex >= n || rightIndex < leftIndex) return null;
+        return { leftIndex, rightIndex, count: rightIndex - leftIndex + 1 };
+    }
+
+    /** Highest bar count on-demand history may reach (never below the configured depth). */
+    private dynamicHistoryCeiling(): number {
+        return Math.max(this.depthBaseBars, DYNAMIC_HISTORY_MAX_BARS);
+    }
+
+    private replayActive(): boolean {
+        return this.replayQueue !== null || this.replayLoading !== null || this.replayCarrying !== null;
+    }
+
+    /** Load an older chunk when zooming out has made almost all loaded bars visible. */
+    private maybeExtendHistoryOnZoomOut(range: VisibleRange): void {
+        if (Date.now() < this.depthRetryAt) return;
+        if (!this.historyCompleted || this.historyState !== 'complete' || this.switchingMarket) return;
+        if (this.depthExtendInFlight || this.depthExhausted || !this.canHeal() || this.replayActive()) return;
+        const n = this.rawBars.length;
+        if (n === 0 || n >= this.dynamicHistoryCeiling()) return;
+        const span = this.visibleBarSpan(range);
+        if (!span || span.count < n * DYNAMIC_HISTORY_LOAD_FRACTION) return;
+        void this.extendHistoryOnDemand();
+    }
+
+    /**
+     * Fetch ONE older chunk in the background and prepend it with the viewport preserved.
+     * Missing bars beyond the source's genesis marks the source exhausted; a failure backs
+     * off for a few seconds. Never mutates the configured `market.bars` depth. Sessions get
+     * the same 'backfill' → 'complete' bracket as the initial deep-history backfill.
+     */
+    private async extendHistoryOnDemand(): Promise<void> {
+        const gen = this.generation;
+        this.depthExtendInFlight = true;
+        try {
+            const n = this.rawBars.length;
+            const want = Math.min(DYNAMIC_HISTORY_CHUNK_BARS, this.dynamicHistoryCeiling() - n);
+            if (n === 0 || want <= 0) return;
+            const oldest = this.rawBars[0]!.time;
+            const chunk = await this.feed.loadRange!(this.config.market, { to: oldest, limit: want + 1 });
+            if (this.generation !== gen) return; // superseded (market switch / destroy)
+            if (this.replayActive()) return; // replay began mid-fetch — keep its tape untouched
+            const head = chunk.filter((b) => b.time < oldest);
+            if (head.length === 0) {
+                this.depthExhausted = true;
+                return;
+            }
+            for (let i = 1; i < head.length; i += 1) {
+                if (head[i]!.time <= head[i - 1]!.time) {
+                    console.warn('[vela] non-monotonic history chunk — stopping on-demand history');
+                    this.depthExhausted = true;
+                    return;
+                }
+            }
+            this.historyState = 'backfill';
+            this.setBarSeries([...head, ...this.rawBars], { preserveView: true });
+            const loaded = this.rawBars.length;
+            if (this.depthCheckpoints[this.depthCheckpoints.length - 1] !== loaded) this.depthCheckpoints.push(loaded);
+            // Natives recompute on the 'complete' below — once per prepended chunk, not twice.
+            this.notifySessionsBars('backfill', { natives: false });
+            this.historyState = 'complete';
+            this.notifySessionsBars('complete');
+        } catch (e) {
+            if (this.generation === gen) {
+                this.depthRetryAt = Date.now() + DYNAMIC_HISTORY_RETRY_MS;
+                console.warn(`[vela] on-demand history fetch failed — keeping ${this.rawBars.length} bars (${e instanceof Error ? e.message : String(e)})`);
+            }
+        } finally {
+            if (this.generation === gen) this.depthExtendInFlight = false;
+        }
+    }
+
+    /** Debounced zoom-in trim: older bars far left of the viewport are released. */
+    private scheduleHistoryTrim(): void {
+        if (this.rawBars.length <= this.depthBaseBars + DYNAMIC_HISTORY_TRIM_MIN_BARS) return;
+        if (this.depthTrimTimer != null) clearTimeout(this.depthTrimTimer);
+        this.depthTrimTimer = setTimeout(() => {
+            this.depthTrimTimer = null;
+            this.trimHistoryToView();
+        }, DYNAMIC_HISTORY_TRIM_DEBOUNCE_MS);
+    }
+
+    /**
+     * Drop on-demand history older than the viewport plus a warmup margin once the user has
+     * zoomed back in. Never trims below the configured baseline, never trims newer bars,
+     * and keeps at least twice the visible bar count (when above the baseline) so a small
+     * zoom-out does not immediately trigger another fetch (load threshold is 75%).
+     */
+    private trimHistoryToView(): void {
+        if (this.switchingMarket || this.historyState !== 'complete' || this.depthExtendInFlight) return;
+        if (!this.historyCompleted || !this.canHeal() || this.replayActive()) return;
+        const n = this.rawBars.length;
+        const base = this.depthBaseBars;
+        if (n <= base + DYNAMIC_HISTORY_TRIM_MIN_BARS) return;
+        const range = this.visibleRange;
+        if (!range) return;
+        const span = this.visibleBarSpan({ from: range.left, to: range.right });
+        if (!span) return;
+        // Keep at least twice the visible bars, plus the warmup margin older than the
+        // viewport, then snap UP to a depth checkpoint so a later zoom-out reload matches a
+        // cached chunk (and pausing right after a chunk was added does not trim it away).
+        const warmupKeep = n - Math.max(0, span.leftIndex - DYNAMIC_HISTORY_WARMUP_BARS);
+        const rawKeep = Math.max(base, span.count * 2, warmupKeep);
+        const checkpoints = this.depthCheckpoints.length > 0 ? this.depthCheckpoints : [base];
+        const keepCount = checkpoints.find((c) => c >= rawKeep && c <= n);
+        if (keepCount == null || keepCount >= n) return;
+        const keepFrom = n - keepCount;
+        if (keepFrom < DYNAMIC_HISTORY_TRIM_MIN_BARS) return;
+        this.depthCheckpoints = checkpoints.filter((c) => c <= keepCount);
+        this.depthExhausted = false; // trimmed bars can come back from the source/cache
+        this.setBarSeries(this.rawBars.slice(keepFrom), { preserveView: true });
+        // Native indicators are index-aligned (no anchor time), so a trimmed series would
+        // plot their old length at the wrong bars until the next tick. Recompute them now.
+        this.notifyNativeBars();
+    }
+
+    /** Recompute every visible native indicator over the current bars (no session pokes). */
+    private notifyNativeBars(): void {
+        if (this.switchingMarket || this.bars.length === 0) return;
+        for (const record of this.registry.all()) {
+            if (!record.renderHandle || record.hidden || !record.native) continue;
+            record.native.instance.onBars();
+        }
+    }
+
     private async backfillHistory(gen: number, requested: number): Promise<void> {
         try {
             while (this.generation === gen && this.rawBars.length < requested && this.rawBars.length > 0) {
@@ -1670,7 +1863,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
      * tail. Both value-patch the result. The reason travels to the ENGINE (which owns run
      * policy): no reason = live tick, `'backfill'`/`'complete'` bracket a history backfill.
      */
-    private notifySessionsBars(reason?: BarsChangeReason): void {
+    private notifySessionsBars(reason?: BarsChangeReason, opts?: { natives?: boolean }): void {
         if (this.switchingMarket) return; // old sessions must not run over the incoming market's bars
         // A session's FIRST run must never execute against an empty history: real runtimes
         // (PineTS) read `bars[0]` unguarded and the session dies. A 'complete' announced
@@ -1691,7 +1884,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             if (record.session) {
                 record.pendingCause = cause;
                 record.session.notifyBars(releaseAsComplete ? 'complete' : reason);
-            } else if (record.native) record.native.instance.onBars();
+            } else if (record.native && opts?.natives !== false) record.native.instance.onBars();
         }
         if (this.activeEngineStyle) this.typeEngines.get(this.activeEngineStyle)?.onBars?.();
     }
@@ -2107,6 +2300,10 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.replayLoading = null;
         this.stopLive();
         if (this.viewportTimer != null) clearTimeout(this.viewportTimer);
+        if (this.depthTrimTimer != null) {
+            clearTimeout(this.depthTrimTimer);
+            this.depthTrimTimer = null;
+        }
         this.viewportUnsub?.();
         this.paneActionUnsub?.();
         // native instances free their own caches/timers in stop()

@@ -80,6 +80,15 @@ export function CrosshairPlus({ pane, suppress }: { pane: ChartPaneState; suppre
     let off: (() => void) | null = null;
     let offPointer: (() => void) | null = null;
     let frame = 0;
+    // The chart element's box is cached and re-read only after a resize or scroll.
+    // Reading it in every hover frame forced a synchronous layout right after the
+    // status line's text update, which was a large part of the crosshair cost.
+    let cachedRect: DOMRect | null = null;
+    let rectDirty = true;
+    let resizeObs: ResizeObserver | null = null;
+    const markRectDirty = () => {
+      rectDirty = true;
+    };
 
     const flush = () => {
       frame = 0;
@@ -91,7 +100,11 @@ export function CrosshairPlus({ pane, suppress }: { pane: ChartPaneState; suppre
       }
       const handle = getChart(pane.id);
       if (!handle) return;
-      const rect = handle.el.getBoundingClientRect();
+      if (!cachedRect || rectDirty) {
+        cachedRect = handle.el.getBoundingClientRect();
+        rectDirty = false;
+      }
+      const rect = cachedRect;
       // Ride the cursor: centre the button ON the crosshair line, so its middle
       // sits on the price the crosshair reads (the button's `top` is its edge,
       // which is why half its height comes back off). Fall back to the pane's
@@ -156,6 +169,12 @@ export function CrosshairPlus({ pane, suppress }: { pane: ChartPaneState; suppre
       };
       el.addEventListener("pointermove", onPointerMove);
       el.addEventListener("pointerleave", onPointerLeave);
+      if (typeof ResizeObserver !== "undefined") {
+        resizeObs = new ResizeObserver(markRectDirty);
+        resizeObs.observe(el);
+      }
+      window.addEventListener("resize", markRectDirty);
+      window.addEventListener("scroll", markRectDirty, true);
       off = handle.vela.renderer.onCrosshairMove((e) => {
         if (openRef.current) return;
         if (e.price == null) {
@@ -178,6 +197,10 @@ export function CrosshairPlus({ pane, suppress }: { pane: ChartPaneState; suppre
         el.removeEventListener("pointermove", onPointerMove);
         el.removeEventListener("pointerleave", onPointerLeave);
         document.removeEventListener("pointerleave", onDocLeaveCapture, true);
+        resizeObs?.disconnect();
+        resizeObs = null;
+        window.removeEventListener("resize", markRectDirty);
+        window.removeEventListener("scroll", markRectDirty, true);
       };
     };
 

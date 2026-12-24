@@ -7,6 +7,7 @@ import { isLineLikeSeries, seriesShownOn } from '../../../core/model/series';
 import type { CoordinateSystem } from '../core/CoordinateSystem';
 import type { SceneGraph, PaneNode } from '../core/SceneGraph';
 import { candleTier, wickWidth, candleGeometry, lineJoinsVisible, snapY, aggregateCandleColumns, type CandleGeometry } from './candle-lod';
+import { zoomCandleCenter, type ZoomCandleSeries } from '../core/zoom-candles';
 import { BASELINE_TOP_LINE, BASELINE_BOTTOM_LINE, BASELINE_FILL_ALPHA, BASELINE_FILL_ALPHA_FAR, withAlpha as cssWithAlpha, effectiveCandlePaint } from '../core/chartConfig';
 import type { IRenderBackend } from './IRenderBackend';
 import { Batch, StripBatch, type RGBA } from './gl/Batch';
@@ -313,7 +314,10 @@ export class WebGL2Backend implements IRenderBackend {
         // over-blend writes PREMULTIPLIED pixels (rgb·a) to the framebuffer, so the compositor must be
         // told so — otherwise it re-applies alpha and double-darkens every semi-transparent pixel
         // (faint fills, and a darkened line-AA feather that reads as jaggies). Matches canvas2d exactly.
-        this.gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false, stencil: false, premultipliedAlpha: true, desynchronized: true });
+        // No `desynchronized`: Chrome honors that hint by presenting this surface outside the
+        // compositor's frame sync, so the transparent data canvas could tear against the other
+        // canvas layers (backdrop/chrome/crosshair) and show dark flashes while panning/zooming.
+        this.gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false, stencil: false, premultipliedAlpha: true });
         if (!this.gl) return;
         if (!this.initGL()) {
             this.gl = null; // shaders/program failed → ok=false → renderer uses canvas2d
@@ -690,17 +694,26 @@ export class WebGL2Backend implements IRenderBackend {
         if (frameGeom.n > 0) {
             bindGeometry();
             gl.bufferData(gl.ARRAY_BUFFER, frameGeom.buf.subarray(0, frameGeom.n), gl.DYNAMIC_DRAW);
+            // The geometry program/VAO/uniforms stay bound across consecutive draw
+            // commands; only a slice composite swaps them, so it rebinds them once.
+            let geomBound = true;
             for (const cmd of cmds) {
                 const pane = panes[cmd.pane]!;
                 const topDev = Math.round(pane.bounds.top * dpr);
                 const botDev = Math.round((pane.bounds.top + pane.bounds.height) * dpr);
                 gl.scissor(0, canvas.height - botDev, Math.round(dataW * dpr), botDev - topDev);
                 if (cmd.kind === 'slice') {
-                    if (this.drawSliceTexture(gl, cmd.canvas)) liveSlices.add(cmd.canvas);
+                    if (this.drawSliceTexture(gl, cmd.canvas)) {
+                        liveSlices.add(cmd.canvas);
+                        geomBound = false;
+                    }
                     continue;
                 }
                 const base = this.paneBases[cmd.pane]!;
-                bindGeometry();
+                if (!geomBound) {
+                    bindGeometry();
+                    geomBound = true;
+                }
                 const mode = cmd.kind === 'tri' ? gl.TRIANGLES : cmd.kind === 'fill' ? gl.TRIANGLE_STRIP : gl.LINES;
                 const first = cmd.kind === 'tri' ? base.tri : cmd.kind === 'fill' ? base.fill : base.line;
                 gl.drawArrays(mode, first + cmd.first, cmd.count);
@@ -939,9 +952,10 @@ export class WebGL2Backend implements IRenderBackend {
         if (scene.basePainting === 'none') return; // plugin style fully replaces the price series
         const bars = scene.bars;
         const st = scene.style;
+        const zoom = scene.priceCandles;
         switch (scene.priceStyle) {
             case 'bars':
-                this.emitBars(b, bars, i0, i1, coords, pane, st.bars.upColor ?? theme.upColor, st.bars.downColor ?? theme.downColor, barColors);
+                this.emitBars(b, bars, i0, i1, coords, pane, st.bars.upColor ?? theme.upColor, st.bars.downColor ?? theme.downColor, barColors, zoom);
                 return;
             case 'line':
                 this.emitPriceLine(b, bars, i0, i1, coords, pane, parseColor(st.line.color ?? theme.upColor), st.line.width);
@@ -957,13 +971,13 @@ export class WebGL2Backend implements IRenderBackend {
                 return;
             default: // 'candles' + candle-drawn styles (a plugin style may fade candles to reveal its
                 // order-flow layer) and 'heikinashi' (the bars themselves arrive already transformed)
-                this.emitCandles(b, scene, bars, i0, i1, coords, pane, theme, barColors);
+                this.emitCandles(b, scene, bars, i0, i1, coords, pane, theme, barColors, zoom);
         }
     }
 
     /** OHLC bars: high-low stick + left open tick + right close tick (no body). */
-    private emitBars(b: Batch, bars: OHLCV[], i0: number, i1: number, coords: CoordinateSystem, pane: PaneNode, up: string, down: string, barColors: ReadonlyMap<number, string>): void {
-        const spacing = coords.bodySpacing();
+    private emitBars(b: Batch, bars: OHLCV[], i0: number, i1: number, coords: CoordinateSystem, pane: PaneNode, up: string, down: string, barColors: ReadonlyMap<number, string>, zoom: ZoomCandleSeries | null = null): void {
+        const spacing = coords.bodySpacing() * (zoom ? zoom.factor : 1);
         const tier = candleTier(spacing);
         if (tier === 'aggregate') {
             this.emitCandlesAggregated(b, bars, i0, i1, coords, pane, (bar) => barColors.get(bar.time) ?? (bar.close >= bar.open ? up : down));
@@ -971,11 +985,12 @@ export class WebGL2Backend implements IRenderBackend {
         }
         const tickW = Math.max(1, Math.round(spacing * 0.35));
         const drawTicks = tier === 'full';
-        for (let i = i0; i <= i1; i += 1) {
-            const bar = bars[i];
+        const count = zoom ? zoom.candles.length : Math.max(0, i1 - i0 + 1);
+        for (let k = 0; k < count; k += 1) {
+            const bar = zoom ? zoom.candles[k] : bars[i0 + k];
             if (!bar || bar.high <= bar.low) continue;
-            const c = parseColor(barColors.get(bar.time) ?? (bar.close >= bar.open ? up : down));
-            const x = Math.round(coords.logicalToX(i));
+            const c = parseColor((zoom ? undefined : barColors.get(bar.time)) ?? (bar.close >= bar.open ? up : down));
+            const x = Math.round(coords.logicalToX(zoom ? zoomCandleCenter(zoom.candles[k]!) : i0 + k));
             const hY = coords.priceToY(bar.high, pane.scale, pane.bounds);
             const lY = coords.priceToY(bar.low, pane.scale, pane.bounds);
             b.rect(x - 0.5, hY, 1, lY - hY, c);
@@ -1127,8 +1142,8 @@ export class WebGL2Backend implements IRenderBackend {
         }
     }
 
-    private emitCandles(b: Batch, scene: SceneGraph, bars: OHLCV[], i0: number, i1: number, coords: CoordinateSystem, pane: PaneNode, theme: VelaTheme, barColors: ReadonlyMap<number, string>): void {
-        const spacing = coords.bodySpacing();
+    private emitCandles(b: Batch, scene: SceneGraph, bars: OHLCV[], i0: number, i1: number, coords: CoordinateSystem, pane: PaneNode, theme: VelaTheme, barColors: ReadonlyMap<number, string>, zoom: ZoomCandleSeries | null = null): void {
+        const spacing = coords.bodySpacing() * (zoom ? zoom.factor : 1);
         const tier = candleTier(spacing);
         // A candle-based plugin style paints with its OWN cosmetics (unset keys inherit
         // the shared candles block); built-ins pass through untouched.
@@ -1149,15 +1164,17 @@ export class WebGL2Backend implements IRenderBackend {
         // When a fading style drops the body below the structure, draw a body outline even
         // if no border is configured — so the candle keeps a visible (hollow) skeleton.
         const fading = this.candleStructureAlpha > this.candleBodyAlpha + 0.001;
-        for (let i = i0; i <= i1; i += 1) {
-            const bar = bars[i];
+        const count = zoom ? zoom.candles.length : Math.max(0, i1 - i0 + 1);
+        for (let k = 0; k < count; k += 1) {
+            const pos = zoom ? zoomCandleCenter(zoom.candles[k]!) : i0 + k;
+            const bar = zoom ? zoom.candles[k] : bars[i0 + k];
             if (!bar || bar.high <= bar.low) continue; // skip zero-range candles (e.g. the intro reveal's un-started state)
             // Wick + body snapped to the device grid as one unit, so the wick is always
             // dead-center in the body and the gap between candles stays uniform.
-            const g = candleGeometry(coords.logicalToX(i), spacing, coords.dpr, this.candleBodyScale, this.candleGeom);
+            const g = candleGeometry(coords.logicalToX(pos), spacing, coords.dpr, this.candleBodyScale, this.candleGeom);
             const isUp = bar.close >= bar.open;
             const dir = isUp ? up : down;
-            const bc = barColors.get(bar.time);
+            const bc = zoom ? undefined : barColors.get(bar.time);
             const bodyColorStr = bc ?? dir;
             const c = parseColor(bodyColorStr);
             // Body geometry up front so the wick can be clipped to it when the body is hollow.

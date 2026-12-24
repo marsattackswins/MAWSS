@@ -1483,7 +1483,7 @@ export class VelaWorkspace {
         // An explicit backend is the host's word — the WebGL budget policy only decides 'auto'.
         const explicit = this.opts.nativeBackend;
         if (explicit && explicit !== 'auto') return explicit;
-        return def.cells.length > (this.opts.maxWebglCells ?? 8) ? 'canvas2d' : 'auto';
+        return def.cells.length > (this.opts.maxWebglCells ?? 4) ? 'canvas2d' : 'auto';
     }
 
     private currentTracks(): { cols: number[]; rows: number[] } {

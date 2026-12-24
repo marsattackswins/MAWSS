@@ -3,6 +3,7 @@
 // `bar` event; hover values from the renderer crosshair seam (RendererControl.onCrosshairMove).
 import type { Vela } from '../Vela';
 import type { OHLCV } from '../core/model/ohlcv';
+import type { ZoomCandlesInfo } from '../core/ports/IChartRenderer';
 import { injectStyles } from '../ui/styles';
 import { Tooltip } from '../ui/components/tooltip';
 import { CalloutBubble } from '../ui/components/callout-bubble';
@@ -296,6 +297,15 @@ export class Statusline {
     private lastBar: BarLike | null = null;
     private hoverBar: BarLike | null = null;
     private unsubs: Array<() => void> = [];
+    /** The chart this status line reads its zoomed-out candle state from. */
+    private chart: Vela | null = null;
+    /** The base identity meta (see setMeta) — re-rendered when the zoom note changes. */
+    private metaTimeframe = '';
+    private metaProvider = '';
+    /** Zoomed-out candle aggregation: the displayed interval label and its latest candle
+     *  (null while the base-timeframe candles are shown). */
+    private zoomLabel: string | null = null;
+    private zoomBar: BarLike | null = null;
     /** Up/down ink for the OHLC + change values — the ACTIVE price style's configured
      *  colors (candle bodies, bar ticks, the line color, …); null falls back to the theme
      *  tokens. `isUp` overrides the close-vs-open direction rule where the style paints by
@@ -316,6 +326,11 @@ export class Statusline {
     private readonly valuesRow: HTMLElement;
     /** The ladder rung currently applied — see {@link fit}. */
     private layout: StatuslineLayout = { stacked: false, level: 'full' };
+    /** Reused readout cells (label text + value <b>) — rewritten in place on each
+     *  hover/bar update instead of rebuilding the row's DOM every pointer move. */
+    private valueCells: Array<{ label: Text; value: HTMLElement; cell: HTMLElement }> = [];
+    /** The ink last written to the value cells (one color for the whole readout). */
+    private valueInk = '';
 
     constructor(
         private readonly host: HTMLElement,
@@ -490,10 +505,46 @@ export class Statusline {
         this.render();
     }
 
-    /** The "· BINANCE · 1h" segment after the symbol — venue first, then resolution. */
+    /** The "· BINANCE · 1h" segment after the symbol — venue first, then resolution.
+     *  While zoomed out the chart draws coarser candles than its timeframe, so the note
+     *  " · zoomed out: 15m candles" follows the resolution (see render/zoom-candles). */
     setMeta(timeframe: string, provider: string): void {
-        this.metaEl.textContent = `${provider ? `· ${provider.toUpperCase()} ` : ''}· ${timeframeLabel(timeframe)}`;
+        this.metaTimeframe = timeframe;
+        this.metaProvider = provider;
+        this.applyMeta();
         this.fit();
+    }
+
+    private applyMeta(): void {
+        const base = `${this.metaProvider ? `· ${this.metaProvider.toUpperCase()} ` : ''}· ${timeframeLabel(this.metaTimeframe)}`;
+        this.metaEl.textContent = this.zoomLabel ? `${base} · zoomed out: ${this.zoomLabel} candles` : base;
+    }
+
+    /** Follow the renderer's zoomed-out candle aggregation: meta note + resting OHLC readout. */
+    private syncZoom(): void {
+        const renderer = this.chart?.renderer as { zoomCandles?: () => ZoomCandlesInfo | null } | undefined;
+        const info = renderer?.zoomCandles?.() ?? null;
+        const label = info?.label ?? null;
+        const bar = info?.lastBar ?? null;
+        const labelChanged = label !== this.zoomLabel;
+        const barChanged = bar !== this.zoomBar;
+        if (!labelChanged && !barChanged) return;
+        this.zoomLabel = label;
+        this.zoomBar = bar;
+        if (labelChanged) {
+            this.applyMeta();
+            this.hoverBar = null; // a hovered base bar is stale under a new displayed interval
+            this.fit();
+            return;
+        }
+        if (!this.hoverBar) this.render();
+    }
+
+    /** The bar the value readout shows: the hovered bar, else the displayed resting bar. */
+    private activeBar(): BarLike | null {
+        if (this.hoverBar) return this.hoverBar;
+        if (this.zoomLabel && this.zoomBar) return this.zoomBar;
+        return this.lastBar;
     }
 
     /** Dress the market badge for a session state: its icon, tinted circle, and the
@@ -602,11 +653,13 @@ export class Statusline {
     /** (Re)bind to a chart instance — called after every widget rebuild. */
     onChart(chart: Vela): void {
         this.detach();
+        this.chart = chart;
         this.lastBar = null;
         this.hoverBar = null;
         this.unsubs.push(
             chart.on('bar', (b: OHLCV) => {
                 this.lastBar = b;
+                this.syncZoom(); // the forming bar may extend a zoomed-out bucket
                 if (!this.hoverBar) this.render();
             }),
             // A replay cut or restore replaces the newest bar without a `bar` event.
@@ -625,7 +678,12 @@ export class Statusline {
                 this.render();
             }),
         );
+        // Zoom changes can switch the displayed candle interval (1m → 5m → 15m …): follow
+        // the renderer's viewport changes so the note and resting readout stay in step.
+        const viewport = (chart.renderer as { onViewportChange?: (cb: () => void) => () => void }).onViewportChange;
+        if (viewport) this.unsubs.push(viewport.call(chart.renderer, () => this.syncZoom()));
         this.setReplaying(chart.replay.state.active);
+        this.syncZoom();
         this.render();
     }
 
@@ -646,6 +704,11 @@ export class Statusline {
     private detach(): void {
         for (const u of this.unsubs) u();
         this.unsubs = [];
+        this.chart = null;
+        const hadZoom = this.zoomLabel !== null;
+        this.zoomLabel = null;
+        this.zoomBar = null;
+        if (hadZoom) this.applyMeta(); // drop a stale "zoomed out" note when the chart is rebound
     }
 
     private render(): void {
@@ -673,7 +736,7 @@ export class Statusline {
      * that only changes the digits keeps the signature and skips the reflow.
      */
     private readoutWidthKey(): string {
-        const bar = this.hoverBar ?? this.lastBar;
+        const bar = this.activeBar();
         const head = `${this.layout.level}|${this.layout.stacked}|${this.chartHidden}|${this.fitMode}|${this.metaEl.textContent?.length ?? 0}`;
         if (!bar) return `${head}|empty`;
         const dp = decimalsFor(bar.close);
@@ -686,10 +749,13 @@ export class Statusline {
 
     /** Write the value readout for the current bar at the current ladder level. */
     private renderValues(): void {
-        const bar = this.hoverBar ?? this.lastBar;
+        const bar = this.activeBar();
         if (!bar) {
-            this.ohlcEl.replaceChildren();
-            this.changeEl.textContent = '';
+            if (this.valueCells.length > 0) {
+                this.ohlcEl.replaceChildren();
+                this.valueCells = [];
+            }
+            if (this.changeEl.textContent !== '') this.changeEl.textContent = '';
             return;
         }
         const dp = decimalsFor(bar.close);
@@ -698,23 +764,40 @@ export class Statusline {
         // ONE ink for the whole readout — OHLC values and the change share it, so the
         // row always reads in the color the plot wears at this bar.
         const ink = up ? (this.upColor ?? 'var(--vela-up)') : (this.downColor ?? 'var(--vela-down)');
-        const cell = (k: string, v: number) => {
-            const s = doc.createElement('span');
-            if (k) s.append(`${k} `);
-            const b = doc.createElement('b');
-            b.textContent = fmtPrice(v, dp);
-            b.style.color = ink;
-            s.appendChild(b);
-            return s;
-        };
         // Bar-shaped styles read out all four values at the full level and just the close
         // below it; a one-line style (line/area/baseline) plots a single series, so its
         // readout is that value — the close — at every level. The minimal level keeps the
         // percent delta alone.
         const { level } = this.layout;
-        this.ohlcEl.replaceChildren(...readoutCells(level, this.readout).map((c) => cell(c.label, bar[c.key])));
-        this.changeEl.textContent = level === 'minimal' ? fmtChangePct(bar.open, bar.close) : fmtChange(bar.open, bar.close);
-        this.changeEl.dataset.dir = up ? 'up' : 'down';
-        this.changeEl.style.color = ink;
+        // Only the TEXT changes on a bar-to-bar hover/update: reuse the cell nodes and
+        // rewrite their text, so a pointer stream does not rebuild the row every frame.
+        const cells = readoutCells(level, this.readout);
+        if (this.valueCells.length !== cells.length) {
+            this.valueCells = cells.map(() => {
+                const s = doc.createElement('span');
+                const label = doc.createTextNode('');
+                const b = doc.createElement('b');
+                s.append(label, b);
+                return { label, value: b, cell: s };
+            });
+            this.ohlcEl.replaceChildren(...this.valueCells.map((c) => c.cell));
+            this.valueInk = ''; // fresh <b> nodes need the ink written
+        }
+        const recolor = this.valueInk !== ink;
+        if (recolor) this.valueInk = ink;
+        for (let i = 0; i < cells.length; i += 1) {
+            const c = cells[i]!;
+            const cellDom = this.valueCells[i]!;
+            const label = c.label ? `${c.label} ` : '';
+            if (cellDom.label.nodeValue !== label) cellDom.label.nodeValue = label;
+            const text = fmtPrice(bar[c.key], dp);
+            if (cellDom.value.textContent !== text) cellDom.value.textContent = text;
+            if (recolor) cellDom.value.style.color = ink;
+        }
+        const changeText = level === 'minimal' ? fmtChangePct(bar.open, bar.close) : fmtChange(bar.open, bar.close);
+        if (this.changeEl.textContent !== changeText) this.changeEl.textContent = changeText;
+        const dir = up ? 'up' : 'down';
+        if (this.changeEl.dataset.dir !== dir) this.changeEl.dataset.dir = dir;
+        if (recolor) this.changeEl.style.color = ink;
     }
 }

@@ -17,6 +17,7 @@ import type {
     DataWindowGroup,
     DataWindowReadout,
     ChartLoadingContext,
+    ZoomCandlesInfo,
 } from '../../core/ports/IChartRenderer';
 import type { VelaTheme } from '../../core/options';
 import type { OHLCV } from '../../core/model/ohlcv';
@@ -54,6 +55,7 @@ import { Animator, EaseSetting, easeToward } from './core/Animator';
 import { InputController } from './core/InputController';
 import { KeyboardController } from './core/KeyboardController';
 import { SceneGraph, paneLogScale, paneScaleMode, paneInvert, type PaneNode, type HighlightArea, type SessionZones, type ScaleMode, type TimeLabelFormat } from './core/SceneGraph';
+import { zoomBucketMs, zoomCandleRange, buildZoomCandles, sliceZoomCandles, zoomCandleAt, zoomCandleLabel, latestZoomCandle, ZOOM_CANDLE_MIN_PITCH, ZOOM_CANDLE_TARGET_PITCH, ZOOM_CANDLE_HYSTERESIS, type ZoomCandle } from './core/zoom-candles';
 import { clampBarSpacing, defaultViewport, MIN_BAR_SPACING, MAX_BAR_SPACING, type ViewportState } from './core/ViewportState';
 import { Canvas2dBackend } from './backend/Canvas2dBackend';
 import type { IRenderBackend } from './backend/IRenderBackend';
@@ -344,6 +346,27 @@ export class NativeRenderer implements IChartRenderer {
 
     // ── data window (crosshair OHLC + per-series readout, pulled by host panels) ──
     private hoverLogical: number | null = null; // bar under the crosshair; null when off a bar
+
+    // ── zoomed-out candle aggregation (see core/zoom-candles.ts) ──
+    /** Cache for getZoomCandlesInfo: recomputed only when the bucket, bars, or latest bar change. */
+    private zoomInfoCache: { bucketMs: number; bars: OHLCV[]; last: OHLCV | undefined; info: ZoomCandlesInfo } | null = null;
+    /** Timeframe shown last frame (0 = base) — the held bucket for switch hysteresis. */
+    private zoomHeldBucketMs = 0;
+    /** Cache of the full aggregated series over ALL base bars; each paint only slices the
+     *  visible range, so panning at far zoom-out does not re-bucket the whole history. */
+    private zoomSeriesCache: {
+        bucketMs: number;
+        base: number;
+        bars: OHLCV[];
+        len: number;
+        lastTime: number;
+        lastOpen: number;
+        lastHigh: number;
+        lastLow: number;
+        lastClose: number;
+        lastVolume: number | undefined;
+        candles: ZoomCandle[];
+    } | null = null;
 
     // ── settings dialog (rich, serializable config — item 15) ──
     private settingsDialog: SettingsDialog | null = null;
@@ -1992,9 +2015,14 @@ export class NativeRenderer implements IChartRenderer {
         this.liveEaseTime = 0;
         const prevBars = this.bars;
         const prevHeadTime = prevBars[0]?.time;
+        this.zoomSeriesCache = null; // a new series invalidates the cached aggregated view
+        this.zoomInfoCache = null;
+        // A same-series history prepend/trim keeps the held zoom bucket (hysteresis); a new
+        // market (no preserveView) re-picks it from scratch.
+        if (opts?.preserveView !== true) this.zoomHeldBucketMs = 0;
         this.bars = normalizeBars(bars);
         this.scene.bars = this.bars;
-        this.coords.setBars(this.bars.map((b) => b.time));
+        this.coords.setBars(this.bars.map((b) => b.time), opts?.preserveView === true);
         // The bar array's head may have moved (a history-backfill prepend) — re-derive
         // every mounted model's anchor offset against the new indices.
         for (const model of this.scene.indicators.values()) this.refreshAnchorOffset(model);
@@ -2844,9 +2872,16 @@ export class NativeRenderer implements IChartRenderer {
             }
         }
         const bar = onBar ? this.bars[logical] : undefined;
-        const ohlc: CrosshairOHLC | null = bar
-            ? { time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume }
-            : null;
+        // Zoomed out: report the aggregated candle covering the pointed bar, so the readout
+        // and the candle under the crosshair are the same instrument.
+        const zoom = this.scene.priceCandles;
+        const zi = zoom && onBar ? zoomCandleAt(zoom.candles, logical) : -1;
+        const zc = zi >= 0 ? zoom!.candles[zi] : undefined;
+        const ohlc: CrosshairOHLC | null = zc
+            ? { time: zc.time, open: zc.open, high: zc.high, low: zc.low, close: zc.close, volume: zc.volume }
+            : bar
+              ? { time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume }
+              : null;
         this.hoverLogical = onBar ? logical : null;
         const event: CrosshairEvent = { time, price, paneKind: inData && pane ? pane.kind : null, values, ohlc };
         for (const cb of this.crosshairCbs) cb(event);
@@ -3377,6 +3412,111 @@ export class NativeRenderer implements IChartRenderer {
         this.inputsUI.setPlotValues(values);
     }
 
+    // ── zoomed-out candle aggregation (see core/zoom-candles.ts) ──
+    /** Displayed candle interval for the active price style (0 = base candles), with the
+     *  hysteresis band carried from the bucket shown last frame. */
+    private resolveZoomCandleInterval(commit = false): number {
+        const style = this.scene.priceStyle;
+        if (style === 'line' || style === 'area' || style === 'baseline' || this.scene.basePainting === 'none') {
+            if (commit) this.zoomHeldBucketMs = 0;
+            return 0;
+        }
+        const base = this.coords.barInterval;
+        if (!(base > 0)) {
+            if (commit) this.zoomHeldBucketMs = 0;
+            return 0;
+        }
+        const bucket = zoomBucketMs(
+            base,
+            this.coords.bodySpacing(),
+            ZOOM_CANDLE_MIN_PITCH,
+            ZOOM_CANDLE_TARGET_PITCH,
+            this.zoomHeldBucketMs,
+            ZOOM_CANDLE_HYSTERESIS,
+        );
+        if (commit) this.zoomHeldBucketMs = bucket > base ? bucket : 0;
+        return bucket > base ? bucket : 0;
+    }
+
+    /** Full aggregated series for this bucket, cached until the bars or latest bar change. */
+    private zoomCandlesFor(bucketMs: number, base: number): ZoomCandle[] {
+        const n = this.bars.length;
+        const last = this.bars[n - 1];
+        const cache = this.zoomSeriesCache;
+        if (
+            cache &&
+            cache.bucketMs === bucketMs &&
+            cache.base === base &&
+            cache.bars === this.bars &&
+            cache.len === n &&
+            cache.lastTime === last?.time &&
+            cache.lastOpen === last?.open &&
+            cache.lastHigh === last?.high &&
+            cache.lastLow === last?.low &&
+            cache.lastClose === last?.close &&
+            cache.lastVolume === last?.volume
+        ) {
+            return cache.candles;
+        }
+        const candles = buildZoomCandles(this.bars, 0, n - 1, bucketMs, base);
+        this.zoomSeriesCache = {
+            bucketMs,
+            base,
+            bars: this.bars,
+            len: n,
+            lastTime: last?.time ?? -1,
+            lastOpen: last?.open ?? 0,
+            lastHigh: last?.high ?? 0,
+            lastLow: last?.low ?? 0,
+            lastClose: last?.close ?? 0,
+            lastVolume: last?.volume,
+            candles,
+        };
+        return candles;
+    }
+
+    /** Build this frame's zoomed-out candle view over the visible range (null while base candles read). */
+    private updateZoomCandles(): void {
+        const base = this.coords.barInterval;
+        const bucketMs = this.resolveZoomCandleInterval(true);
+        if (!bucketMs || this.bars.length === 0) {
+            this.scene.priceCandles = null;
+            if (!bucketMs) this.zoomSeriesCache = null; // zoomed back in — free the aggregated series
+            return;
+        }
+        const vr = this.coords.visibleLogicalRange();
+        const i0 = Math.max(0, Math.floor(vr.from));
+        const i1 = Math.min(this.bars.length - 1, Math.ceil(vr.to));
+        if (i1 < i0) {
+            this.scene.priceCandles = null;
+            return;
+        }
+        const candles = sliceZoomCandles(this.zoomCandlesFor(bucketMs, base), i0, i1);
+        this.scene.priceCandles = candles.length > 0
+            ? { bucketMs, baseIntervalMs: base, factor: bucketMs / base, candles }
+            : null;
+    }
+
+    /** Status-line seam: the displayed candle interval and its latest candle (zoomed-out aggregation). */
+    getZoomCandlesInfo(): ZoomCandlesInfo {
+        const base = this.coords.barInterval;
+        // Commit the resolution: the status line can be refreshed from a viewport callback that
+        // runs just BEFORE this frame's paint, and it must show the bucket that frame draws.
+        const bucketMs = this.resolveZoomCandleInterval(true);
+        const last = this.bars[this.bars.length - 1];
+        if (!bucketMs || !last) return { bucketMs: base, label: null, lastBar: null };
+        const cache = this.zoomInfoCache;
+        if (cache && cache.bucketMs === bucketMs && cache.bars === this.bars && cache.last === last) return cache.info;
+        const zc = latestZoomCandle(this.bars, bucketMs, base);
+        const info: ZoomCandlesInfo = {
+            bucketMs,
+            label: zoomCandleLabel(bucketMs),
+            lastBar: zc ? { time: zc.time, open: zc.open, high: zc.high, low: zc.low, close: zc.close, volume: zc.volume } : null,
+        };
+        this.zoomInfoCache = { bucketMs, bars: this.bars, last, info };
+        return info;
+    }
+
     private renderFrame(level: InvalidateLevel): void {
         this.flushViewportNotify();
         // Cursor tier: only the crosshair moved → repaint just the overlay layer,
@@ -3474,6 +3614,7 @@ export class NativeRenderer implements IChartRenderer {
 
     /** Paint the below-data (L-1) + geometry (L0) + chrome (L1) layers from the current scene/coords. */
     private paintData(): void {
+        this.updateZoomCandles(); // zoomed-out candle aggregation feeds the geometry backends this frame
         // Layer-canvas stacking follows the indicators' z keys — recomputed lazily here so
         // every path that can move them (a z write, a restored config, a mount/remove, a
         // pane move) is covered without its own call site. No-op when unchanged.
@@ -3751,8 +3892,15 @@ export class NativeRenderer implements IChartRenderer {
         const i0 = Math.max(0, Math.floor(vr.from));
         const i1 = Math.min(n - 1, Math.ceil(vr.to));
         if (i1 < i0) return;
-        // Percent mode: the reference is the first visible bar's close (the common idiom).
-        this.scene.percentBaseline = this.bars[i0]?.close ?? 0;
+        // Resolve the displayed candle series before autoscaling: the price pane must scale
+        // to the WHOLE buckets it draws (a padded edge bucket can carry highs/lows outside the
+        // visible base bars), and zoomed-out frames then skip scanning thousands of base bars.
+        this.updateZoomCandles();
+        const zoomSeries = this.scene.priceCandles;
+        const zoomFirstOpen = zoomSeries?.candles[0]?.open;
+        // Percent mode: the reference is the first visible bar's close (the common idiom);
+        // zoomed out, the first displayed bucket's open is what the candles show.
+        this.scene.percentBaseline = zoomFirstOpen ?? this.bars[i0]?.close ?? 0;
         const panes = this.scene.orderedPanes();
         const pricePane = panes.find((p) => p.kind === 'price') ?? null;
         this.chrome.prepare(this.scene, this.coords, this.theme); // wire drawing resolvers for priceRange
@@ -3770,12 +3918,19 @@ export class NativeRenderer implements IChartRenderer {
             const models = this.scene.indicatorsForPane(pane.id);
             // A merged (own-scale) indicator does NOT contribute to the pane master scale.
             const masterModels = models.filter((m) => m.ownScale !== true);
+            // Price-pane autoscale fits the candles only (see README): when candles are
+            // visible, overlays, Pine drawings and trade markers do not stretch the price
+            // window. Study panes keep their own indicator/drawing autoscale; hidden candles
+            // keep the old indicator fallback so the price axis never collapses to a
+            // placeholder.
+            const pricePaneCandlesOnly = pane === pricePane && !this.scene.candlesHidden;
             // User drawings do not expand the scale (placing one in the empty margin
-            // must not yank the window to follow the cursor). Pine drawings still fold in.
-            let dr = this.chrome.paneDrawingsRange(masterModels, this.scene, pane === pricePane, vr);
+            // must not yank the window to follow the cursor). Pine drawings still fold into
+            // study panes (and the hidden-candle fallback).
+            let dr = pricePaneCandlesOnly ? null : this.chrome.paneDrawingsRange(masterModels, this.scene, pane === pricePane, vr);
             // force_overlay series render on the price pane whatever pane their indicator
-            // owns — fold their visible range in here (their own pane excludes them).
-            if (pane === pricePane) {
+            // owns — fold their visible range in here for the hidden-candle fallback.
+            if (pane === pricePane && !pricePaneCandlesOnly) {
                 const or = overlaySeriesRange(this.scene.indicators.values(), i0, i1, (id) => this.scene.offsetOf(id));
                 if (or) dr = dr ? { min: Math.min(dr.min, or.min), max: Math.max(dr.max, or.max) } : or;
             }
@@ -3785,14 +3940,21 @@ export class NativeRenderer implements IChartRenderer {
             // axis stays on the price range while hidden instead of the {0,1} placeholder.
             const includeCandles = pane.kind === 'price'
                 && (!this.scene.candlesHidden || this.priceLayersAnchoredToBars(masterModels) || !this.paneHasMeasurableContent(masterModels, dr));
+            // Zoomed-out price styles draw aggregated buckets instead of the base bars: fold
+            // the buckets' full high/low range into the autoscale (replacing the base-bar
+            // scan) so edge candles are never clipped while panning at far zoom-out.
+            const zoomRange = pane.kind === 'price' && zoomSeries ? zoomCandleRange(zoomSeries.candles) : null;
+            if (zoomRange) dr = dr ? { min: Math.min(dr.min, zoomRange.min), max: Math.max(dr.max, zoomRange.max) } : zoomRange;
+            const useZoomCandles = pane.kind === 'price' && zoomSeries != null && zoomRange != null;
+            const candlesOnly = pricePaneCandlesOnly && includeCandles;
             // Each pane logs (or not) on its OWN flag — the price pane from the scene setting,
             // study panes from their own — so a study going log never touches the price pane.
-            pane.scaleTarget = computePaneScale(masterModels, this.bars, includeCandles, i0, i1, dr, paneLogScale(this.scene, pane), (id) => this.scene.offsetOf(id), margins);
+            pane.scaleTarget = computePaneScale(candlesOnly ? [] : masterModels, this.bars, includeCandles && !useZoomCandles, i0, i1, dr, paneLogScale(this.scene, pane), (id) => this.scene.offsetOf(id), margins);
             // Percent baseline for THIS pane (the first visible value it measures change from):
             // the first visible bar close on the price pane, else the master series' first
             // visible value. 0 ⇒ no reference yet, so the axis falls back to absolute.
             pane.percentBaseline = pane.kind === 'price'
-                ? (this.bars[i0]?.close ?? 0)
+                ? (useZoomCandles ? zoomFirstOpen ?? 0 : (this.bars[i0]?.close ?? 0))
                 : this.firstVisibleValue(masterModels, i0);
             // The volume layer is a bespoke renderer layer with no model series, so on its own
             // pane the master scale would be the empty {0,1} placeholder (axis reads "0.50").
@@ -3801,19 +3963,19 @@ export class NativeRenderer implements IChartRenderer {
             // sole content (any real merged/master series takes over the scale as usual).
             pane.axisFormat = undefined;
             pane.axisBands = undefined;
-            if (this.volumeOwnsPane(pane, masterModels)) {
+            if (!candlesOnly && this.volumeOwnsPane(pane, masterModels)) {
                 const maxVol = this.maxVisibleVolume(i0, i1);
                 if (maxVol > 0) {
                     pane.scaleTarget = { min: 0, max: maxVol / VOLUME_PANE_FILL_FRAC };
                     pane.axisFormat = 'volume';
                 }
-            } else if (this.layerNativesOwnPane(pane, masterModels)) {
+            } else if (!candlesOnly && this.layerNativesOwnPane(pane, masterModels)) {
                 // An SDK-layer native moved to its own pane hits the same placeholder: its
                 // model carries no series, and its layer paints at BAR PRICES (that is what
                 // the price-pane overlay was showing). Scale the pane from the visible bars,
                 // the way the price pane does, so the layer lands where the axis says.
-                pane.scaleTarget = computePaneScale([], this.bars, true, i0, i1, dr, paneLogScale(this.scene, pane), (id) => this.scene.offsetOf(id), margins);
-                pane.percentBaseline = this.bars[i0]?.close ?? 0;
+                pane.scaleTarget = computePaneScale([], this.bars, !useZoomCandles, i0, i1, dr, paneLogScale(this.scene, pane), (id) => this.scene.offsetOf(id), margins);
+                pane.percentBaseline = useZoomCandles ? zoomFirstOpen ?? 0 : (this.bars[i0]?.close ?? 0);
                 // Content declaring a paneAxis override is not value-mapped: no price
                 // ticks, no horizontal gridlines, no crosshair chip — and band labels
                 // (a categorical axis) draw in the price ticks' place.
@@ -3826,7 +3988,7 @@ export class NativeRenderer implements IChartRenderer {
             // Strategy trade markers reserve their PIXEL headroom on the price pane, so a
             // marker stack under the lows (or above the highs) never clips at the pane edge.
             // Anchor-bar extremes are folded first — they matter when the candles are hidden.
-            if (pane === pricePane && this.scene.tradeMarkers.visible && pane.bounds.height > 0) {
+            if (!candlesOnly && pane === pricePane && this.scene.tradeMarkers.visible && pane.bounds.height > 0) {
                 const th = this.tradesScaleHints(vr);
                 if (th) {
                     const st = pane.scaleTarget;
@@ -4589,6 +4751,17 @@ function formatVolume(v: number): string {
 
 /** Sort ascending + dedupe by time (last write wins). */
 function normalizeBars(bars: OHLCV[]): OHLCV[] {
+    // Detached history chunks arrive already strictly ascending: one linear check avoids the
+    // O(n log n) sort (and its throwaway copy) on every mid-gesture prepend. Still return a
+    // copy — the renderer owns its bar array and mutates it in place on live ticks.
+    let ascending = bars.length > 1;
+    for (let i = 1; i < bars.length; i += 1) {
+        if (!(bars[i]!.time > bars[i - 1]!.time)) {
+            ascending = false;
+            break;
+        }
+    }
+    if (ascending) return bars.slice();
     const sorted = [...bars].sort((a, b) => a.time - b.time);
     const out: OHLCV[] = [];
     for (const bar of sorted) {

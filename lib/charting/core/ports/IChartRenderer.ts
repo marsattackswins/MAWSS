@@ -127,6 +127,20 @@ export interface CrosshairOHLC {
     volume?: number;
 }
 
+/**
+ * Zoomed-out candle aggregation state for status lines: while the chart is zoomed far
+ * enough out its candles are drawn at a coarser time bucket than the chart timeframe
+ * (a 1m chart showing 15m candles), and the readout should report that same candle.
+ */
+export interface ZoomCandlesInfo {
+    /** Interval of one displayed candle (ms) — the base interval while not aggregated. */
+    bucketMs: number;
+    /** Compact label of the aggregated interval ("5m", "15m", …); null while showing the base timeframe. */
+    label: string | null;
+    /** The most recent displayed candle (aggregated when zoomed out); null when unavailable. */
+    lastBar: OHLCV | null;
+}
+
 export interface CrosshairEvent {
     time: Millis | null;
     /** Value at the cursor on ITS pane's scale — a price on the price pane, an
@@ -439,6 +453,13 @@ export interface IChartRenderer {
      * it (`RendererControl.dataWindowReadout()` then returns null).
      */
     getDataWindowReadout?(): DataWindowReadout;
+
+    /**
+     * Zoomed-out candle aggregation seam: the displayed candle interval and its latest
+     * candle, so a status line can note the coarser candles and read their OHLCV. Optional —
+     * a renderer without it (or one showing base candles) omits it / returns label null.
+     */
+    getZoomCandlesInfo?(): ZoomCandlesInfo;
 
     getVisibleRange(): VisibleRange | null;
     setVisibleRange(range: VisibleRange): void;

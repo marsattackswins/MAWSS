@@ -7,7 +7,7 @@ import {
   type ThemeName,
   type VelaTheme,
 } from "@/lib/charting";
-import { resolveAppTokens } from "@/lib/theme-contrast";
+import { overlayWash, resolveAppTokens } from "@/lib/theme-contrast";
 import { MAWS_APP_THEME_KEY } from "@/lib/maws/brand";
 import type { ChartSettings, IndicatorInstance, IndicatorSettingsMap } from "@/types";
 import {
@@ -118,6 +118,8 @@ export function applyAppTheme(settings: AppSettings) {
   root.style.setProperty("--app-border", t.border);
   root.style.setProperty("--app-bar", s.barColor);
   root.style.setProperty("--app-hover", s.hoverColor);
+  // Selected tab / hovered row overlay, computed per theme so it stays visible.
+  root.style.setProperty("--app-overlay", overlayWash(t.text, s.panelColor));
   root.style.setProperty("--app-text", t.text);
   root.style.setProperty("--app-muted", t.muted);
   root.style.setProperty("--app-meta", t.meta);
@@ -157,6 +159,7 @@ export function applyAppTheme(settings: AppSettings) {
   root.style.setProperty("--maws-border", s.borderColor);
   root.style.setProperty("--maws-bar", s.barColor);
   root.style.setProperty("--maws-hover", s.hoverColor);
+  root.style.setProperty("--maws-overlay", root.style.getPropertyValue("--app-overlay"));
   root.style.setProperty("--maws-text", t.text);
   root.style.setProperty("--maws-muted", t.muted);
   root.style.setProperty("--maws-meta", t.meta);

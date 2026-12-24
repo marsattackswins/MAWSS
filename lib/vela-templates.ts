@@ -100,6 +100,9 @@ export type TemplateState = {
 };
 
 const STORAGE_KEY = "maws.vela-templates";
+const SERVER_TEMPLATES_URL = "/api/chart-templates";
+const SYNCED_KEY = "maws.vela-templates.synced";
+const PENDING_KEY = "maws.vela-templates.pending";
 const EMPTY_TEMPLATES: VelaChartTemplate[] = [];
 
 /** Storage was written by a newer build: load it, never rewrite or downgrade it. */
@@ -144,6 +147,9 @@ function resolveTemplateTarget(preferredPaneId?: string): { paneId: string; hand
 /** In-module cache so the UI re-renders when templates change (tiny pub-sub). */
 let templates = EMPTY_TEMPLATES;
 let templatesLoaded = false;
+let serverSyncStarted = false;
+let localRevision = 0;
+let serverWriteQueue: Promise<void> = Promise.resolve();
 const listeners = new Set<(t: VelaChartTemplate[]) => void>();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -356,6 +362,7 @@ function ensureLoaded(): void {
     backups = {};
     console.error("[maws] Could not load chart templates from browser storage.", error);
   }
+  startServerSync();
 }
 
 /** Drop in-memory-only fields before a template goes back to storage. */
@@ -376,6 +383,40 @@ function warnUser(message: string): void {
   }
 }
 
+function buildEnvelope(
+  next: VelaChartTemplate[],
+  nextBackups: Record<string, VelaChartTemplate> = backups,
+): string {
+  const storedBackups: Record<string, unknown> = {};
+  for (const id of Object.keys(nextBackups)) storedBackups[id] = serializeTemplate(nextBackups[id]);
+  return JSON.stringify({
+    templateVersion: TEMPLATE_VERSION,
+    templates: next.map(serializeTemplate),
+    backups: storedBackups,
+  });
+}
+
+function canSyncServer(): boolean {
+  return typeof window !== "undefined" && typeof window.fetch === "function";
+}
+
+function localFlag(key: string): boolean {
+  try {
+    return window.localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setLocalFlag(key: string, on: boolean): void {
+  try {
+    if (on) window.localStorage.setItem(key, "1");
+    else window.localStorage.removeItem(key);
+  } catch {
+    /* the server still holds the template document */
+  }
+}
+
 function persist(
   next: VelaChartTemplate[],
   nextBackups: Record<string, VelaChartTemplate> = backups,
@@ -388,22 +429,170 @@ function persist(
     return false;
   }
   try {
-    const storedBackups: Record<string, unknown> = {};
-    for (const id of Object.keys(nextBackups)) storedBackups[id] = serializeTemplate(nextBackups[id]);
-    window.localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        templateVersion: TEMPLATE_VERSION,
-        templates: next.map(serializeTemplate),
-        backups: storedBackups,
-      }),
-    );
+    const raw = buildEnvelope(next, nextBackups);
+    window.localStorage.setItem(STORAGE_KEY, raw);
+    localRevision += 1;
+    if (canSyncServer()) {
+      setLocalFlag(PENDING_KEY, true);
+      void queueServerWrite(raw);
+    }
     return true;
   } catch (error) {
     console.error("[maws] Could not save chart templates to browser storage.", error);
     warnUser("MAWS could not save your chart templates. Browser storage may be full or blocked.");
     return false;
   }
+}
+
+async function putServerEnvelope(raw: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const sessionRes = await window.fetch("/api/auth/session", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!sessionRes.ok) return false;
+      const session = (await sessionRes.json().catch(() => null)) as { csrf?: unknown } | null;
+      if (typeof session?.csrf !== "string" || !session.csrf) return false;
+      const res = await window.fetch(SERVER_TEMPLATES_URL, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: {
+          "content-type": "application/json",
+          "x-maws-csrf": session.csrf,
+        },
+        body: raw,
+      });
+      if (res.ok) return true;
+      if (res.status !== 403) return false;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/** Writes are serialized so an older save can never overwrite a newer one. */
+function queueServerWrite(raw: string): Promise<boolean> {
+  const task = async (): Promise<boolean> => {
+    const ok = await putServerEnvelope(raw);
+    if (ok) {
+      let isLatest = false;
+      try {
+        isLatest = window.localStorage.getItem(STORAGE_KEY) === raw;
+      } catch {
+        /* ignore */
+      }
+      if (isLatest) setLocalFlag(PENDING_KEY, false);
+    }
+    return ok;
+  };
+  const run = serverWriteQueue.then(task, task);
+  serverWriteQueue = run.then(() => undefined, () => undefined);
+  return run.catch((error) => {
+    console.warn("[maws] Could not sync chart templates with local server storage.", error);
+    return false;
+  });
+}
+
+async function fetchServerEnvelope(): Promise<{ initialized: boolean; envelope: unknown } | null> {
+  try {
+    const res = await window.fetch(SERVER_TEMPLATES_URL, {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as
+      | { initialized?: unknown; envelope?: unknown }
+      | null;
+    if (!data || typeof data !== "object") return null;
+    return { initialized: data.initialized === true, envelope: data.envelope };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Local-server sync. The server file is the shared source of truth across browsers;
+ * localStorage stays as the cache and offline fallback. A browser's existing local
+ * templates migrate into the server file once, so nothing saved in another browser
+ * is lost. `SYNCED_KEY` marks that one-time migration as done.
+ */
+async function syncFromServerOnce(): Promise<void> {
+  if (storageReadOnly) return;
+  const startRevision = localRevision;
+  const server = await fetchServerEnvelope();
+  if (!server) return;
+  if (localRevision !== startRevision) return;
+  try {
+    if (!server.initialized) {
+      if (templates.length > 0 || Object.keys(backups).length > 0) {
+        const ok = await queueServerWrite(buildEnvelope(templates, backups));
+        if (!ok || localRevision !== startRevision) return;
+      }
+      setLocalFlag(SYNCED_KEY, true);
+      return;
+    }
+    if (server.envelope == null) return;
+    if (localFlag(PENDING_KEY)) {
+      const ok = await queueServerWrite(buildEnvelope(templates, backups));
+      if (ok && localRevision === startRevision) setLocalFlag(SYNCED_KEY, true);
+      return;
+    }
+    const raw = JSON.stringify(server.envelope);
+    const serverParsed = parseTemplates(raw);
+    if (storageReadOnly) {
+      templates = serverParsed.templates;
+      backups = serverParsed.backups;
+      emit();
+      return;
+    }
+    if (!localFlag(SYNCED_KEY) && (templates.length > 0 || Object.keys(backups).length > 0)) {
+      const mergedTemplates = [...serverParsed.templates];
+      const ids = new Set(mergedTemplates.map((t) => t.id));
+      for (const local of templates) {
+        if (!ids.has(local.id)) {
+          ids.add(local.id);
+          mergedTemplates.push(local);
+        }
+      }
+      const mergedBackups = { ...serverParsed.backups };
+      for (const id of Object.keys(backups)) {
+        if (mergedBackups[id] == null) mergedBackups[id] = backups[id];
+      }
+      const mergedRaw = buildEnvelope(mergedTemplates, mergedBackups);
+      const ok = await queueServerWrite(mergedRaw);
+      if (!ok || localRevision !== startRevision) return;
+      templates = mergedTemplates;
+      backups = mergedBackups;
+      try {
+        window.localStorage.setItem(STORAGE_KEY, mergedRaw);
+      } catch {
+        /* browser cache is best effort; server has the document */
+      }
+      setLocalFlag(SYNCED_KEY, true);
+      emit();
+      return;
+    }
+    templates = serverParsed.templates;
+    backups = serverParsed.backups;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, raw);
+    } catch {
+      /* browser cache is best effort; server has the document */
+    }
+    setLocalFlag(SYNCED_KEY, true);
+    emit();
+  } catch (error) {
+    console.warn("[maws] Could not sync chart templates with local server storage.", error);
+  }
+}
+
+function startServerSync(): void {
+  if (serverSyncStarted) return;
+  serverSyncStarted = true;
+  if (!canSyncServer()) return;
+  void syncFromServerOnce();
 }
 
 function emit(): void {

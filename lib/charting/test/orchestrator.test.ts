@@ -3025,3 +3025,143 @@ describe('handle.updateCode — the same indicator runs new code', () => {
         expect(engine.runCount[ind.id]).toBe(runsBefore + 1); // the superseded edit never executed
     });
 });
+
+describe('on-demand history while zoomed out', () => {
+    async function deepChart(total = 30_000, bars = 1000, feed = new DeepHistoryFeed(total)) {
+        const renderer = new FakeRenderer();
+        const chart = new Vela(
+            {} as unknown as HTMLElement,
+            { bars, live: false, volume: false },
+            { renderer, engines: [], dataFeed: feed },
+        );
+        await chart.ready();
+        await chart.historyComplete();
+        await flush();
+        return { chart, renderer, feed };
+    }
+
+    function showLast(renderer: FakeRenderer, count: number): void {
+        const bars = renderer.bars;
+        const n = bars.length;
+        const from = Math.max(0, n - count);
+        renderer.fireViewport({ from: bars[from]!.time, to: bars[n - 1]!.time });
+    }
+
+    it('does not fetch while zoomed in, then prepends one older chunk when zoomed out', async () => {
+        const { chart, renderer, feed } = await deepChart(30_000, 1000);
+        const oldest0 = renderer.bars[0]!.time;
+        expect(feed.rangeCalls).toHaveLength(0);
+
+        showLast(renderer, 500); // 50% visible — below the 75% trigger
+        await flush();
+        expect(feed.rangeCalls).toHaveLength(0);
+        expect(renderer.bars).toHaveLength(1000);
+
+        showLast(renderer, 800); // 80% visible
+        await flush();
+        expect(feed.rangeCalls).toEqual([{ to: oldest0, limit: 2001 }]);
+        expect(renderer.bars).toHaveLength(3000);
+        expect(renderer.setBarsCalls).toEqual([
+            { n: 1000, preserveView: false },
+            { n: 3000, preserveView: true },
+        ]);
+        for (let i = 1; i < renderer.bars.length; i += 1) {
+            expect(renderer.bars[i]!.time).toBeGreaterThan(renderer.bars[i - 1]!.time);
+        }
+        expect(chart.market.bars).toBe(1000); // configured depth untouched
+        chart.destroy();
+    });
+
+    it('stops at the 10,000-bar ceiling', async () => {
+        const { chart, renderer, feed } = await deepChart(30_000, 1000);
+        for (let i = 0; i < 8; i += 1) {
+            const bars = renderer.bars;
+            renderer.fireViewport({ from: bars[0]!.time, to: bars[bars.length - 1]!.time });
+            await flush();
+        }
+        expect(renderer.bars).toHaveLength(10_000);
+        expect(feed.rangeCalls).toHaveLength(5);
+        expect(renderer.setBarsCalls.map((c) => c.n)).toEqual([1000, 3000, 5000, 7000, 9000, 10_000]);
+
+        const bars = renderer.bars;
+        renderer.fireViewport({ from: bars[0]!.time, to: bars[bars.length - 1]!.time });
+        await flush();
+        expect(feed.rangeCalls).toHaveLength(5); // ceiling reached — no further request
+        chart.destroy();
+    });
+
+    it('marks the source exhausted at genesis and stops asking', async () => {
+        const { chart, renderer, feed } = await deepChart(1200, 1000);
+        renderer.fireViewport({ from: renderer.bars[0]!.time, to: renderer.bars[999]!.time });
+        await flush();
+        expect(renderer.bars).toHaveLength(1200);
+
+        renderer.fireViewport({ from: renderer.bars[0]!.time, to: renderer.bars[1199]!.time });
+        await flush();
+        expect(feed.rangeCalls).toHaveLength(2);
+
+        renderer.fireViewport({ from: renderer.bars[0]!.time, to: renderer.bars[1199]!.time });
+        await flush();
+        expect(feed.rangeCalls).toHaveLength(2);
+        expect(renderer.bars).toHaveLength(1200);
+        chart.destroy();
+    });
+
+    it('recomputes a native indicator once on an on-demand extend and once on a trim', async () => {
+        let instance: TestNativeIndicator | null = null;
+        registerNativeIndicator({
+            type: 'history-native', title: 'History Native', paneHint: 'price', overlay: true,
+            reactsToViewport: false,
+            inputsSchema: () => [], defaultInputs: () => ({}),
+            create: () => (instance = new TestNativeIndicator()),
+        });
+        try {
+            const { chart, renderer } = await deepChart(30_000, 1000);
+            chart.addNativeIndicator('history-native');
+            await flush();
+            expect(instance!.calls.onBars).toBe(0);
+
+            showLast(renderer, 800);
+            await flush();
+            expect(renderer.bars).toHaveLength(3000);
+            expect(instance!.calls.onBars).toBe(1); // once per prepended chunk, not backfill + complete
+
+            showLast(renderer, 200);
+            await new Promise((r) => setTimeout(r, 450));
+            await flush();
+            expect(renderer.bars).toHaveLength(1000);
+            expect(instance!.calls.onBars).toBe(2); // trim recomputed the index-aligned native
+            chart.destroy();
+        } finally {
+            unregisterNativeIndicator('history-native');
+        }
+    });
+
+    it('trims oldest on-demand bars after zooming back in and can extend again', async () => {
+        const { chart, renderer, feed } = await deepChart(30_000, 1000);
+        showLast(renderer, 800);
+        await flush();
+        showLast(renderer, 2400); // 80% of 3,000
+        await flush();
+        expect(renderer.bars).toHaveLength(5000);
+        const newestTime = renderer.bars[renderer.bars.length - 1]!.time;
+
+        showLast(renderer, 2000); // staying in a wide view does not trim the freshly added chunk
+        await new Promise((r) => setTimeout(r, 450));
+        await flush();
+        expect(renderer.bars).toHaveLength(5000);
+
+        showLast(renderer, 200); // zoom in: only the newest 200 bars visible
+        await new Promise((r) => setTimeout(r, 450));
+        await flush();
+        expect(renderer.bars).toHaveLength(1000);
+        expect(renderer.bars[renderer.bars.length - 1]!.time).toBe(newestTime);
+        expect(renderer.setBarsCalls[renderer.setBarsCalls.length - 1]).toEqual({ n: 1000, preserveView: true });
+        expect(feed.rangeCalls).toHaveLength(2);
+
+        showLast(renderer, 800); // zooming out again loads a fresh chunk
+        await flush();
+        expect(renderer.bars).toHaveLength(3000);
+        chart.destroy();
+    });
+});
