@@ -111,7 +111,8 @@ function PositionPill({
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
-  dragRef.current = drag;
+  /** Grab geometry: where the pointer went down, where the exit line sat, and the leg. */
+  const dragOriginRef = useRef<{ pointerY: number; lineY: number; leg: Leg } | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const long = position.side === "long";
   const last = mawsFeed.getQuote(position.symbol).last;
@@ -151,6 +152,7 @@ function PositionPill({
   /** Commit one exit leg at a price through the guarded path. */
   const commitExit = useCallback(
     async (leg: Leg, price: number) => {
+      // A bracket leg may never cross its entry: TP stays in profit, SL in loss.
       if (!validExitPrice(position.side, position.entry, leg, price)) {
         notify(
           leg === "tp"
@@ -159,109 +161,94 @@ function PositionPill({
         );
         return;
       }
-      
-      // For new exits (when tp/sl is null), always allow setting them
-      const currentTpOrSl = leg === "tp" ? position.tp : position.sl;
-      if (currentTpOrSl === null) {
-        // Allow any price for initial placement
-      } else if (leg === "tp") {
-        // Existing TP validation
-        if ((long && price <= position.entry) || (!long && price >= position.entry)) {
-          notify("Take profit must be on the profit side of the entry");
-          return;
-        }
-      } else {
-        // Existing SL validation
-        if ((long && price >= position.entry) || (!long && price <= position.entry)) {
-          notify("Stop loss must be on the loss side of the entry");
-          return;
-        }
-      }
-      
-      if (live) {
-        const result = await dispatchProtect(
-          position.symbol,
-          leg === "tp" ? price : position.tp,
-          leg === "sl" ? price : position.sl,
-        );
-        if (!result.ok) notify(result.error ?? "Protective order rejected");
-      }
+      if (!live) return;
+      // Send only the dragged leg: re-sending the untouched leg would cancel
+      // and re-place that order too, and can fail against the current mark.
+      const result = await dispatchProtect(
+        position.symbol,
+        leg === "tp" ? price : undefined,
+        leg === "sl" ? price : undefined,
+      );
+      if (!result.ok) notify(result.error ?? "Protective order rejected");
     },
-    [live, position.entry, position.id, position.side, position.sl, position.symbol, position.tp, long],
+    [live, position.entry, position.side, position.symbol],
   );
 
   /**
    * Hold a TP/SL handle: a guide line follows the pointer, and the release
    * resolves the price under it and creates/moves the exit there.
-   * 
-   * CRITICAL: Drag MUST start from the exact pixel location of the current
-   * TP/SL price, NOT from mouse coordinates. This ensures visual continuity
-   * with the horizontal guide line.
+   *
+   * The chip is pinned to the entry line, so the drag is RELATIVE to the grab:
+   * the guide starts on the leg's current price (or the last price when unset)
+   * and moves by the same delta as the pointer, instead of snapping to it.
    */
   const beginExitDrag = (leg: Leg) => (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    
+
     const handle = getChart(pane.id);
     if (!handle) return;
-    
-    // Get the actual price we're dragging (current value or null if not set)
+
     const currentPrice = leg === "tp" ? position.tp : position.sl;
-    
-    // Use the existing price as-is if already set
-    // If not set yet, use last price as starting point
     const targetPrice = currentPrice ?? mawsFeed.getQuote(position.symbol).last;
-    
-    // Convert target price directly to pixel Y - THIS IS THE KEY FIX
-    // We want to start drag from EXACTLY where the price IS rendered
-    const startYPixel = handle.renderer.priceToPixelY(targetPrice);
-    
-    if (startYPixel === null) {
+    const lineY = handle.renderer.priceToPixelY(targetPrice);
+    if (lineY === null) {
       notify("Unable to calculate drag position");
       return;
     }
-    
-    // Initialize drag state with the CORRECT starting position
-    // The guide line will appear exactly at this price level
-    setDrag({
-      leg,
-      y: startYPixel,
-      price: targetPrice,
-    });
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* pointer capture is best-effort */
+    }
+    const next: Drag = { leg, y: lineY, price: targetPrice };
+    dragOriginRef.current = { pointerY: e.clientY, lineY, leg };
+    dragRef.current = next;
+    setDrag(next);
   };
 
+  const dragging = drag !== null;
+
   useEffect(() => {
-    if (!drag) return;
-    
+    if (!dragging) return;
+
     const move = (ev: PointerEvent) => {
       const handle = getChart(pane.id);
-      if (!handle) return;
-      
-      // Get mouse position relative to chart
+      const origin = dragOriginRef.current;
+      if (!handle || !origin) return;
+
+      // Follow the pointer as a delta from the grab so the guide never jumps.
       const rect = handle.el.getBoundingClientRect();
-      const mouseY = ev.clientY - rect.y;
-      
-      // Clamp to chart boundaries
-      const clampedY = Math.max(0, Math.min(rect.height, mouseY));
-      
-      // Convert directly to price - this is what determines where guide line goes
+      const delta = ev.clientY - origin.pointerY;
+      const clampedY = Math.max(0, Math.min(rect.height, origin.lineY + delta));
       const price = handle.renderer.pixelYToPrice(clampedY);
-      
-      setDrag((d) => d ? { leg: d.leg, y: clampedY, price: price ?? d.price } : d);
+      const prev = dragRef.current;
+      const next: Drag = { leg: origin.leg, y: clampedY, price: price ?? prev?.price ?? 0 };
+      // Keep the ref in step with the pointer so a release in the same frame
+      // commits the final price, not the last rendered one.
+      dragRef.current = next;
+      setDrag(next);
     };
-    
+
     const up = () => {
       const d = dragRef.current;
+      dragOriginRef.current = null;
+      dragRef.current = null;
       setDrag(null);
       if (d) void commitExit(d.leg, d.price);
     };
-    
-    const cancel = () => setDrag(null);
-    const esc = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") setDrag(null);
+
+    const cancel = () => {
+      dragOriginRef.current = null;
+      dragRef.current = null;
+      setDrag(null);
     };
-    
+    const esc = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") cancel();
+    };
+
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
@@ -272,7 +259,7 @@ function PositionPill({
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", esc);
     };
-  }, [drag, pane.id, commitExit]);
+  }, [dragging, pane.id, commitExit]);
 
   if (y == null) return null;
 
@@ -293,17 +280,19 @@ function PositionPill({
       className="pointer-events-none absolute inset-x-0 z-30 h-0"
       style={{ top: y }}
     >
-      {/* Drag guide: the price line the exit will be created at on release. */}
+      {/* Drag guide: the price line the exit will be created at on release.
+          `drag.y` is an absolute canvas Y, but this wrapper is already offset to
+          the entry line (`top: y`), so subtract `y` to land on the canvas Y. */}
       {drag && (
         <>
           <div
             className="pointer-events-none absolute inset-x-0 border-t border-dashed"
-            style={{ top: drag.y, borderColor: exitColor(drag.leg) }}
+            style={{ top: drag.y - y, borderColor: exitColor(drag.leg) }}
           />
           <span
             className="pointer-events-none absolute rounded-[4px] px-1 py-1 text-[11px] font-semibold tabular-nums text-black"
             style={{
-              top: drag.y,
+              top: drag.y - y,
               background: exitHex(drag.leg),
               [side]: 8,
               transform: "translateY(-50%)",

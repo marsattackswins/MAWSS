@@ -2,7 +2,7 @@ import "server-only";
 
 import crypto from "node:crypto";
 
-import { abs, add, eq, gt, isNegative, isZero, lt, parseDec, roundDownToStep, toStr } from "./decimal";
+import { abs, add, div, eq, gt, isNegative, isZero, lt, parseDec, roundDownToStep, toStr } from "./decimal";
 import { applySymbolLeverage } from "./state";
 import { audit } from "../audit/log";
 import { requireSubmissionAllowed, SubmissionBlockedError } from "../gates/execution";
@@ -19,6 +19,7 @@ import {
   classifyBinanceError,
   ERR_INVALID_API_KEY,
   ERR_ALGO_ORDER_REQUIRED,
+  ERR_PROTECTION_REQUIRES_POSITION,
   ERR_REDUCE_ONLY_REJECT,
   ERR_UNKNOWN_CANCEL,
   ERR_UNKNOWN_ORDER,
@@ -130,6 +131,8 @@ type ProtectionReplaceResult = OrderResult & {
   rollbackRestored?: boolean;
   rollbackInvalid?: boolean;
   rollbackError?: string;
+  /** The exchange reported no open position (-4509): protection is moot. */
+  positionClosed?: boolean;
 };
 
 /** Documented production outcome of a -2022 close rejection (nothing is sent). */
@@ -1715,6 +1718,17 @@ export class OrderService {
       }
     }
 
+    // Align TP/SL triggers to the exchange tick grid BEFORE the direction check,
+    // the pending-intent record and the open-orders confirmation. Closing the
+    // loop here matters: the confirmation compares the exchange's stopPrice with
+    // the recorded intent, so an unaligned intent would never match.
+    const constraints = this.deps.getConstraints(input.symbol);
+    input = {
+      ...input,
+      tpPrice: input.tpPrice ? alignPriceToTick(input.tpPrice, constraints) : input.tpPrice,
+      slPrice: input.slPrice ? alignPriceToTick(input.slPrice, constraints) : input.slPrice,
+    };
+
     let reference: ReferencePrice;
     try {
       reference = await this.getFreshProtectionMark(input.symbol);
@@ -1795,10 +1809,26 @@ export class OrderService {
 
     try {
       if (input.tpPrice) {
-        out.tp = await this.replaceProtectionOrder(input.symbol, closeSide, "TAKE_PROFIT_MARKET", input.tpPrice, previousTp ?? undefined);
+        out.tp = await this.replaceProtectionOrder(input.symbol, closeSide, "TAKE_PROFIT_MARKET", input.tpPrice, previousTp ?? undefined, openOrders);
       }
       if (input.slPrice) {
-        out.sl = await this.replaceProtectionOrder(input.symbol, closeSide, "STOP_MARKET", input.slPrice, previousSl ?? undefined);
+        out.sl = await this.replaceProtectionOrder(input.symbol, closeSide, "STOP_MARKET", input.slPrice, previousSl ?? undefined, openOrders);
+      }
+
+      if (
+        (out.tp as ProtectionReplaceResult | undefined)?.positionClosed ||
+        (out.sl as ProtectionReplaceResult | undefined)?.positionClosed
+      ) {
+        // The position closed on the exchange while this drag was in flight
+        // (TP/SL/liquidation fired). There is nothing left to protect: drop the
+        // intent and report the stale local view without the UNPROTECTED alert.
+        deleteProtectionIntent(input.symbol, this.persistenceProfile);
+        this.deps.emit("account-update", { at: Date.now(), protection: input.symbol, status: null });
+        const result = failed(`No open position for ${input.symbol}`);
+        return {
+          ...(input.tpPrice ? { tp: result } : {}),
+          ...(input.slPrice ? { sl: result } : {}),
+        };
       }
 
       let finalOrders: BinanceOrder[];
@@ -1995,6 +2025,8 @@ export class OrderService {
     type: "TAKE_PROFIT_MARKET" | "STOP_MARKET",
     price: string,
     previousPrice?: string,
+    /** Open orders already fetched by the caller; avoids a duplicate round-trip. */
+    preloaded?: BinanceOrder[],
   ): Promise<ProtectionReplaceResult> {
     const failed = (error: string, extra: Partial<ProtectionReplaceResult> = {}): ProtectionReplaceResult => ({
       ok: false,
@@ -2002,7 +2034,7 @@ export class OrderService {
       error,
       ...extra,
     });
-    const current = await this.getOpenOrdersIncludingAlgos(symbol);
+    const current = preloaded ?? await this.getOpenOrdersIncludingAlgos(symbol);
     const alreadyPresent = this.findProtectiveOrder(current, type, side, price);
     if (alreadyPresent) return this.protectiveOrderResult(alreadyPresent);
 
@@ -2061,6 +2093,13 @@ export class OrderService {
 
     const first = await submit(price);
     if (first.ok) return first;
+    if (first.errorCode === ERR_PROTECTION_REQUIRES_POSITION) {
+      // The exchange no longer sees a position for this leg: the local view is
+      // stale (the position closed while the drag was in flight). Do not retry
+      // or roll a previous trigger back — protection against a flat symbol is
+      // moot, and -4509 carries no uncertainty.
+      return { ...first, positionClosed: true };
+    }
     if (first.failureKind !== "transient_or_uncertain") {
       const rollback = await restorePrevious();
       return {
@@ -2216,6 +2255,27 @@ function alignQtyToStep(input: SubmitOrderInput, constraints: SymbolConstraints 
     // Malformed qty or zero step: leave untouched; validation reports it.
   }
 }
+
+/**
+ * Rounds a price onto the exchange PRICE_FILTER tick grid (nearest tick).
+ * Chart drags produce raw pixel-derived floats (e.g. 49922.66422172592) that
+ * Binance rejects as "not a multiple of tickSize"; the same rounding applies to
+ * dragged TP/SL triggers and limit/stop order prices. Malformed or non-positive
+ * input is left untouched for validation to report.
+ */
+function alignPriceToTick(raw: string, constraints: SymbolConstraints | null): string {
+  if (!constraints) return raw;
+  try {
+    if (isZero(constraints.tickSize)) return raw;
+    const value = parseDec(raw);
+    if (isNegative(value) || isZero(value)) return raw;
+    const halfTick = div(constraints.tickSize, parseDec("2"));
+    return toStr(roundDownToStep(add(value, halfTick), constraints.tickSize));
+  } catch {
+    return raw;
+  }
+}
+
 
 /** Binance -4028: requested leverage outside the symbol's bracket. */
 const ERR_INVALID_LEVERAGE = -4028;

@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 
 import { buildQueryString, hmacSha256Hex, signedQuery } from "@/lib/server/binance/sign";
-import { clockIsHealthy, clockNeedsSync, clockState, getTimestamp, resetClockForTests, syncClock } from "@/lib/server/binance/clock";
+import { CLOCK_PAST_BIAS_MS, clockIsHealthy, clockNeedsSync, clockState, getTimestamp, resetClockForTests, syncClock } from "@/lib/server/binance/clock";
 import { BinanceRestClient, BinanceApiError, ERR_TIMESTAMP } from "@/lib/server/binance/rest";
 import { RateLimiter } from "@/lib/server/binance/ratelimit";
 import { getDb } from "@/lib/server/db/connection";
@@ -38,16 +38,43 @@ describe("clock sync and recvWindow", () => {
     freshEnv(makeCfg());
   });
 
-  test("median offset of N samples is applied to timestamps", async () => {
+  test("lowest-RTT sample offset is applied to timestamps (biased into the past)", async () => {
     const now = Date.now();
     const skew = 400; // exchange is 400ms ahead
     await syncClock(async () => now + skew, 3);
     const st = clockState();
     expect(st).not.toBeNull();
+    // The stored offset is the true measured skew; the past-bias is NOT baked in.
     expect(Math.abs((st?.offsetMs ?? 0) - skew)).toBeLessThanOrEqual(25); // timing noise tolerance
     expect(clockIsHealthy()).toBe(true);
     expect(clockNeedsSync()).toBe(false);
-    expect(Math.abs(getTimestamp() - (now + skew))).toBeLessThanOrEqual(50);
+    // The signed timestamp carries the skew minus the past-bias safety margin.
+    expect(Math.abs(getTimestamp() - (now + skew - CLOCK_PAST_BIAS_MS))).toBeLessThanOrEqual(50);
+  });
+
+  test("a large-but-correct skew stays healthy (no MAX_OFFSET gate)", async () => {
+    // A misconfigured host clock ~1.5s ahead: the measured offset is applied to
+    // every timestamp, so it must not be reported unhealthy (which previously
+    // triggered an endless resync / -1021 loop).
+    await syncClock(async () => Date.now() + 1500, 3);
+    expect(Math.abs(clockState()!.offsetMs - 1500)).toBeLessThanOrEqual(25);
+    expect(clockIsHealthy()).toBe(true);
+    expect(clockNeedsSync()).toBe(false);
+  });
+
+  test("the lowest-RTT sample wins over slower, noisier samples", async () => {
+    const skew = 500;
+    // A sample's inherent error is ±RTT/2, so the slowest sample is the least
+    // accurate. A median would land ~30ms off (the middle sample's error); the
+    // min-RTT selection keeps the fastest sample's clean estimate.
+    const delays = [120, 60, 0];
+    let call = 0;
+    await syncClock(async () => {
+      const delay = delays[call++];
+      await new Promise((r) => setTimeout(r, delay));
+      return Date.now() + skew;
+    }, 3);
+    expect(Math.abs(clockState()!.offsetMs - skew)).toBeLessThanOrEqual(15);
   });
 
   test("clock state persists to the database", async () => {

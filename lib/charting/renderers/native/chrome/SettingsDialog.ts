@@ -100,7 +100,7 @@ function styleLabel(id: string): string {
 }
 
 const SD_STYLE_ID = 'vela-settings-controls';
-const SD_STYLE_REV = '31';
+const SD_STYLE_REV = '37';
 
 /**
  * The dialog's surface palette. It follows the STABLE chrome surface (the tokens written on
@@ -124,6 +124,38 @@ function ensureControlStyles(): void {
    right edge in categories such as Scales and lines). */
 .vela-sd-pane{scrollbar-width:none;}
 .vela-sd-pane::-webkit-scrollbar{display:none;}
+/* Local: one uniform vertical rhythm when the card is compact — the gap between rows,
+   between a group title and its first row, and between blocks all read the same, so no
+   entry looks spaced differently from its neighbours. Added by fitToTallest so the
+   tallest tab fits the chart host with no scroll. The pane padding is inline, hence
+   !important; the section title loses its own top margin / bottom padding so the grid's
+   row-gap alone spaces it (a section used to sit 26 px below the previous row while rows
+   sat 14 px apart — that was the uneven spacing). The FIELD SEPARATOR is inert here: it
+   was an invisible spacer row, so the two rows straddling it sat ~30 px apart while every
+   other pair sat 10 px apart — the exact "one entry spaced differently" the compact
+   rhythm exists to remove. Each group already carries its own bordered block, so the
+   whitespace it added was redundant; dropping it from the grid leaves the single row-gap. */
+.vela-sd-compact .vela-sd-pane{padding:10px 20px 12px !important;}
+.vela-sd-compact .vela-sd-page{gap:10px;}
+.vela-sd-compact .vela-settings-block{padding:8px 14px;}
+.vela-sd-compact .vela-field-grid[data-variant='settings']{row-gap:10px;}
+.vela-sd-compact .vela-field-grid[data-variant='settings'] .vela-field-section{margin-top:0;padding-bottom:0;}
+.vela-sd-compact .vela-field-grid[data-variant='settings'] .vela-field-bool{min-height:22px;}
+.vela-sd-compact .vela-field-sep{display:none;}
+.vela-sd-dense .vela-sd-pane{padding:6px 20px 8px !important;}
+.vela-sd-dense .vela-sd-page{gap:6px;}
+.vela-sd-dense .vela-settings-block{padding:6px 12px;}
+.vela-sd-dense .vela-field-grid[data-variant='settings']{row-gap:6px;}
+.vela-sd-dense .vela-field-grid[data-variant='settings'] .vela-field-section{margin-top:0;padding-bottom:0;}
+.vela-sd-dense .vela-field-grid[data-variant='settings'] .vela-field-bool{min-height:20px;}
+.vela-sd-dense .vela-select-trigger,.vela-sd-dense .vela-num input{height:28px;font-size:13px;}
+.vela-sd-dense .vela-color-field{width:22px;height:22px;}
+.vela-sd-dense .vela-field-label{font-size:12px;}
+.vela-sd-dense .vela-field-sep{display:none;}
+.vela-sd-dense .vela-settings-block{padding:4px 12px;}
+/* Local: pane rows keep their natural spacing (never stretched to fill the card);
+   the card is sized to the tallest tab instead — see fitToTallest. */
+.vela-sd-paneslot{flex:1 1 auto;min-height:0;}
 ${overlayScrollbarCss('.vela-sd-rail', 6)}
 /* Tab rail / footer button / header close: base styles live HERE, not inline on the
    elements — inline declarations always beat stylesheet :hover rules, which is exactly
@@ -529,39 +561,33 @@ export class SettingsDialog {
                 ui.panel.style.width = `${needed}px`;
             }
         };
-        // Size the height to the tallest pane (every tab measured), then lock it so
-        // switching tabs or searching never shows a scrollbar or resizes the card.
+        // Size the card to the TALLEST tab's natural content height — every pane is
+        // measured by showing it alone with the card at `height:auto` — then lock it so
+        // no tab's rows are stretched to fill and switching tabs or searching never
+        // resizes the card. Only the pane scrolls, capped at the viewport. Measured via
+        // offsetHeight (not getBoundingClientRect) so the open animation's transform
+        // scale cannot skew the number.
         const fitToTallest = (): void => {
             if (this.ui !== ui) return;
-            const paneHost = ui.panel.querySelector<HTMLElement>('.vela-sd-pane');
-            const header = ui.panel.querySelector<HTMLElement>('.vela-dialog-header');
-            const rail = ui.panel.querySelector<HTMLElement>('.vela-sd-rail');
-            if (!paneHost || !header || !rail) return;
-            const cs = getComputedStyle(paneHost);
-            const padTop = parseFloat(cs.paddingTop) || 0;
-            const padBottom = parseFloat(cs.paddingBottom) || 0;
-            const prevDisplays = panes.map((p) => p.style.display);
-            const prevVisibility = paneHost.style.visibility;
-            paneHost.style.visibility = 'hidden';
-            let tallest = 0;
-            for (const p of panes) {
-                p.style.display = 'block';
-                tallest = Math.max(tallest, p.scrollHeight);
+            ui.panel.classList.add('vela-sd-compact');
+            ui.panel.classList.remove('vela-sd-dense');
+            const viewportMax = Math.max(240, Math.floor(window.innerHeight - 24));
+            let target = Math.min(620, viewportMax);
+            if (!mobile) {
+                const slots = [...ui.body.querySelectorAll<HTMLElement>('.vela-sd-paneslot')];
+                const prevDisplays = slots.map((s) => s.style.display);
+                ui.panel.style.height = 'auto';
+                let tallest = 0;
+                for (const slot of slots) {
+                    for (const s of slots) s.style.display = s === slot ? 'block' : 'none';
+                    tallest = Math.max(tallest, ui.panel.offsetHeight);
+                }
+                slots.forEach((s, i) => { s.style.display = prevDisplays[i]!; });
+                if (tallest > 0) target = Math.min(Math.max(320, tallest), viewportMax);
             }
-            panes.forEach((p, i) => { p.style.display = prevDisplays[i] ?? ''; });
-            paneHost.style.visibility = prevVisibility;
-            const total = Math.ceil(
-                header.getBoundingClientRect().height +
-                rail.getBoundingClientRect().height +
-                padTop + tallest + padBottom + 2,
-            );
-            const viewportMax = Math.floor(window.innerHeight * 0.9);
-            const height = Math.min(total, viewportMax);
-            ui.panel.style.height = `${height}px`;
+            ui.panel.style.height = `${target}px`;
             ui.panel.style.maxHeight = `${viewportMax}px`;
         };
-        // Wait for the dialog to be laid out: the first frame after show() can still
-        // measure every pill as 0px while the machine is opening.
         requestAnimationFrame(() => requestAnimationFrame(() => {
             if (!mobile) fitToRail();
             fitToTallest();
@@ -570,7 +596,9 @@ export class SettingsDialog {
         // they are ready so the category strip never clips or overhangs.
         if (!mobile && typeof document !== 'undefined' && document.fonts?.ready) {
             void document.fonts.ready.then(() => {
-                if (this.ui === ui) fitToRail();
+                if (this.ui !== ui) return;
+                fitToRail();
+                fitToTallest();
             });
         }
         this.layoutPanes(panes);
@@ -964,7 +992,7 @@ export class SettingsDialog {
         paneHost.className = 'vela-sd-pane';
         // overflow-anchor off: Chrome's scroll anchoring can jump this scroller when a
         // body-portaled popover (select list, color picker) is swapped in one gesture.
-        paneHost.style.cssText = mobile ? 'flex:1;min-width:0;overflow-y:auto;overflow-anchor:none;padding:8px 16px calc(16px + env(safe-area-inset-bottom, 0px));' : 'flex:1;min-width:0;overflow-y:auto;overflow-anchor:none;padding:18px 20px 20px;';
+        paneHost.style.cssText = mobile ? 'flex:1;min-width:0;display:flex;flex-direction:column;overflow-y:auto;overflow-anchor:none;padding:8px 16px calc(16px + env(safe-area-inset-bottom, 0px));' : 'flex:1;min-width:0;display:flex;flex-direction:column;overflow-y:auto;overflow-anchor:none;padding:18px 20px 20px;';
 
         const panes: Array<{ title: string; el: HTMLElement; tab: HTMLButtonElement; style?: string; visibility?: string }> = [];
         let current: HTMLElement | null = null;
@@ -972,6 +1000,7 @@ export class SettingsDialog {
             const title = child.dataset.sdTab;
             if (title !== undefined) {
                 const el = document.createElement('div');
+                el.className = 'vela-sd-paneslot';
                 el.style.display = 'none';
                 const tab = document.createElement('button');
                 tab.type = 'button';

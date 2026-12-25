@@ -440,7 +440,13 @@ export function loadEnvConfig(source: NodeJS.ProcessEnv = process.env): EnvConfi
     binanceApiKey: null,
     binanceApiSecret: null,
     recvWindowMs: num(source.MAWS_RECV_WINDOW_MS, 5000),
-    rateInternalPerMin: num(source.MAWS_RATE_INTERNAL_PER_MIN, 60),
+    // Coarse ceiling on REST request count. It must sit well above the burst a
+    // single order/protect/close needs (a TP+SL replacement is a handful of
+    // calls) so it never adds latency to the operator's manual flow; the real
+    // governor is the exchange-driven backpressure in RateLimiter, which reads
+    // X-MBX-USED-WEIGHT and slows down long before Binance's own 2400 weight/min
+    // and 1200 order/min limits. At 60/min every order step slept ~1s.
+    rateInternalPerMin: num(source.MAWS_RATE_INTERNAL_PER_MIN, 300),
     reconIntervalMs: num(source.MAWS_RECON_INTERVAL_MS, 60_000),
     markPriceIntervalMs: num(source.MAWS_MARK_PRICE_INTERVAL_MS, 15_000),
     historyBackfillMs: num(source.MAWS_HISTORY_BACKFILL_MS, 3 * 24 * 60 * 60 * 1000),

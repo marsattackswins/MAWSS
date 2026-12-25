@@ -39,7 +39,6 @@ export interface HealthStatus {
 }
 
 const CLOCK_STALE_MS = 5 * 60 * 1000;
-const CLOCK_MAX_OFFSET_MS = 1000;
 const STREAM_STALE_MS = 60 * 1000;
 const PRIVATE_STREAM_HEARTBEAT_MS = 5 * 60 * 1000;
 
@@ -103,10 +102,11 @@ export function buildHealthStatus(cfg: EnvConfig): HealthStatus {
   // Health requires actual clock/stream data. While Disconnected (no attached
   // manager) every runtime signal is simply absent, so the report reads
   // unhealthy for trading components without implying a server failure.
-  const clockHealthy =
-    signals.clock != null &&
-    now - signals.clock.updatedAt < CLOCK_STALE_MS &&
-    Math.abs(signals.clock.offsetMs) <= CLOCK_MAX_OFFSET_MS;
+  //
+  // Only FRESHNESS matters: the measured skew is applied to every signed
+  // timestamp, so a large-but-correct offset (a misconfigured host clock) still
+  // signs correctly and must not be reported as degraded.
+  const clockHealthy = signals.clock != null && now - signals.clock.updatedAt < CLOCK_STALE_MS;
 
   const applicationHeartbeatAt = signals.stream?.lastApplicationEventAt ?? null;
   const heartbeatHealthy = applicationHeartbeatAt == null || now - applicationHeartbeatAt < PRIVATE_STREAM_HEARTBEAT_MS;

@@ -48,6 +48,12 @@ export const ERR_INVALID_API_KEY = -2015;
 export const ERR_LISTEN_KEY = -1125;
 export const ERR_REDUCE_ONLY_REJECT = -2022;
 export const ERR_ALGO_ORDER_REQUIRED = -4120;
+/**
+ * A closePosition conditional order was submitted while the exchange sees no
+ * open position for the symbol. The local position view is stale; the position
+ * closed (TP/SL/liquidation) before the replacement landed.
+ */
+export const ERR_PROTECTION_REQUIRES_POSITION = -4509;
 
 export type BinanceErrorCertainty = "definite_rejection" | "unknown_outcome" | "not_an_api_error";
 

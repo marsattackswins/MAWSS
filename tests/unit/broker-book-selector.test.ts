@@ -12,8 +12,18 @@
 import { describe, test, expect, beforeEach, afterEach } from "@jest/globals";
 import { getBrokerBook } from "@/lib/selectors/broker";
 import { useAppStore } from "@/lib/store";
-import { useLiveStore } from "@/lib/live/store";
-import type { OrderDto, PositionDto } from "@/lib/live/types";
+import { OPTIMISTIC_EXIT_TTL_MS, useLiveStore } from "@/lib/live/store";
+import type { AccountDto, OrderDto, PositionDto } from "@/lib/live/types";
+
+const ACCOUNT: AccountDto = {
+  balance: 1000,
+  available: 1000,
+  equity: 1000,
+  margin: 0,
+  unrealized: 0,
+  fetchedAt: 1_700_000_000_000,
+  equitySource: "exchange",
+};
 
 const liveOrder: OrderDto = {
   id: "live-order-1",
@@ -51,13 +61,17 @@ const LIVE_SNAPSHOT = {
 
 beforeEach(() => {
   useAppStore.setState({ connectedBroker: null });
-  useLiveStore.setState({ orders: [liveOrder], positions: [livePos] });
+  useLiveStore.setState({ orders: [liveOrder], positions: [livePos], optimisticExits: {} });
 });
 
 afterEach(() => {
   useAppStore.setState({ connectedBroker: null });
-  useLiveStore.setState({ orders: [], positions: [] });
+  useLiveStore.setState({ orders: [], positions: [], optimisticExits: {} });
 });
+
+function applyState(positions: PositionDto[]): void {
+  useLiveStore.getState().applyState({ account: ACCOUNT, accountMetrics: null, positions, orders: [], fills: [] });
+}
 
 describe("getBrokerBook", () => {
   test("binance + attached profile: returns live orders/positions only", () => {
@@ -109,5 +123,37 @@ describe("getBrokerBook", () => {
     );
     expect(book.orders).toHaveLength(0);
     expect(book.positions).toHaveLength(0);
+  });
+});
+
+describe("optimistic TP/SL overlay", () => {
+  test("a pending leg is overlaid on the book without mutating the source", () => {
+    useLiveStore.getState().setOptimisticExit("ETHUSDT", "tp", 2_400);
+    const book = getBrokerBook(
+      { connectedBroker: "binance" },
+      { ...LIVE_SNAPSHOT, optimisticExits: useLiveStore.getState().optimisticExits },
+    );
+
+    expect(book.positions[0].tp).toBe(2_400); // dragged leg reads as instant
+    expect(book.positions[0].sl).toBe(2_800); // untouched leg stays authoritative
+    expect(livePos.tp).toBeNull(); // broker value is not mutated
+  });
+
+  test("a leg is dropped once the confirmed position matches it", () => {
+    useLiveStore.getState().setOptimisticExit("ETHUSDT", "tp", 2_400);
+    applyState([{ ...livePos, tp: 2_400 }]);
+    expect(useLiveStore.getState().optimisticExits).toEqual({});
+  });
+
+  test("an unconfirmed leg is dropped after the TTL", () => {
+    useLiveStore.setState({ optimisticExits: { ETHUSDT: { tp: 2_400, at: Date.now() - OPTIMISTIC_EXIT_TTL_MS - 1 } } });
+    applyState([livePos]); // broker still reports the old value
+    expect(useLiveStore.getState().optimisticExits).toEqual({});
+  });
+
+  test("a leg for a closed position is dropped", () => {
+    useLiveStore.getState().setOptimisticExit("ETHUSDT", "tp", 2_400);
+    applyState([]); // position closed
+    expect(useLiveStore.getState().optimisticExits).toEqual({});
   });
 });

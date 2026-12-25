@@ -5,6 +5,7 @@ import { useLiveStore } from "@/lib/live/store";
 import { mawsFeed } from "@/lib/maws/feed";
 import { useAppStore } from "@/lib/store";
 import { resolveSymbolTrading } from "@/lib/trading/symbol-settings";
+import { getSymbol } from "@/lib/maws/universe";
 import type { UiOrderInput } from "./ui-orders";
 import type { Timeframe } from "@/types";
 
@@ -20,6 +21,18 @@ export function isLiveBrokerConnected(): boolean {
 
 function notifyError(text: string): void {
   useLiveStore.getState().notify("error", text);
+}
+
+/**
+ * Rounds a UI-derived price (chart crosshair, TP/SL drag) onto the symbol's
+ * tick precision before it is sent. Pixel-derived prices carry float dust
+ * (e.g. 49922.66422172592) that the exchange rejects as an off-tick price.
+ */
+function roundPriceToSymbol(symbol: string, price: number | null | undefined): number | undefined {
+  if (price == null || !Number.isFinite(price)) return price == null ? undefined : price;
+  const precision = getSymbol(symbol).precision;
+  const factor = 10 ** precision;
+  return Math.round(price * factor) / factor;
 }
 
 function describe(err: unknown): string {
@@ -92,13 +105,14 @@ export async function dispatchSubmitOrder(input: UiOrderInput): Promise<{ ok: bo
 
   try {
     const type = input.type === "limit" ? "LIMIT" : input.type === "stop" ? "STOP_MARKET" : "MARKET";
+    const orderPrice = roundPriceToSymbol(input.symbol, input.price);
     const res = await liveApi.submitOrder({
       symbol: input.symbol,
       side: input.side === "buy" ? "BUY" : "SELL",
       type: type as "MARKET" | "LIMIT" | "STOP_MARKET",
       qty: String(input.qty),
-      price: input.type === "limit" && input.price != null ? String(input.price) : undefined,
-      stopPrice: input.type === "stop" && input.price != null ? String(input.price) : undefined,
+      price: input.type === "limit" && orderPrice != null ? String(orderPrice) : undefined,
+      stopPrice: input.type === "stop" && orderPrice != null ? String(orderPrice) : undefined,
       leverage: resolveSymbolTrading(input.symbol).leverage,
       clientOrderId: input.clientOrderId,
     });
@@ -227,20 +241,40 @@ export async function dispatchProtect(
     notifyError(`Trading halted: ${halt}`);
     return { ok: false, error: "trading_halted" };
   }
+  const roundedTp = roundPriceToSymbol(symbol, tpPrice);
+  const roundedSl = roundPriceToSymbol(symbol, slPrice);
+  // Reflect the dragged leg(s) immediately so the chart/pill reads as instant;
+  // the store drops each leg once the broker-confirmed position matches it.
+  // Rolled back below if the request is rejected.
+  const store = useLiveStore.getState();
+  const optimisticLegs: Array<"tp" | "sl"> = [];
+  if (roundedTp !== undefined) {
+    store.setOptimisticExit(symbol, "tp", roundedTp);
+    optimisticLegs.push("tp");
+  }
+  if (roundedSl !== undefined) {
+    store.setOptimisticExit(symbol, "sl", roundedSl);
+    optimisticLegs.push("sl");
+  }
+  const rollback = () => {
+    for (const leg of optimisticLegs) useLiveStore.getState().clearOptimisticExit(symbol, leg);
+  };
   try {
     const res = await liveApi.protect({
       symbol,
-      tpPrice: tpPrice != null ? String(tpPrice) : undefined,
-      slPrice: slPrice != null ? String(slPrice) : undefined,
+      tpPrice: roundedTp != null ? String(roundedTp) : undefined,
+      slPrice: roundedSl != null ? String(roundedSl) : undefined,
     });
     const failed = (res.tp && !res.tp.ok) || (res.sl && !res.sl.ok);
     if (failed) {
+      rollback();
       const msg = res.tp?.error ?? res.sl?.error ?? "Protective order rejected";
       notifyError(msg);
       return { ok: false, error: msg };
     }
     return { ok: true };
   } catch (err) {
+    rollback();
     notifyError(describe(err));
     return { ok: false, error: describe(err) };
   }
@@ -257,6 +291,10 @@ export async function dispatchRemoveProtection(symbol: string): Promise<{ ok: bo
       notifyError(res.error ?? "Could not remove protective orders");
       return { ok: false, error: res.error };
     }
+    // A pending optimistic leg must not mask the removal until its TTL.
+    const store = useLiveStore.getState();
+    store.clearOptimisticExit(symbol, "tp");
+    store.clearOptimisticExit(symbol, "sl");
     return { ok: true };
   } catch (err) {
     notifyError(describe(err));

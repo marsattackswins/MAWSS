@@ -688,6 +688,11 @@ export class SymbolPicker {
         this.dialog = new Dialog({
             title: 'Symbol Search',
             host: opts.host,
+            // Same as the indicators and settings panels: the card can be dragged by
+            // bare header space (the search field and close button keep their own
+            // gestures). On mobile the shell fullscreens the card and the kit CSS
+            // nulls the drag transform, so this is desktop-only in effect.
+            draggable: true,
             // Contained: the overlay is pinned to the workspace instead of the
             // viewport. Fixed positioning centred the card on the window, so the
             // chart area's right edge (the side panel) clipped the Fav column.

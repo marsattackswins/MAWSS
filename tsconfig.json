@@ -47,7 +47,9 @@
     ".next-perf-dev/types/**/*.ts",
     ".next-perf-dev/dev/types/**/*.ts",
     ".next-ladder-check/types/**/*.ts",
-    ".next-ladder-check/dev/types/**/*.ts"
+    ".next-ladder-check/dev/types/**/*.ts",
+    ".next-drag-test/types/**/*.ts",
+    ".next-drag-test/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

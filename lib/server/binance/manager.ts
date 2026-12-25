@@ -84,10 +84,12 @@ const PRICE_CACHE_MS = 10_000;
 const MARK_PRICE_REFRESH_MS_FALLBACK = 15_000;
 
 /**
- * Clock resync cadence: half of the 5-minute staleness threshold used by
- * clockIsHealthy / buildHealthStatus, so the signal stays fresh with margin.
+ * Clock resync cadence, well under the 5-minute staleness threshold used by
+ * clockIsHealthy / buildHealthStatus. Kept short so a drifting host clock is
+ * tracked proactively instead of being discovered reactively through a `-1021`
+ * rejection and its retry; each sync is three weight-1 `/fapi/v1/time` probes.
  */
-const CLOCK_REFRESH_MS = 2.5 * 60 * 1000;
+const CLOCK_REFRESH_MS = 60 * 1000;
 const ACCOUNT_UPDATE_SNAPSHOT_DEBOUNCE_MS = 50;
 const ACCOUNT_UPDATE_SNAPSHOT_RETRY_MS = 2_000;
 
@@ -661,6 +663,7 @@ export class BinanceLiveManager {
     if (!this.isGenerationCurrent(generation)) return;
     applyAccountSnapshot(account);
     applyPositionSnapshot(positions);
+    this.syncMarkPriceSubscriptions();
     applyOpenOrdersSnapshot(openOrders, algoOrders);
     updateTradingGauges();
     setHealthSignal({ snapshot: { fetchedAt: Date.now() } });
@@ -805,6 +808,7 @@ export class BinanceLiveManager {
         }
         applyAccountSnapshot(account);
         applyPositionSnapshot(positions);
+        this.syncMarkPriceSubscriptions();
         updateTradingGauges();
         publishLive("snapshot", { at: Date.now() });
         publishLive("account-update", { at: Date.now() });
@@ -1384,6 +1388,17 @@ export class BinanceLiveManager {
   private markPriceSignal() {
     const s = this.markPriceStream.status();
     return { connected: s.connected, stale: s.stale, symbols: s.symbols.length, lastEventAt: s.lastEventAt, reconnects: s.reconnects } as const;
+  }
+
+  /**
+   * Keeps the 1s mark-price stream subscribed to exactly the open-position
+   * symbols. Called whenever the position set changes so a newly opened
+   * position's PnL starts ticking within ~1s instead of waiting up to a full
+   * fallback-poll interval (or the next reconciliation). syncSymbols is a
+   * no-op when the symbol set is unchanged, so this is safe to call often.
+   */
+  private syncMarkPriceSubscriptions(): void {
+    this.markPriceStream.syncSymbols([...liveState().positions.keys()]);
   }
 
   /** Publishes the freshness signal when the stream state changed. */

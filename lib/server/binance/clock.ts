@@ -21,7 +21,17 @@ export interface TimeFetcher {
 }
 
 const STALE_MS = 5 * 60 * 1000;
-const MAX_OFFSET_MS = 1000;
+
+/**
+ * Safety margin applied to every signed timestamp (NOT to the stored offset).
+ *
+ * Binance rejects a request whose `timestamp` is more than `recvWindow` in the
+ * past but only ~1000ms in the future, so an estimate that is a hair too high
+ * is far more dangerous than one a hair too low. Biasing the timestamp into the
+ * past absorbs the residual ±RTT/2 measurement error and small forward jumps of
+ * a drifting host clock; the 5s recvWindow leaves ample room for it.
+ */
+export const CLOCK_PAST_BIAS_MS = 250;
 
 let state: ClockState | null = null;
 
@@ -29,18 +39,27 @@ export function clockState(): ClockState | null {
   return state;
 }
 
-/** Timestamp corrected for measured exchange/local skew. */
+/** Timestamp corrected for measured exchange/local skew, biased into the past. */
 export function getTimestamp(now = Date.now()): number {
-  return now + (state?.offsetMs ?? 0);
+  return now + (state?.offsetMs ?? 0) - CLOCK_PAST_BIAS_MS;
 }
 
+/**
+ * A synced clock is healthy while its measurement is fresh. The measured
+ * offset is *applied* to every timestamp, so a large-but-correct skew (a
+ * misconfigured host clock) still signs correctly — it must not be treated as
+ * unhealthy, which previously caused an endless resync/`-1021` cycle.
+ */
 export function clockIsHealthy(now = Date.now()): boolean {
-  return (
-    state != null && now - state.updatedAt < STALE_MS && Math.abs(state.offsetMs) <= MAX_OFFSET_MS
-  );
+  return state != null && now - state.updatedAt < STALE_MS;
 }
 
-/** Median of N samples of (serverTime - midpoint(localSend, localRecv)). */
+/**
+ * Syncs the exchange clock from N samples of (serverTime - midpoint(send,recv))
+ * and keeps the LOWEST-RTT sample: its ±RTT/2 error is the smallest, so it is
+ * the most accurate estimate of the true skew. A median is skewed by the
+ * slower samples' inflated error.
+ */
 export async function syncClock(
   fetchTime: TimeFetcher,
   samples = 3,
@@ -48,19 +67,19 @@ export async function syncClock(
   profile: PersistenceProfile = activePersistenceProfile(),
 ): Promise<ClockState> {
   assertPersistenceProfile(profile);
-  const offsets: number[] = [];
+  let best: { offset: number; rtt: number } | null = null;
   let rttTotal = 0;
   for (let i = 0; i < samples; i++) {
     const t0 = Date.now();
     const serverTime = await fetchTime();
     if (isCurrent && !isCurrent()) throw new Error("clock sync cancelled");
     const t1 = Date.now();
-    offsets.push(serverTime - (t0 + t1) / 2);
-    rttTotal += t1 - t0;
+    const rtt = t1 - t0;
+    rttTotal += rtt;
+    if (best === null || rtt < best.rtt) best = { offset: serverTime - (t0 + t1) / 2, rtt };
   }
   if (isCurrent && !isCurrent()) throw new Error("clock sync cancelled");
-  offsets.sort((a, b) => a - b);
-  const offsetMs = Math.round(offsets[Math.floor(offsets.length / 2)]);
+  const offsetMs = Math.round(best!.offset);
   state = {
     offsetMs,
     rttMs: Math.round(rttTotal / samples),

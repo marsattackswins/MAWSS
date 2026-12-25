@@ -166,15 +166,42 @@ export class Reconciler {
   }
 
   async run(trigger: string): Promise<ReconResult> {
-    return withRiskMutation(() => this.runSerialized(trigger));
+    // The user-trade backfill is read-only against the exchange and purely
+    // additive locally (its fill rows are deduplicated by execution key). It is
+    // the longest part of a pass — a paginated sweep of history — and does not
+    // need the exposure-mutation lock that serializes manual orders. Running it
+    // before the lock keeps the critical section short so a TP/SL drag or a
+    // close is never stalled behind a history sweep.
+    const backfillDiffs = await this.runBackfillUnlocked(trigger);
+    if (!backfillDiffs) return this.cancelled();
+    return withRiskMutation(() => this.runSerialized(trigger, backfillDiffs));
   }
 
-  private async runSerialized(trigger: string): Promise<ReconResult> {
+  /**
+   * Runs the history backfill without the mutation lock. Returns the diffs it
+   * produced, or null when the caller has been superseded (the pass is then
+   * cancelled). A backfill failure is a recovery-path failure: it is recorded
+   * as a diff and never freezes submissions the way a settlement mismatch does.
+   */
+  private async runBackfillUnlocked(trigger: string): Promise<string[] | null> {
+    if (!this.isCurrent()) return null;
+    const diffs: string[] = [];
+    try {
+      await this.backfillMissedFills(diffs);
+    } catch (err) {
+      if (!this.isCurrent()) return null;
+      log.warn("reconciliation fill backfill failed", { trigger, error: String(err) });
+      diffs.push(`fill backfill failed: ${String(err)}`);
+    }
+    return diffs;
+  }
+
+  private async runSerialized(trigger: string, backfillDiffs: string[]): Promise<ReconResult> {
     const breaker = getReconciliationBreaker();
     const startedAt = Date.now();
     if (!this.isCurrent()) return this.cancelled();
     try {
-      const result = await breaker.execute(() => this.runUnprotected(trigger));
+      const result = await breaker.execute(() => this.runUnprotected(trigger, backfillDiffs));
       if (!this.isCurrent()) return result;
       // The legacy reconciliation body returns an error result so it can
       // persist diagnostics. Convert that result into a breaker failure too.
@@ -207,17 +234,17 @@ export class Reconciler {
     }
   }
 
-  private async runUnprotected(trigger: string): Promise<ReconResult> {
+  private async runUnprotected(trigger: string, backfillDiffs: string[]): Promise<ReconResult> {
     const startedAt = Date.now();
-    const diffs: string[] = [];
+    // The fill backfill already ran before the mutation lock; carry its diffs
+    // into this pass's record.
+    const diffs: string[] = [...backfillDiffs];
     let result: ReconResult["result"] = "ok";
     let positionSnapshotFresh = false;
     try {
       if (!this.isCurrent()) return this.cancelled();
       await this.deps.snapshot();
       positionSnapshotFresh = true;
-      if (!this.isCurrent()) return this.cancelled();
-      await this.backfillMissedFills(diffs);
       if (!this.isCurrent()) return this.cancelled();
 
       await this.cleanupOrphanedConditionalOrders(diffs);

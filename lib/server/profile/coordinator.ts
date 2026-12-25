@@ -17,6 +17,7 @@ import {
   type SafeProfileMetadata,
 } from "../env/config";
 import { executionDecision } from "../gates/execution";
+import { RUNTIME_KEYS, setRuntime } from "../runtime/flags";
 import {
   allowNormalMutations,
   blockNormalMutations,
@@ -364,6 +365,7 @@ export class ProfileCoordinator {
       this.phase = "ready";
       this.failureReason = null;
       this.failureMessage = null;
+      this.enableExecutionForReadyProfile(targetConfig);
       allowNormalMutations();
       return this.getStatus();
     } catch (error) {
@@ -422,12 +424,29 @@ export class ProfileCoordinator {
       this.phase = "ready";
       this.failureReason = null;
       this.failureMessage = null;
+      this.enableExecutionForReadyProfile(previousConfig);
       allowNormalMutations();
       return this.getStatus();
     } catch {
       await previousManager.stopAndWait().catch(() => undefined);
       return null;
     }
+  }
+
+  /**
+   * Connecting a configured profile is the operator's explicit choice to trade:
+   * turn on the per-profile runtime execution flag once the profile is ready.
+   * Kill switch and freezes still block submissions independently. Without this
+   * the flag is only ever set through the gates endpoint, which no UI calls, so
+   * every normal order and TP/SL request stayed halted after connecting.
+   */
+  private enableExecutionForReadyProfile(config: EnvConfig): void {
+    const profileId = config.activeProfileId;
+    if (!profileId) return;
+    const profile = config.profiles[profileId];
+    if (!profile.configured || !profile.executionEnabled) return;
+    const persistence = persistenceProfileFromConfig(config);
+    setRuntime(RUNTIME_KEYS.executionEnabled, "true", Date.now(), persistence);
   }
 
   private async checkExposure(manager: BinanceLiveManager | null, config: EnvConfig): Promise<void> {

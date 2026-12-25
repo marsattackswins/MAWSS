@@ -1,6 +1,6 @@
 import { overlayScrollbarCss } from '../../styles';
 
-export const DIALOG_STYLE_ID = 'vela-ui-dialog-19';
+export const DIALOG_STYLE_ID = 'vela-ui-dialog-21';
 
 export const DIALOG_CSS = `
 .vela-dialog-backdrop {
@@ -80,8 +80,8 @@ export const DIALOG_CSS = `
     width: min(880px, 94vw);
     min-width: min(600px, 94vw);
     max-width: min(880px, 94vw);
-    height: min(76vh, 721px);
-    max-height: min(90vh, 1080px);
+    height: 620px;
+    max-height: calc(100vh - 24px);
     font-size: 13px;
     cursor: default;
 }

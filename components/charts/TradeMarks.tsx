@@ -12,7 +12,7 @@
  * layer. Vela never sees broker credentials or executes orders directly.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getChart } from "@/lib/chart-registry";
 import { mawsFeed } from "@/lib/maws/feed";
 import { formatPrice } from "@/lib/maws/feed";
@@ -53,8 +53,42 @@ export function TradeMarks({ pane }: { pane: ChartPaneState }) {
   const replay = useAppStore((s) => s.replay);
   const live = useAppStore((s) => s.connectedBroker) === "binance";
   const busy = useRef(false);
-  /** Bumped when a drag is refused, so the sync effect restores the stored price. */
+  const pendingProtect = useRef<(() => void) | null>(null);
+  /** Bumped when a drag is refused or rejected, so the sync effect restores the stored price. */
   const [revertTick, setRevertTick] = useState(0);
+
+  /**
+   * Send only the leg that was dragged. Protecting the other leg again would
+   * cancel and re-place an order the user did not touch (and can fail when the
+   * untouched leg is on the wrong side of the current mark).
+   *
+   * Requests are serialized: a drag that lands while a previous request is in
+   * flight is queued (latest wins) instead of being dropped. A rejected request
+   * snaps the chart line back to the confirmed price.
+   */
+  const sendProtect = useCallback(
+    (symbol: string, tpPrice: number | undefined, slPrice: number | undefined) => {
+      const run = () => {
+        busy.current = true;
+        void dispatchProtect(symbol, tpPrice, slPrice)
+          .then((result) => {
+            if (!result.ok) setRevertTick((t) => t + 1);
+          })
+          .finally(() => {
+            busy.current = false;
+            const next = pendingProtect.current;
+            pendingProtect.current = null;
+            if (next) next();
+          });
+      };
+      if (busy.current) {
+        pendingProtect.current = run;
+        return;
+      }
+      run();
+    },
+    [],
+  );
 
   /**
    * A TP/SL drag may not cross the entry: the broker would accept it as a
@@ -134,13 +168,7 @@ export function TradeMarks({ pane }: { pane: ChartPaneState }) {
               rejectExitDrag("Take profit must be on the profit side of the entry");
               return;
             }
-            if (live) {
-              if (busy.current) return;
-              busy.current = true;
-              void dispatchProtect(p.symbol, price, p.sl).finally(() => {
-                busy.current = false;
-              });
-            }
+            if (live) sendProtect(p.symbol, price, undefined);
           },
           onRemove: () => {
             if (live) {
@@ -168,13 +196,7 @@ export function TradeMarks({ pane }: { pane: ChartPaneState }) {
               rejectExitDrag("Stop loss must be on the loss side of the entry");
               return;
             }
-            if (live) {
-              if (busy.current) return;
-              busy.current = true;
-              void dispatchProtect(p.symbol, p.tp, price).finally(() => {
-                busy.current = false;
-              });
-            }
+            if (live) sendProtect(p.symbol, undefined, price);
           },
           onRemove: () => {
             if (live) {
@@ -209,7 +231,7 @@ export function TradeMarks({ pane }: { pane: ChartPaneState }) {
     return list;
   }, [
     alerts, orders, positions, pane.symbol, settings, live,
-    updateAlert, removeAlert,
+    updateAlert, removeAlert, sendProtect,
   ]);
 
   const marksRef = useRef(marks);

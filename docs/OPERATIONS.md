@@ -205,8 +205,13 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 #### MAWS_RATE_INTERNAL_PER_MIN
 **Description**: Internal rate limit per minute
-**Default**: `60`
-**Purpose**: Rate limit for internal broker operations
+**Default**: `300`
+**Purpose**: Coarse ceiling on internal broker REST requests. It sits far above
+the burst a single order/protect/close needs so it never delays the operator;
+the effective throttle is exchange-driven backpressure (X-MBX-USED-WEIGHT /
+order-count), which reacts long before Binance's 2400 weight/min and
+1200 order/min limits. A low value here (e.g. 60) throttles every order step to
+~1 request/second and makes TP/SL edits take several seconds.
 
 #### MAWS_RECON_INTERVAL_MS
 **Description**: Reconciliation interval

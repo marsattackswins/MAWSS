@@ -11,7 +11,7 @@
 import { injectStyles } from '../ui/styles';
 import { Tooltip } from '../ui/components/tooltip';
 
-const STYLE_ID = 'vela-widget-layout-picker-v15';
+const STYLE_ID = 'vela-widget-layout-picker-v16';
 // One monochrome selection language across the panel: lit cells and sync ON
 // switches both speak --vela-selected-*.
 const CSS = `
@@ -20,9 +20,9 @@ const CSS = `
     background: var(--vela-surface-overlay);
     color: var(--vela-fg);
     border: 1px solid var(--vela-border-strong);
-    border-radius: 8px;
+    border-radius: 10px;
     box-shadow: var(--vela-shadow);
-    padding: 10px 12px 10px;
+    padding: 12px 14px;
     font-size: 13px;
     user-select: none;
     transform-origin: top;
@@ -32,7 +32,7 @@ const CSS = `
     from { opacity: 0; transform: translateY(-4px) scale(0.98); }
     to { opacity: 1; transform: translateY(0) scale(1); }
 }
-.vela-lp-cols { display: flex; align-items: stretch; gap: 14px; }
+.vela-lp-cols { display: flex; align-items: stretch; gap: 16px; }
 .vela-lp-heading {
     display: flex;
     align-items: center;
@@ -63,14 +63,25 @@ const CSS = `
 .vela-lp-badge:hover { color: var(--vela-fg-bright); border-color: var(--vela-fg-muted); }
 .vela-lp-tip { display: flex; flex-direction: column; gap: 4px; max-width: 230px; white-space: normal; }
 .vela-lp-vsep { width: 1px; flex: none; align-self: stretch; background: var(--vela-border-faint); }
-.vela-lp-layout { width: 132px; display: flex; flex-direction: column; align-items: center; }
+.vela-lp-layout { display: flex; flex-direction: column; }
 .vela-lp-layout > .vela-lp-heading,
 .vela-lp-layout > .vela-lp-presets { align-self: stretch; }
-.vela-lp-grid { display: grid; grid-template-columns: repeat(4, 24px); grid-auto-rows: 24px; gap: 4px; }
+/* The zone canvas sits in a subtle well so the squares read as one control
+   rather than loose chips floating in the column. The wash is ink-based
+   (not a surface token) so it stays visible even when the theme's panel and
+   overlay tones are identical, as they are in gruvbox. */
+.vela-lp-canvas {
+    align-self: flex-start;
+    padding: 6px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--vela-fg) 5%, transparent);
+    border: 1px solid var(--vela-border-faint);
+}
+.vela-lp-grid { display: grid; grid-template-columns: repeat(4, 26px); grid-auto-rows: 26px; gap: 5px; }
 .vela-lp-sq {
     all: unset;
     box-sizing: border-box;
-    border-radius: 4px;
+    border-radius: 5px;
     background: var(--vela-hover);
     border: 1px solid var(--vela-border-faint);
     cursor: pointer;
@@ -91,7 +102,7 @@ const CSS = `
 .vela-lp-preset:active { transform: scale(0.98); }
 .vela-lp-preset[data-checked='1'] { background: var(--vela-hover-strong); color: var(--vela-fg-bright); }
 .vela-lp-sync { display: flex; flex-direction: column; gap: 4px; min-width: 118px; }
-.vela-lp-sync-row { all: unset; display: flex; align-items: center; gap: 14px; padding: 6px 8px; border-radius: 5px; cursor: pointer; }
+.vela-lp-sync-row { all: unset; display: flex; align-items: center; gap: 14px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
 .vela-lp-sync-row:hover { background: var(--vela-hover); }
 .vela-lp-sync-row .vela-lp-label { flex: 1 1 auto; }
 /* Toggle pill — same control language as the menu's switch rows, monochrome ON state. */
@@ -142,7 +153,7 @@ export function layoutGridCanvas(doc: Document, maxCells = DEFAULT_MAX_CELLS, si
     const el = doc.createElement('div');
     el.className = 'vela-lp-grid';
     // The stylesheet pins 4 columns; a host that budgets fewer zones overrides it.
-    if (n !== GRID) el.style.gridTemplateColumns = `repeat(${n}, 24px)`;
+    if (n !== GRID) el.style.gridTemplateColumns = `repeat(${n}, 26px)`;
     const squares: HTMLButtonElement[] = [];
     for (let r = 0; r < n; r += 1) {
         for (let c = 0; c < n; c += 1) {
@@ -251,7 +262,10 @@ export class LayoutPicker {
 
         const gridEl = layoutGridCanvas(doc, opts.maxCells, opts.gridSize);
         this.squares.push(...gridEl.squares);
-        layoutCol.appendChild(gridEl.el);
+        const canvas = doc.createElement('div');
+        canvas.className = 'vela-lp-canvas';
+        canvas.appendChild(gridEl.el);
+        layoutCol.appendChild(canvas);
 
         this.presetsEl = doc.createElement('div');
         this.presetsEl.className = 'vela-lp-presets';

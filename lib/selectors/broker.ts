@@ -6,7 +6,7 @@
  */
 
 import { useAppStore, type Store } from "@/lib/store";
-import { useLiveStore } from "@/lib/live/store";
+import { useLiveStore, type OptimisticExit } from "@/lib/live/store";
 import type { OrderDto, PositionDto } from "@/lib/live/types";
 import type { ChartOrder, ChartPosition } from "@/types";
 
@@ -22,16 +22,43 @@ export interface BrokerBook {
 const EMPTY_BOOK: BrokerBook = { orders: [], positions: [] };
 
 /**
+ * Overlays local optimistic TP/SL legs onto the broker positions so a drag
+ * reads as instant while the request is in flight. The overlay entry is dropped
+ * (in the store) once the confirmed position matches it, so this is purely
+ * presentational and always converges to the broker's truth.
+ */
+export function applyOptimisticExits(
+  positions: BookPosition[],
+  exits?: Record<string, OptimisticExit>,
+): BookPosition[] {
+  if (!exits || Object.keys(exits).length === 0) return positions;
+  return positions.map((p) => {
+    const exit = exits[p.symbol];
+    if (!exit || (exit.tp === undefined && exit.sl === undefined)) return p;
+    return {
+      ...p,
+      tp: exit.tp !== undefined ? exit.tp : p.tp,
+      sl: exit.sl !== undefined ? exit.sl : p.sl,
+    };
+  });
+}
+
+/**
  * Pure selector over a combined store snapshot. Live book is returned
  * when (and only when) the binance broker is the connected one.
  * Returns an empty book when disconnected — there is no fallback paper book.
  */
 export function getBrokerBook(
   app: Pick<Store, "connectedBroker">,
-  live: Pick<ReturnType<typeof useLiveStore.getState>, "orders" | "positions" | "attached" | "profileId">,
+  live: Pick<ReturnType<typeof useLiveStore.getState>, "orders" | "positions" | "attached" | "profileId"> & {
+    optimisticExits?: Record<string, OptimisticExit>;
+  },
 ): BrokerBook {
   if (app.connectedBroker === "binance" && live.attached && live.profileId !== null) {
-    return { orders: live.orders as ChartOrder[], positions: live.positions as BookPosition[] };
+    return {
+      orders: live.orders as ChartOrder[],
+      positions: applyOptimisticExits(live.positions as BookPosition[], live.optimisticExits),
+    };
   }
   return EMPTY_BOOK;
 }
@@ -43,7 +70,8 @@ export function useBrokerBook(): BrokerBook {
   const livePositions = useLiveStore((s) => s.positions);
   const attached = useLiveStore((s) => s.attached);
   const profileId = useLiveStore((s) => s.profileId);
-  return getBrokerBook({ connectedBroker }, { orders: liveOrders, positions: livePositions, attached, profileId });
+  const optimisticExits = useLiveStore((s) => s.optimisticExits);
+  return getBrokerBook({ connectedBroker }, { orders: liveOrders, positions: livePositions, attached, profileId, optimisticExits });
 }
 
 export type { OrderDto, PositionDto };

@@ -12,7 +12,8 @@ export interface DialogOptions extends DialogControllerOptions {
     title?: string;
     content?: Node | ((body: HTMLElement) => void);
     host?: HTMLElement;
-    /** Drag the dialog by its header (the reference dialogs move; search stays fixed). */
+    /** Drag the dialog by bare header space (search field and buttons keep their own
+     *  gestures). The kit CSS nulls the transform inside a mobile shell. */
     draggable?: boolean;
     /** Darken the page behind the dialog (default false — the chart stays readable while
      *  dialogs edit live content). Pass true for a dimming scrim; the backdrop still
