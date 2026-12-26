@@ -2,6 +2,7 @@
 
 import { getChart } from "@/lib/chart-registry";
 import { formatPrice } from "@/lib/maws/feed";
+import { useLiveStore } from "@/lib/live/store";
 import { useAppStore } from "@/lib/store";
 import { getTemplates, applyTemplate, saveTemplate } from "@/lib/vela-templates";
 import { newClientOrderId, submitOrderFromUi } from "@/lib/trading/ui-orders";
@@ -26,15 +27,17 @@ function Item({
   icon,
   onClick,
   trailing,
+  disabled,
 }: {
   label: string;
   shortcut?: string;
   icon?: ReactNode;
   onClick?: () => void;
   trailing?: ReactNode;
+  disabled?: boolean;
 }) {
   return (
-    <button type="button" className="ctx-item" onClick={onClick}>
+    <button type="button" className="ctx-item" disabled={disabled} onClick={onClick}>
       <span className="ctx-ico">{icon ?? null}</span>
       <span className="ctx-body">
         <span className="ctx-label">{label}</span>
@@ -63,6 +66,7 @@ function BuyIcon() {
 
 export function ChartContextMenu() {
   const menu = useAppStore((s) => s.contextMenu);
+  const orderSubmitting = useLiveStore((s) => s.orderSubmitting);
   const setContextMenu = useAppStore((s) => s.setContextMenu);
   const setRightDock = useAppStore((s) => s.setRightDock);
   const addAlert = useAppStore((s) => s.addAlert);
@@ -144,6 +148,7 @@ export function ChartContextMenu() {
 
   const marginLabel = formatMarginLabel(pane.symbol);
   const place = (side: "buy" | "sell", type: "limit" | "stop") => {
+    if (orderSubmitting) return;
     submitOrderFromUi({
       symbol: pane.symbol,
       side,
@@ -207,6 +212,7 @@ export function ChartContextMenu() {
         icon={<SellIcon />}
         label={`Sell ${marginLabel} ${pane.symbol} @ ${priceLabel} stop`}
         shortcut="Alt + Shift + S"
+        disabled={orderSubmitting}
         onClick={() => {
           place("sell", "stop");
           close();
@@ -215,6 +221,7 @@ export function ChartContextMenu() {
       <Item
         icon={<BuyIcon />}
         label={`Buy ${marginLabel} ${pane.symbol} @ ${priceLabel} limit`}
+        disabled={orderSubmitting}
         onClick={() => {
           place("buy", "limit");
           close();
@@ -224,6 +231,7 @@ export function ChartContextMenu() {
         icon={<AlarmClock size={15} />}
         label={`Add order on ${pane.symbol} at ${priceLabel}…`}
         shortcut="Shift + T"
+        disabled={orderSubmitting}
         onClick={() => {
           place("buy", "limit");
           close();

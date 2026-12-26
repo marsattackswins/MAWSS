@@ -44,8 +44,31 @@ export class RateLimiter {
   /** True once a limit came from exchangeInfo rather than the fallback. */
   private exchangeLimits = false;
   private lastObservedAt = 0;
+  /** Moment until which new requests must wait (429 Retry-After cooldown). */
+  private retryAfterUntil = 0;
+  private sleeper: (ms: number) => Promise<void> = sleep;
 
   constructor(private readonly internalPerMin: number) {}
+
+  setSleeperForTests(sleeper: (ms: number) => Promise<void>): void {
+    this.sleeper = sleeper;
+  }
+
+  /**
+   * Records a 429 Retry-After without sleeping in the failing request. The
+   * cooldown is honored before the NEXT request is sent, so no caller (order
+   * submit, cancel, flatten) is blocked inside a lock by a sleeping request.
+   */
+  noteRetryAfter(ms: number): void {
+    if (!Number.isFinite(ms) || ms <= 0) return;
+    this.retryAfterUntil = Math.max(this.retryAfterUntil, Date.now() + ms);
+  }
+
+  private async waitForRetryAfter(): Promise<void> {
+    const waitMs = this.retryAfterUntil - Date.now();
+    this.retryAfterUntil = 0;
+    if (waitMs > 0) await this.sleeper(Math.min(waitMs, 30_000));
+  }
 
   /**
    * Adopts exchangeInfo limits. Returns false (keeping the fallbacks) when the
@@ -77,17 +100,18 @@ export class RateLimiter {
   }
 
   async acquire(now = Date.now()): Promise<void> {
+    await this.waitForRetryAfter();
     for (;;) {
       this.prune(now);
       if (this.window.length < this.internalPerMin) break;
       const waitMs = Math.max(20, this.window[0] + 60_000 - now);
-      await sleep(Math.min(waitMs, 60_000));
+      await this.sleeper(Math.min(waitMs, 60_000));
       now = Date.now();
     }
     // Backpressure when the exchange reports we are near its limits.
     const pressure = this.pressure();
-    if (pressure > 0.85) await sleep(250);
-    else if (pressure > 0.7) await sleep(75);
+    if (pressure > 0.85) await this.sleeper(250);
+    else if (pressure > 0.7) await this.sleeper(75);
     this.window.push(Date.now());
   }
 

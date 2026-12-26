@@ -699,10 +699,11 @@ describe("BinanceLiveManager end-to-end (fake testnet)", () => {
     // durable records
     const fillsRows = getDb().prepare(`SELECT COUNT(*) AS n FROM fills_log`).get() as { n: number };
     expect(fillsRows.n).toBe(2);
+    // The replayed execution is deduplicated by unique key: no fourth row.
     const eventRows = getDb().prepare(`SELECT COUNT(*) AS n FROM order_events WHERE source = 'stream'`).get() as { n: number };
-    expect(eventRows.n).toBe(3);
+    expect(eventRows.n).toBe(2);
     const processedRows = getDb().prepare(`SELECT COUNT(*) AS n FROM order_events WHERE source = 'stream' AND processed = 1`).get() as { n: number };
-    expect(processedRows.n).toBe(3);
+    expect(processedRows.n).toBe(2);
 
     // SSE fan-out reached subscribers
     expect(events.some((e) => e.event === "order-update")).toBe(true);

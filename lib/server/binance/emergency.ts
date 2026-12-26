@@ -12,6 +12,11 @@ import { deleteProtectionIntent } from "./protection";
 import { liveState } from "./state";
 import type { BinanceOrder } from "./types";
 import type { OrderResult } from "./orders";
+import {
+  EXIT_MUTATION_MAX_ATTEMPTS,
+  exitRetryDelayMs,
+  transientRetryHintMs,
+} from "./retry";
 
 export interface EmergencyPosition {
   symbol: string;
@@ -34,6 +39,48 @@ export interface EmergencyFlattenDeps {
   cancelAllAlgoOrders(symbol: string): Promise<unknown>;
   closePosition(symbol: string, positionAmt: string): Promise<OrderResult>;
   emit?(event: string, data: unknown): void;
+  /** Test seam for retry backoff waits. */
+  sleep?(ms: number): Promise<void>;
+}
+
+interface RetryContext {
+  accountId: string;
+  triggeredBy: string;
+  action: string;
+  symbol?: string;
+}
+
+/**
+ * Retries a transient failure of an already-safe exit REST call inside the
+ * emergency flatten sequence. Non-transient errors (4xx, 418, breaker open)
+ * propagate at once to the existing failure reporting.
+ */
+async function retryExit<T>(
+  operation: () => Promise<T>,
+  deps: EmergencyFlattenDeps,
+  context: RetryContext,
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await operation();
+    } catch (err) {
+      const hint = transientRetryHintMs(err);
+      if (hint == null || attempt >= EXIT_MUTATION_MAX_ATTEMPTS) throw err;
+      const delayMs = exitRetryDelayMs(attempt, hint);
+      audit("operator", "emergency.flatten.retrying", {
+        ...context,
+        attempt,
+        maxAttempts: EXIT_MUTATION_MAX_ATTEMPTS,
+        delayMs,
+        error: String(err),
+      });
+      await (deps.sleep ?? defaultSleep)(delayMs);
+    }
+  }
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export interface EmergencyFlattenFailure {
@@ -110,7 +157,11 @@ async function executeFlatten(
 
   let openOrders: BinanceOrder[] = [];
   try {
-    openOrders = await deps.getOpenOrders();
+    openOrders = await retryExit(() => deps.getOpenOrders(), deps, {
+      accountId,
+      triggeredBy,
+      action: "snapshot_orders",
+    });
   } catch (err) {
     failures.push({ action: "snapshot_orders", error: String(err) });
     audit("operator", "emergency.flatten.failure", { accountId, triggeredBy, action: "snapshot_orders", error: String(err) });
@@ -118,7 +169,11 @@ async function executeFlatten(
 
   let positions: EmergencyPosition[] = [];
   try {
-    positions = await deps.getOpenPositions();
+    positions = await retryExit(() => deps.getOpenPositions(), deps, {
+      accountId,
+      triggeredBy,
+      action: "snapshot_positions",
+    });
   } catch (err) {
     failures.push({ action: "close_position", error: `Unable to snapshot positions: ${String(err)}` });
     audit("operator", "emergency.flatten.failure", { accountId, triggeredBy, action: "close_position", error: String(err) });
@@ -192,7 +247,12 @@ async function cancelRegularOrders(
     const symbolOrders = openOrders.filter((order) => order.symbol === symbol && order.kind !== "algo");
     if (symbolOrders.length === 0) continue;
     try {
-      const canceled = await deps.cancelAllOpenOrders(symbol);
+      const canceled = await retryExit(() => deps.cancelAllOpenOrders(symbol), deps, {
+        accountId,
+        triggeredBy,
+        action: "cancel_orders",
+        symbol,
+      });
       for (const order of canceled.length > 0 ? canceled : symbolOrders) {
         canceledOrderIds.push(order.clientOrderId);
         const intent = findByClientOrderId(order.clientOrderId, profile);
@@ -229,7 +289,7 @@ async function cancelAlgoOrders(
   for (const symbol of symbols) {
     let attempt: AlgoCancelAttempt;
     try {
-      attempt = await attemptAlgoCancel(symbol, deps);
+      attempt = await attemptAlgoCancel(symbol, deps, { accountId, triggeredBy });
     } catch (err) {
       attempt = { seen: [], remaining: [], error: String(err) };
     }
@@ -255,18 +315,34 @@ async function cancelAlgoOrders(
 }
 
 /** One cancel round: list, cancel all conditional orders, then verify. */
-async function attemptAlgoCancel(symbol: string, deps: EmergencyFlattenDeps): Promise<AlgoCancelAttempt> {
-  const seen = await deps.getOpenAlgoOrders(symbol);
+async function attemptAlgoCancel(
+  symbol: string,
+  deps: EmergencyFlattenDeps,
+  context: { accountId: string; triggeredBy: string },
+): Promise<AlgoCancelAttempt> {
+  const seen = await retryExit(() => deps.getOpenAlgoOrders(symbol), deps, {
+    ...context,
+    action: "list_algo_orders",
+    symbol,
+  });
   if (seen.length === 0) return { seen, remaining: [], error: null };
   let error: string | null = null;
   try {
-    await deps.cancelAllAlgoOrders(symbol);
+    await retryExit(() => deps.cancelAllAlgoOrders(symbol), deps, {
+      ...context,
+      action: "cancel_algo_orders",
+      symbol,
+    });
   } catch (err) {
     error = String(err);
   }
   let remaining: EmergencyAlgoOrder[];
   try {
-    remaining = await deps.getOpenAlgoOrders(symbol);
+    remaining = await retryExit(() => deps.getOpenAlgoOrders(symbol), deps, {
+      ...context,
+      action: "verify_algo_orders",
+      symbol,
+    });
   } catch (err) {
     const detail = `verification failed: ${String(err)}`;
     return { seen, remaining: seen, error: error ? `${error}; ${detail}` : detail };
@@ -337,7 +413,7 @@ async function retryAlgoCancels(
     if (first.error === null && first.remaining.length === 0) continue;
     let retry: AlgoCancelAttempt;
     try {
-      retry = await attemptAlgoCancel(symbol, deps);
+      retry = await attemptAlgoCancel(symbol, deps, { accountId, triggeredBy });
     } catch (err) {
       retry = { seen: [], remaining: [], error: String(err) };
     }

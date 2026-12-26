@@ -323,6 +323,18 @@ export const MIGRATIONS: Migration[] = [
          ON alert_outbox(delivered_at, next_attempt_at)`,
     ],
   },
+  {
+    version: 14,
+    name: "M0014 order_events stream dedupe key",
+    up: [
+      // Re-sent user-stream events must not insert duplicate rows or re-emit
+      // updates. Existing rows keep NULL (SQLite allows multiple NULLs in a
+      // unique index); new stream rows carry a stable dedupe key hash.
+      `ALTER TABLE order_events ADD COLUMN dedupe_key TEXT`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_order_events_dedupe
+         ON order_events(profile_id, dedupe_key)`,
+    ],
+  },
 ];
 
 const PROFILE_CHECK =

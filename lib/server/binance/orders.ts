@@ -30,7 +30,13 @@ import type { FreezeCode } from "./freeze";
 import type { SymbolConstraints } from "./filters";
 import { validateAgainstConstraints, validateMarketQty } from "./filters";
 import { checkRisk, type RiskSnapshot } from "./risk";
-import { EMERGENCY_MAX_WAIT_MS, withEmergencyMutation, withRiskMutation } from "./mutation-queue";
+import { withPriorityMutation, withRiskMutation } from "./mutation-queue";
+import {
+  EXIT_MUTATION_MAX_ATTEMPTS,
+  TransientMutationError,
+  exitRetryDelayMs,
+  transientRetryHintMs,
+} from "./retry";
 import {
   createIntent as createIntentRecord,
   findByClientOrderId as findIntentByClientOrderId,
@@ -38,7 +44,7 @@ import {
   updateIntent as updateIntentRecord,
   type OrderIntent,
 } from "./intents";
-import { applyAccountSnapshot, applyPositionSnapshot, liveState, rememberAlgoOrder, rememberOrder } from "./state";
+import { applyAccountSnapshot, applyPositionSnapshot, hasOrphanAlgoOrders, liveState, rememberAlgoOrder, rememberOrder } from "./state";
 import type { AccountResponse, AlgoCancelAck, BinanceAlgoOrder, BinanceOrder, PlaceAlgoOrderParams, PositionRiskRow } from "./types";
 import { trackOrderCanceled, trackOrderRejected, trackOrderSubmitted, trackOrderSubmissionDuration } from "../metrics/instrument";
 import { normalMutationBlock } from "../profile/admission";
@@ -481,6 +487,9 @@ export class OrderService {
     if (this.uncertainIntents().some((intent) => intent.symbol === input.symbol)) {
       return `Reverse for ${input.symbol} is blocked while an order outcome remains uncertain`;
     }
+    if (hasOrphanAlgoOrders(input.symbol)) {
+      return `Reverse for ${input.symbol} is blocked while a previous exit order is being cancelled`;
+    }
     if (!this.deps.cfg.reverseEnabled) {
       return "Reverse is disabled. Close the position, then open the opposite side.";
     }
@@ -825,6 +834,18 @@ export class OrderService {
         trackOrderRejected(clientOrderId, input.symbol, msg);
         audit("operator", "order.rejected.validation", { symbol: input.symbol, clientOrderId, errors: validation.errors });
       }
+      return { ok: false, clientOrderId, error: msg };
+    }
+
+    // Orphan-leg entry guard: while a leftover exit leg for this symbol is
+    // confirmed live (or its cancel is not yet confirmed), new exposure is
+    // blocked. A stale closePosition leg would otherwise close the new position.
+    const orphanBlocked =
+      !input.closePosition && !input.emergencyClose && !input.reduceOnly && !input.isClose && hasOrphanAlgoOrders(input.symbol);
+    if (orphanBlocked && !protectionRecovery) {
+      const msg = `ORPHAN_EXIT_ACTIVE: a previous exit order for ${input.symbol} is still being cancelled; wait for cancellation confirmation`;
+      trackOrderRejected(clientOrderId, input.symbol, msg);
+      audit("operator", "order.blocked.orphan_exit", { symbol: input.symbol, clientOrderId });
       return { ok: false, clientOrderId, error: msg };
     }
 
@@ -1254,10 +1275,37 @@ export class OrderService {
   }
 
   async cancelOrder(clientOrderId: string, symbol: string): Promise<OrderResult> {
-    return withRiskMutation(() => this.cancelOrderSerialized(clientOrderId, symbol));
+    // High lane: cancels never queue behind reconciliation reads or new orders.
+    // Exit mutation: retried with backoff on transient failures, with the
+    // wait outside the lock so nothing queues behind a retry sleep.
+    for (let attempt = 1; ; attempt++) {
+      const finalAttempt = attempt >= EXIT_MUTATION_MAX_ATTEMPTS;
+      try {
+        return await withPriorityMutation(() =>
+          this.cancelOrderSerialized(clientOrderId, symbol, finalAttempt),
+        );
+      } catch (err) {
+        const hint = transientRetryHintMs(err);
+        if (hint == null || finalAttempt) throw err;
+        const delayMs = exitRetryDelayMs(attempt, hint);
+        audit("operator", "order.cancel.retrying", {
+          symbol,
+          clientOrderId,
+          attempt,
+          maxAttempts: EXIT_MUTATION_MAX_ATTEMPTS,
+          delayMs,
+          error: String(err),
+        });
+        await this.sleep(delayMs);
+      }
+    }
   }
 
-  private async cancelOrderSerialized(clientOrderId: string, symbol: string): Promise<OrderResult> {
+  private async cancelOrderSerialized(
+    clientOrderId: string,
+    symbol: string,
+    finalAttempt = true,
+  ): Promise<OrderResult> {
     const blocked = normalMutationBlock();
     if (blocked) return { ok: false, clientOrderId, error: blocked };
     const intent = this.findIntent(clientOrderId);
@@ -1301,6 +1349,12 @@ export class OrderService {
         return { ok: false, clientOrderId, error: message, errorCode: err.code };
       }
       if (classifyBinanceError(err) === "unknown_outcome") {
+        if (!finalAttempt) {
+          throw new TransientMutationError(
+            `cancel returned HTTP ${(err as BinanceApiError).httpStatus}; retrying`,
+            (err as BinanceApiError).retryAfterMs,
+          );
+        }
         this.updateIntent(clientOrderId, {
           status: "CANCEL_UNKNOWN",
           lastState: JSON.stringify({ code: (err as BinanceApiError).code, msg: (err as BinanceApiError).exchangeMsg, httpStatus: (err as BinanceApiError).httpStatus }),
@@ -1356,6 +1410,7 @@ export class OrderService {
         }
       }
       if (err instanceof TransportTimeoutError) {
+        if (!finalAttempt) throw new TransientMutationError("cancel request timed out; retrying");
         this.updateIntent(clientOrderId, { status: "CANCEL_UNKNOWN" });
         this.deps.freeze("cancel request timed out; outcome unknown", "CANCEL_UNKNOWN");
         audit("operator", "order.cancel.timeout_unknown", { symbol, clientOrderId });
@@ -1365,67 +1420,66 @@ export class OrderService {
       // Infrastructure failure, not a business rejection: rethrow untouched so
       // runBrokerMutation can answer 503 circuit_open. Intent stays live.
       if (err instanceof CircuitBreakerOpenError) throw err;
+      const transientHint = transientRetryHintMs(err);
+      if (!finalAttempt && transientHint != null) {
+        // 429 or network failure: safe to retry the cancel.
+        const message =
+          err instanceof BinanceApiError
+            ? `cancel returned HTTP ${err.httpStatus}; retrying`
+            : `cancel transport failed; retrying`;
+        throw new TransientMutationError(message, transientHint);
+      }
       const msg = err instanceof BinanceApiError ? err.exchangeMsg : String(err);
       this.updateIntent(clientOrderId, { status: "SUBMITTED", lastState: JSON.stringify({ cancelError: msg }) });
       return { ok: false, clientOrderId, error: `Cancel failed: ${msg}` };
     }
   }
 
-  /** Emergency-only close using exchange truth and bypassing normal submission gates. */
-  async emergencyClosePosition(symbol: string, positionAmt?: string): Promise<OrderResult> {
-    // Priority lane: front of the waiting line, never preempting the running
-    // task. A wait over the budget proceeds without the lock, which is safe
-    // only because this path re-reads the position, sends reduce-only and
-    // verifies the result afterwards.
-    const { result, waitedOut } = await withEmergencyMutation(
-      () => this.emergencyCloseSerialized(symbol, positionAmt),
-      this.deps.emergencyMaxWaitMs ?? EMERGENCY_MAX_WAIT_MS,
-    );
-    if (waitedOut) {
-      audit("operator", "position.emergency.priority_lane_timeout", {
-        symbol,
-        maxWaitMs: this.deps.emergencyMaxWaitMs ?? EMERGENCY_MAX_WAIT_MS,
-      });
-      await this.verifyEmergencyFlat(symbol, result);
-    }
-    return result;
-  }
-
   /**
-   * Post-close verification for the degraded emergency lane: nothing may be
-   * left open. Runs only after a lock-timeout (the normal path's caller keeps
-   * its existing contract).
+   * Emergency-only close using exchange truth and bypassing normal submission
+   * gates. Runs in the high-priority lane and ALWAYS under the mutation lock:
+   * an earlier lock-less bypass let a concurrent protection placement race the
+   * close into a -4509 rejection.
    */
-  private async verifyEmergencyFlat(symbol: string, result: OrderResult): Promise<void> {
-    if (!result.ok) return;
-    try {
-      const rows = await this.deps.rest.getPositionRiskEmergency(symbol);
-      const remaining = rows.find((row) => row.symbol === symbol && !isZero(parseDec(row.positionAmt)));
-      if (!remaining) return;
-      audit("operator", "position.emergency.position_remaining", {
-        symbol,
-        positionAmt: remaining.positionAmt,
-        severity: "high",
-      }, undefined, this.persistenceProfile);
-      alert(`position_emergency_remaining:${symbol}`, {
-        symbol,
-        positionAmt: remaining.positionAmt,
-        severity: "high",
-      });
-    } catch (err) {
-      audit("operator", "position.emergency.verify_failed", {
-        symbol,
-        error: String(err),
-        severity: "high",
-      }, undefined, this.persistenceProfile);
+  async emergencyClosePosition(symbol: string, positionAmt?: string): Promise<OrderResult> {
+    // Exit mutation: retried with backoff on transient failures. The retry
+    // wait is outside the lock; every attempt re-reads exchange truth, so a
+    // retry after an uncertain first attempt cannot double-close.
+    for (let attempt = 1; ; attempt++) {
+      const finalAttempt = attempt >= EXIT_MUTATION_MAX_ATTEMPTS;
+      try {
+        return await withPriorityMutation(() =>
+          this.emergencyCloseSerialized(symbol, positionAmt, finalAttempt),
+        );
+      } catch (err) {
+        const hint = transientRetryHintMs(err);
+        if (hint == null || finalAttempt) throw err;
+        const delayMs = exitRetryDelayMs(attempt, hint);
+        audit("operator", "position.emergency.close_retrying", {
+          symbol,
+          attempt,
+          maxAttempts: EXIT_MUTATION_MAX_ATTEMPTS,
+          delayMs,
+          error: String(err),
+        });
+        await this.sleep(delayMs);
+      }
     }
   }
 
-  private async emergencyCloseSerialized(symbol: string, positionAmt?: string): Promise<OrderResult> {
-    return this.emergencyCloseIntent(symbol, positionAmt);
+  private async emergencyCloseSerialized(
+    symbol: string,
+    positionAmt?: string,
+    finalAttempt = true,
+  ): Promise<OrderResult> {
+    return this.emergencyCloseIntent(symbol, positionAmt, finalAttempt);
   }
 
-  private async emergencyCloseIntent(symbol: string, positionAmt?: string): Promise<OrderResult> {
+  private async emergencyCloseIntent(
+    symbol: string,
+    positionAmt?: string,
+    finalAttempt = true,
+  ): Promise<OrderResult> {
       const rows = positionAmt
         ? [{ symbol, positionAmt }]
         : await this.deps.rest.getPositionRiskEmergency(symbol);
@@ -1443,6 +1497,10 @@ export class OrderService {
         }
       } catch (err) {
         if (err instanceof CircuitBreakerOpenError) throw err;
+        const hint = transientRetryHintMs(err);
+        if (!finalAttempt && hint != null) {
+          throw new TransientMutationError(`Unable to cancel existing orders for ${symbol}; retrying`, hint);
+        }
         const message = err instanceof BinanceApiError ? err.exchangeMsg : String(err);
         return { ok: false, clientOrderId: "", error: `Unable to cancel existing orders for ${symbol}: ${message}` };
       }
@@ -1481,6 +1539,11 @@ export class OrderService {
             }),
         },
       );
+    if (!result.ok && !finalAttempt && result.failureKind === "transient_or_uncertain") {
+      throw new TransientMutationError(
+        result.error ?? `Emergency close outcome uncertain for ${symbol}; retrying`,
+      );
+    }
     if (result.ok) deleteProtectionIntent(symbol, this.persistenceProfile);
     return result;
   }
@@ -1503,11 +1566,30 @@ export class OrderService {
   async closePosition(symbol: string): Promise<OrderResult> {
     // The whole close — read, reduce-only attempt, demo fallback, resubmit —
     // runs under the mutation queue so verification and resubmit cannot race
-    // another mutation into an opening order.
-    return withRiskMutation(() => this.closePositionSerialized(symbol));
+    // another mutation into an opening order. High lane: never queues behind
+    // reconciliation reads or new order submission. Exit mutation: transient
+    // failures before submission are retried with backoff outside the lock.
+    for (let attempt = 1; ; attempt++) {
+      const finalAttempt = attempt >= EXIT_MUTATION_MAX_ATTEMPTS;
+      try {
+        return await withPriorityMutation(() => this.closePositionSerialized(symbol, finalAttempt));
+      } catch (err) {
+        const hint = transientRetryHintMs(err);
+        if (hint == null || finalAttempt) throw err;
+        const delayMs = exitRetryDelayMs(attempt, hint);
+        audit("operator", "position.close.retrying", {
+          symbol,
+          attempt,
+          maxAttempts: EXIT_MUTATION_MAX_ATTEMPTS,
+          delayMs,
+          error: String(err),
+        });
+        await this.sleep(delayMs);
+      }
+    }
   }
 
-  private async closePositionSerialized(symbol: string): Promise<OrderResult> {
+  private async closePositionSerialized(symbol: string, finalAttempt = true): Promise<OrderResult> {
     // Emergency closes must not rely on a stale stream snapshot. If the
     // exchange cannot provide position truth, fail closed and send no order.
     let rows;
@@ -1515,6 +1597,10 @@ export class OrderService {
       rows = await this.deps.rest.getPositionRisk(symbol);
     } catch (err) {
       if (err instanceof CircuitBreakerOpenError) throw err;
+      const hint = transientRetryHintMs(err);
+      if (!finalAttempt && hint != null) {
+        throw new TransientMutationError(`Unable to verify position for ${symbol}; retrying`, hint);
+      }
       return { ok: false, clientOrderId: "", error: `Unable to verify position for ${symbol}: ${String(err)}` };
     }
     const row = rows.find((candidate) => candidate.symbol === symbol && !isZero(parseDec(candidate.positionAmt)));
@@ -1530,6 +1616,10 @@ export class OrderService {
     } catch (err) {
       if (err instanceof SubmissionBlockedError) return { ok: false, clientOrderId: "", error: err.message };
       if (err instanceof CircuitBreakerOpenError) throw err;
+      const hint = transientRetryHintMs(err);
+      if (!finalAttempt && hint != null) {
+        throw new TransientMutationError(`Unable to cancel conditional orders for ${symbol}; retrying`, hint);
+      }
       return { ok: false, clientOrderId: "", error: `Unable to cancel conditional orders for ${symbol}: ${String(err)}` };
     }
 
@@ -1694,6 +1784,39 @@ export class OrderService {
         ...(input.slPrice ? { sl: result } : {}),
       };
     }
+
+    // Exchange truth before placement. A close that filled on the exchange can
+    // arrive before its ACCOUNT_UPDATE, so local state may still show the
+    // position as open. A closePosition TP/SL sent in that window is rejected
+    // with -4509. Read the exchange position here, under the mutation lock, so
+    // a close and a protection placement can never race each other.
+    try {
+      const freshRows = await this.deps.rest.getPositionRisk(input.symbol);
+      const stillOpen = freshRows.some(
+        (row) => row.symbol === input.symbol && !isZero(parseDec(row.positionAmt)),
+      );
+      if (!stillOpen) {
+        deleteProtectionIntent(input.symbol, this.persistenceProfile);
+        this.deps.emit("account-update", { at: Date.now(), protection: input.symbol, status: null });
+        audit("operator", "position.protection.position_closed", {
+          symbol: input.symbol,
+          side: pos.side,
+        }, undefined, this.persistenceProfile);
+        const result = failed(`No open position for ${input.symbol}`);
+        return {
+          ...(input.tpPrice ? { tp: result } : {}),
+          ...(input.slPrice ? { sl: result } : {}),
+        };
+      }
+    } catch (err) {
+      if (err instanceof CircuitBreakerOpenError) throw err;
+      const result = failed(`Unable to verify position for ${input.symbol}: ${String(err)}`);
+      return {
+        ...(input.tpPrice ? { tp: result } : {}),
+        ...(input.slPrice ? { sl: result } : {}),
+      };
+    }
+
     if (!persistIntent) {
       const recoveryBlock = this.protectionRecoveryBlock(this.deps.cfg, input.symbol);
       if (recoveryBlock) {

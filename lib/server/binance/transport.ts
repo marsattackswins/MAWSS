@@ -39,6 +39,14 @@ export class TransportTimeoutError extends Error {
   }
 }
 
+/** Network-level failure (DNS, reset, refused): no HTTP response was received. */
+export class TransportNetworkError extends Error {
+  constructor(url: string, cause?: unknown) {
+    super(`Transport network error: ${url}: ${cause instanceof Error ? cause.message : String(cause)}`);
+    this.name = "TransportNetworkError";
+  }
+}
+
 class FetchTransport implements HttpTransport {
   async request(opts: HttpRequestOptions): Promise<HttpResponse> {
     const controller = new AbortController();
@@ -57,7 +65,7 @@ class FetchTransport implements HttpTransport {
       return { status: res.status, headers, body: await res.text() };
     } catch (err) {
       if (controller.signal.aborted) throw new TransportTimeoutError(opts.url);
-      throw err;
+      throw new TransportNetworkError(opts.url, err);
     } finally {
       clearTimeout(timer);
     }

@@ -168,6 +168,10 @@ describe("typed freeze reasons", () => {
     getDb().prepare(`DELETE FROM freeze_reasons WHERE profile_id = ?`).run(profile.id);
     setRuntime(RUNTIME_KEYS.frozen, "true", 1_700_000_000_000, profile);
     setRuntime(RUNTIME_KEYS.frozenReason, "reconciliation drift", 1_700_000_000_000, profile);
+    // Also remove later additions to order_events so the schema matches a true
+    // pre-M0012 database (the ALTER in M0014 then applies cleanly).
+    getDb().exec(`DROP INDEX IF EXISTS idx_order_events_dedupe`);
+    getDb().exec(`ALTER TABLE order_events DROP COLUMN dedupe_key`);
     getDb().pragma("user_version = 11");
     runMigrations(getDb());
 

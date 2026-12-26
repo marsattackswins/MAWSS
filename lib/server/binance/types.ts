@@ -242,6 +242,8 @@ export interface OrderTradeUpdateEvent {
     n?: string;
     /** Asset the commission was charged in (e.g. USDT, BNB). */
     N?: string;
+    /** closePosition order: the whole position closes when it fills. */
+    cp?: boolean;
     T: number;
   };
 }

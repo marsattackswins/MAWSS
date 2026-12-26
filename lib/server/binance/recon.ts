@@ -19,7 +19,7 @@ import { fillExists, isAlgoOrphanCleanupPending, isAlgoStateStale, isOrphanedAlg
 import { cancelOrphanedClosePositionAlgos } from "./algo-orphans";
 import { isTerminalStatus } from "./types";
 import { getReconciliationBreaker } from "../resilience/breakers";
-import { withRiskMutation } from "./mutation-queue";
+import { getMutationEpoch, withRiskMutation } from "./mutation-queue";
 import { trackReconRun, updateTradingGauges } from "../metrics/instrument";
 import { eq, parseDec } from "./decimal";
 import { audit } from "../audit/log";
@@ -72,6 +72,8 @@ export interface ReconResult {
   diffs: string[];
   startedAt: number;
   finishedAt: number;
+  /** True when a mutation raced the pass reads and the pass was dropped. */
+  skipped?: boolean;
 }
 
 export interface ReconDeps {
@@ -150,10 +152,34 @@ export function chunkUserTradeWindows(
  */
 export class Reconciler {
   private readonly persistenceProfile: PersistenceProfile;
+  /** Serializes whole passes (reads stay outside the mutation lock). */
+  private passTail: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: ReconDeps) {
     this.persistenceProfile = deps.persistenceProfile ?? activePersistenceProfile();
     assertPersistenceProfile(this.persistenceProfile);
+  }
+
+  private async serializePass<T>(run: () => Promise<T>): Promise<T> {
+    const previous = this.passTail;
+    let release!: () => void;
+    this.passTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await run();
+    } finally {
+      release();
+    }
+  }
+
+  private async withSettleLock<T>(
+    run: () => Promise<T>,
+  ): Promise<T> {
+    // mutationEpoch:false — the settle phase applies reads validated against
+    // the epoch; it must not invalidate itself.
+    return withRiskMutation(run, { mutationEpoch: false });
   }
 
   private isCurrent(): boolean {
@@ -174,7 +200,7 @@ export class Reconciler {
     // close is never stalled behind a history sweep.
     const backfillDiffs = await this.runBackfillUnlocked(trigger);
     if (!backfillDiffs) return this.cancelled();
-    return withRiskMutation(() => this.runSerialized(trigger, backfillDiffs));
+    return this.serializePass(() => this.runSerialized(trigger, backfillDiffs));
   }
 
   /**
@@ -205,7 +231,7 @@ export class Reconciler {
       if (!this.isCurrent()) return result;
       // The legacy reconciliation body returns an error result so it can
       // persist diagnostics. Convert that result into a breaker failure too.
-      if (result.result === "error") {
+      if (result.result === "error" && !result.skipped) {
         try {
           await breaker.execute(async () => {
             throw new Error(result.diffs.join("; ") || "reconciliation failed");
@@ -236,37 +262,70 @@ export class Reconciler {
 
   private async runUnprotected(trigger: string, backfillDiffs: string[]): Promise<ReconResult> {
     const startedAt = Date.now();
-    // The fill backfill already ran before the mutation lock; carry its diffs
-    // into this pass's record.
+    // The fill backfill already ran before this pass; carry its diffs into
+    // this pass's record.
     const diffs: string[] = [...backfillDiffs];
     let result: ReconResult["result"] = "ok";
-    let positionSnapshotFresh = false;
     try {
       if (!this.isCurrent()) return this.cancelled();
+      const readEpoch = getMutationEpoch();
+
+      // ---- Read phase: NO mutation lock. Slow exchange reads never block
+      // order submit, cancel, close or flatten.
       await this.deps.snapshot();
-      positionSnapshotFresh = true;
       if (!this.isCurrent()) return this.cancelled();
 
       await this.cleanupOrphanedConditionalOrders(diffs);
       if (!this.isCurrent()) return this.cancelled();
 
-      const openOrders = liveState().openOrders;
-      const intentSync = await this.reconcileActiveIntents(openOrders, diffs);
-      if (!this.isCurrent()) return this.cancelled();
-      result = intentSync.result;
-      if (positionSnapshotFresh) await this.reconcileProtectionIntents();
-      if (!this.isCurrent()) return this.cancelled();
-
-      for (const o of openOrders.values()) {
-        if (!intentSync.seenClientIds.has(o.clientOrderId)) {
-          result = "drift";
-          diffs.push(`open order ${o.clientOrderId} (${o.symbol} ${o.type}) exists on exchange without an intent`);
-        }
+      const activeIntents = findActiveIntents(this.persistenceProfile);
+      const intentStates = new Map<string, IntentExchangeState | null>();
+      for (const intent of activeIntents) {
+        if (!this.isCurrent()) return this.cancelled();
+        intentStates.set(intent.clientOrderId, await this.queryIntentExchangeState(intent));
       }
 
+      // ---- Settle phase: short exclusive lock, no exchange reads. If any
+      // mutation was requested since the reads started, drop this pass.
+      const queuedRestores: Array<() => Promise<void>> = [];
+      const settled = await this.withSettleLock(async () => {
+        if (!this.isCurrent()) return "cancelled" as const;
+        if (getMutationEpoch() !== readEpoch) return "stale" as const;
+        const openOrders = new Map(liveState().openOrders);
+        const intentSync = this.applyActiveIntentStates(activeIntents, intentStates, openOrders, diffs);
+        result = intentSync.result;
+        await this.reconcileProtectionIntents(queuedRestores);
+        for (const o of openOrders.values()) {
+          if (!intentSync.seenClientIds.has(o.clientOrderId)) {
+            result = "drift";
+            diffs.push(`open order ${o.clientOrderId} (${o.symbol} ${o.type}) exists on exchange without an intent`);
+          }
+        }
+        if (result === "drift") {
+          this.deps.freeze(`reconciliation drift: ${diffs.join("; ").slice(0, 300)}`, "RECON_DRIFT");
+        }
+        return "ok" as const;
+      });
+      if (settled === "cancelled") return this.cancelled();
+      if (settled === "stale") {
+        // A mutation/event raced the reads. Do not apply stale reads, do not
+        // freeze, and do not count as a breaker failure.
+        const now = Date.now();
+        return {
+          result: "error",
+          diffs: ["reconciliation deferred: a mutation raced the read phase"],
+          startedAt,
+          finishedAt: now,
+          skipped: true,
+        };
+      }
       if (!this.isCurrent()) return this.cancelled();
-      if (result === "drift") {
-        this.deps.freeze(`reconciliation drift: ${diffs.join("; ").slice(0, 300)}`, "RECON_DRIFT");
+
+      // ---- Post phase: outside the lock. Protection restores are real
+      // mutations, so each one takes the mutation queue itself.
+      for (const restore of queuedRestores) {
+        if (!this.isCurrent()) return this.cancelled();
+        await restore();
       }
     } catch (err) {
       if (!this.isCurrent()) return this.cancelled();
@@ -277,28 +336,30 @@ export class Reconciler {
     }
     if (!this.isCurrent()) return this.cancelled();
     const finishedAt = Date.now();
+    const finalResult = result as ReconResult["result"];
     assertPersistenceProfile(this.persistenceProfile);
     getDb()
       .prepare(
         `INSERT INTO reconciliation_runs (profile_id, started_at, finished_at, trigger, result, details) VALUES (?, ?, ?, ?, ?, ?)`,
       )
-      .run(this.persistenceProfile.id, startedAt, finishedAt, trigger, result, redactJson({ diffs }));
-    setLastRecon({ lastRunAt: finishedAt, lastResult: result, driftCount: result === "drift" ? 1 : 0 });
+      .run(this.persistenceProfile.id, startedAt, finishedAt, trigger, finalResult, redactJson({ diffs }));
+    setLastRecon({ lastRunAt: finishedAt, lastResult: finalResult, driftCount: finalResult === "drift" ? 1 : 0 });
     // Unfreeze only after this pass is recorded: a freeze that clears on a
     // clean recon needs that recon to exist in reconciliation_runs, otherwise
     // the healing pass could never clear it and a second clean pass was
     // required.
-    if (result === "ok") this.deps.unfreeze();
-    return { result, diffs, startedAt, finishedAt };
+    if (finalResult === "ok") this.deps.unfreeze();
+    return { result: finalResult, diffs, startedAt, finishedAt };
   }
 
-  private async reconcileProtectionIntents(): Promise<void> {
+  private async reconcileProtectionIntents(queuedRestores: Array<() => Promise<void>>): Promise<void> {
     for (const intent of listProtectionIntents(this.persistenceProfile)) {
       if (!this.isCurrent()) return;
       await checkPositionProtection(intent.symbol, {
         persistenceProfile: this.persistenceProfile,
         restoreProtection: this.deps.restoreProtection,
         isCurrent: () => this.isCurrent(),
+        queueRestore: (_symbol, attempt) => queuedRestores.push(attempt),
       });
     }
   }
@@ -387,18 +448,19 @@ export class Reconciler {
       : null;
   }
 
-  private async reconcileActiveIntents(
+  /** Applies prefetched intent states under the settle lock (no REST). */
+  private applyActiveIntentStates(
+    activeIntents: OrderIntent[],
+    intentStates: ReadonlyMap<string, IntentExchangeState | null>,
     openOrders: ReadonlyMap<string, unknown>,
     diffs: string[],
-  ): Promise<{ result: ReconResult["result"]; seenClientIds: Set<string> }> {
+  ): { result: ReconResult["result"]; seenClientIds: Set<string> } {
     let result: ReconResult["result"] = "ok";
     const seenClientIds = new Set<string>();
 
-    for (const intent of findActiveIntents(this.persistenceProfile)) {
-      if (!this.isCurrent()) return { result: "error", seenClientIds };
+    for (const intent of activeIntents) {
       seenClientIds.add(intent.clientOrderId);
-      const state = await this.queryIntentExchangeState(intent);
-      if (!this.isCurrent()) return { result: "error", seenClientIds };
+      const state = intentStates.get(intent.clientOrderId) ?? null;
       if (state?.unresolvedActual) {
         // Never infer FILLED from a conditional status. Link the actual order
         // (when known) and let a later pass read its real outcome.
@@ -542,6 +604,11 @@ export interface ProtectionCheckDeps {
   /** Omitted by callers that only classify protection (no restore attempts). */
   restoreProtection?(intent: ProtectionIntent): Promise<unknown>;
   isCurrent?(): boolean;
+  /**
+   * Reconciliation hands the restore attempt to its post phase so the network
+   * mutation runs outside the settle lock. Without it the attempt runs inline.
+   */
+  queueRestore?(symbol: string, attempt: () => Promise<void>): void;
 }
 
 /**
@@ -661,38 +728,56 @@ export async function checkPositionProtection(
     restoreRetries.delete(retryKey);
     return;
   }
-  markProtectionRestoreAttempted(symbol, now, deps.persistenceProfile);
-  try {
-    await deps.restoreProtection(intent);
-    restoreRetries.delete(retryKey);
-  } catch (err) {
-    const attempts = (retry?.attempts ?? 0) + 1;
-    const startedAt = retry?.startedAt ?? now;
-    const severity = attempts >= 3 ? "critical" : "high";
-    const restoreError = `Protection restore attempt ${attempts} failed: ${String(err)}`;
-    setProtectionStatus(symbol, "UNPROTECTED", restoreError, deps.persistenceProfile);
-    audit("operator", "position.protection.restore_failed", { symbol, attempts, severity, error: String(err) }, undefined, deps.persistenceProfile);
-    alert(`position_protection_restore_failed:${symbol}`, { symbol, attempts, severity, error: String(err) });
-    log.error("position protection restore failed", { symbol, attempts, severity, error: String(err) });
-    if (now - startedAt >= PROTECTION_RESTORE_RETRY_MAX_MS) {
-      // Ten minutes of retries exhausted: stop, and say so in the audit trail.
+
+  const attemptRestore = async (): Promise<void> => {
+    if (deps.isCurrent && !deps.isCurrent()) return;
+    // Re-check live state: this may run outside the settle lock.
+    if (isProtectionIntentLocked(symbol, deps.persistenceProfile)) return;
+    const latest = getProtectionIntent(symbol, deps.persistenceProfile);
+    if (!latest || latest.status !== "PENDING_REPLACE") return;
+    if (Number(liveState().positions.get(symbol)?.qty ?? "0") === 0) {
       restoreRetries.delete(retryKey);
-      setProtectionStatus(
-        symbol,
-        "UNPROTECTED",
-        `Protection restore gave up after ${attempts} attempts in ${Math.round((now - startedAt) / 1000)}s: ${String(err)}`,
-        deps.persistenceProfile,
-      );
-      audit("operator", "position.protection.restore_abandoned", { symbol, attempts, error: String(err) }, undefined, deps.persistenceProfile);
-      log.error("position protection restore abandoned", { symbol, attempts });
-    } else {
-      restoreRetries.set(retryKey, {
-        startedAt,
-        attempts,
-        nextAttemptAt: now + restoreRetryDelayMs(attempts),
-      });
+      return;
     }
+    const attemptAt = Date.now();
+    markProtectionRestoreAttempted(symbol, attemptAt, deps.persistenceProfile);
+    try {
+      await deps.restoreProtection!(latest);
+      restoreRetries.delete(retryKey);
+    } catch (err) {
+      const attempts = (retry?.attempts ?? 0) + 1;
+      const startedAt = retry?.startedAt ?? attemptAt;
+      const severity = attempts >= 3 ? "critical" : "high";
+      const restoreError = `Protection restore attempt ${attempts} failed: ${String(err)}`;
+      setProtectionStatus(symbol, "UNPROTECTED", restoreError, deps.persistenceProfile);
+      audit("operator", "position.protection.restore_failed", { symbol, attempts, severity, error: String(err) }, undefined, deps.persistenceProfile);
+      alert(`position_protection_restore_failed:${symbol}`, { symbol, attempts, severity, error: String(err) });
+      log.error("position protection restore failed", { symbol, attempts, severity, error: String(err) });
+      if (attemptAt - startedAt >= PROTECTION_RESTORE_RETRY_MAX_MS) {
+        // Ten minutes of retries exhausted: stop, and say so in the audit trail.
+        restoreRetries.delete(retryKey);
+        setProtectionStatus(
+          symbol,
+          "UNPROTECTED",
+          `Protection restore gave up after ${attempts} attempts in ${Math.round((attemptAt - startedAt) / 1000)}s: ${String(err)}`,
+          deps.persistenceProfile,
+        );
+        audit("operator", "position.protection.restore_abandoned", { symbol, attempts, error: String(err) }, undefined, deps.persistenceProfile);
+        log.error("position protection restore abandoned", { symbol, attempts });
+      } else {
+        restoreRetries.set(retryKey, {
+          startedAt,
+          attempts,
+          nextAttemptAt: attemptAt + restoreRetryDelayMs(attempts),
+        });
+      }
+    }
+  };
+  if (deps.queueRestore) {
+    deps.queueRestore(symbol, attemptRestore);
+    return;
   }
+  await attemptRestore();
 }
 
 

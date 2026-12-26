@@ -192,6 +192,16 @@ export function isOrphanedAlgoOrder(symbol: string, clientOrderId: string): bool
   return orphanAlgoOrderIds.get(symbol)?.has(clientOrderId) ?? false;
 }
 
+/**
+ * True while a symbol has a leftover exit leg that is confirmed live on the
+ * exchange or whose cancellation is not yet confirmed. New exposure on the
+ * symbol is blocked until cleanup finishes so a stale closePosition leg can
+ * never close a fresh position.
+ */
+export function hasOrphanAlgoOrders(symbol: string): boolean {
+  return (orphanAlgoOrderIds.get(symbol)?.size ?? 0) > 0 || orphanAlgoCleanupPending.has(symbol);
+}
+
 /** Marks a locally known order terminal after a confirmed exchange cancel. */
 export function markOrderCanceledLocally(clientOrderId: string): void {
   const order = state.orders.get(clientOrderId);

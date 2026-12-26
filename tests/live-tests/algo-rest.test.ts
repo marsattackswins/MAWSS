@@ -137,7 +137,7 @@ describe("Binance Algo Order REST methods", () => {
     expect(http.calls).toHaveLength(0);
   });
 
-  test("honors a 429 Retry-After once before returning control to the caller", async () => {
+  test("a 429 Retry-After does not sleep inside the failing request; the next request waits for the cooldown", async () => {
     const waits: number[] = [];
     rest.setSleeperForTests(async (ms) => { waits.push(ms); });
     http.script("/fapi/v1/algoOrder", () => {
@@ -145,6 +145,7 @@ describe("Binance Algo Order REST methods", () => {
       response.headers = { "Retry-After": "2" };
       return response;
     });
+    http.route("/fapi/v1/openAlgoOrders", () => jsonRes([]));
 
     await expect(rest.placeAlgoOrder({
       algoType: "CONDITIONAL",
@@ -154,8 +155,15 @@ describe("Binance Algo Order REST methods", () => {
       triggerPrice: "49000",
       closePosition: true,
     })).rejects.toMatchObject({ httpStatus: 429, retryAfterMs: 2000 });
-    expect(waits).toEqual([2000]);
+    // No sleep inside the failing call: a lock held across it can be released at once.
+    expect(waits).toEqual([]);
     expect(http.calls).toHaveLength(1);
+
+    // The cooldown is applied by the limiter before the next request is sent.
+    await rest.getOpenAlgoOrders("BTCUSDT");
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toBeGreaterThan(1900);
+    expect(waits[0]).toBeLessThanOrEqual(2000);
   });
 
   test("418 pauses subsequent Binance requests until Retry-After expires", async () => {

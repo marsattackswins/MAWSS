@@ -94,6 +94,9 @@ interface LiveStore {
    * once the confirmed position matches it (or the TTL expires).
    */
   optimisticExits: Record<string, OptimisticExit>;
+  /** True while a UI order submission is in flight (double-submit guard). */
+  orderSubmitting: boolean;
+  setOrderSubmitting(v: boolean): void;
 
   setOptimisticExit(symbol: string, leg: "tp" | "sl", price: number | null): void;
   clearOptimisticExit(symbol: string, leg: "tp" | "sl"): void;
@@ -138,7 +141,9 @@ export const useLiveStore = create<LiveStore>()((set) => ({
   markPrice: null,
   notices: [],
   optimisticExits: {},
+  orderSubmitting: false,
 
+  setOrderSubmitting: (v) => set({ orderSubmitting: v }),
   setOptimisticExit: (symbol, leg, price) =>
     set((st) => ({
       optimisticExits: {

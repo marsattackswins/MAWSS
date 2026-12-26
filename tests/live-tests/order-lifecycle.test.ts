@@ -4,7 +4,7 @@ import { OrderService, type OrderServiceDeps, type ReferencePrice } from "@/lib/
 import { extractConstraints } from "@/lib/server/binance/filters";
 import type { RiskSnapshot } from "@/lib/server/binance/risk";
 import { createIntent, findByClientOrderId, updateIntent } from "@/lib/server/binance/intents";
-import { applyAccountEvent, liveState } from "@/lib/server/binance/state";
+import { applyAccountEvent, beginAlgoOrphanCleanup, finishAlgoOrphanCleanup, liveState } from "@/lib/server/binance/state";
 import { applyOpenOrdersSnapshot } from "@/lib/server/binance/state";
 import {
   getProtectionIntent,
@@ -196,6 +196,23 @@ function mockProtectionExchange(h: Harness, initial: Array<Record<string, unknow
   let onPostFailure: (() => void) | undefined;
   h.http.route("/fapi/v1/openOrders", () => jsonRes(orders));
   h.http.route("/fapi/v1/openAlgoOrders", () => jsonRes(algoOrders));
+  // Protection placement reads the fresh exchange position before sending a
+  // closePosition order; the mock exchange keeps the position open unless a
+  // test routes its own flat book.
+  h.http.route("/fapi/v2/positionRisk", () =>
+    jsonRes([
+      {
+        symbol: "BTCUSDT",
+        positionAmt: "0.001",
+        entryPrice: "49000",
+        markPrice: "50000",
+        unRealizedProfit: "1",
+        liquidationPrice: "0",
+        leverage: "1",
+        positionSide: "BOTH",
+      },
+    ]),
+  );
   h.http.route("/fapi/v1/algoOrder", () => {
     const request = h.http.calls[h.http.calls.length - 1];
     const url = new URL(request.url);
@@ -452,6 +469,24 @@ describe("order submission (testnet lifecycle via fake exchange)", () => {
     expect(placeCalls(h)).toHaveLength(1);
   });
 
+  test("new entry is blocked while an orphan exit leg awaits cancel confirmation", async () => {
+    const h = setup();
+    h.http.route("/fapi/v1/order", () => jsonRes(orderFixture({ clientOrderId: "og1", status: "NEW" })));
+    beginAlgoOrphanCleanup("BTCUSDT", ["orphan-sl"]);
+    try {
+      const blocked = await h.svc.submitOrder({ symbol: "BTCUSDT", side: "BUY", type: "MARKET", qty: "0.001", clientOrderId: "og1" });
+      expect(blocked.ok).toBe(false);
+      expect(blocked.error).toContain("ORPHAN_EXIT_ACTIVE");
+      expect(placeCalls(h)).toHaveLength(0);
+      expect(findByClientOrderId("og1")).toBeNull();
+      expect(getDb().prepare(`SELECT id FROM audit_log WHERE action = 'order.blocked.orphan_exit'`).get()).toBeTruthy();
+    } finally {
+      finishAlgoOrphanCleanup("BTCUSDT", []);
+    }
+    const allowed = await h.svc.submitOrder({ symbol: "BTCUSDT", side: "BUY", type: "MARKET", qty: "0.001", clientOrderId: "og2" });
+    expect(allowed.ok).toBe(true);
+  });
+
   test("exchange rejection (-2010) marks the intent REJECTED", async () => {
     const h = setup();
     h.http.scriptApiError("/fapi/v1/order", -2010, "New order rejected", 400);
@@ -562,9 +597,13 @@ describe("cancel flows and races", () => {
     expect(findByClientOrderId("cx3")?.status).toBe("RESOLVED");
   });
 
-  test("HTTP 5xx cancel is uncertain, frozen, and verified against exchange truth", async () => {
+  test("HTTP 5xx cancel is retried, then uncertain, frozen, and verified against exchange truth", async () => {
     const h = setup();
     await submitWorking(h, "cx5xx");
+    // Three attempts (initial + two retries) all return 503, then the status
+    // query also fails so the intent stays uncertain for manual resolution.
+    h.http.scriptApiError("/fapi/v1/order", -1000, "Internal error", 503);
+    h.http.scriptApiError("/fapi/v1/order", -1000, "Internal error", 503);
     h.http.scriptApiError("/fapi/v1/order", -1000, "Internal error", 503);
     h.http.scriptApiError("/fapi/v1/order", -1000, "Status query unavailable", 503);
     const res = await h.svc.cancelOrder("cx5xx", "BTCUSDT");
@@ -578,17 +617,18 @@ describe("cancel flows and races", () => {
     expect(findByClientOrderId("cx5xx")?.status).toBe("CANCELED");
   });
 
-  test("cancel timeout freezes and resolves against exchange truth", async () => {
+  test("cancel timeout retries and resolves against exchange truth", async () => {
     const h = setup();
     await submitWorking(h, "cx4");
     h.http.scriptTimeout("/fapi/v1/order");
     h.http.route("/fapi/v1/order", () => jsonRes(orderFixture({ clientOrderId: "cx4", status: "CANCELED" })));
     const res = await h.svc.cancelOrder("cx4", "BTCUSDT");
-    expect(res.ok).toBe(false);
-    expect(findByClientOrderId("cx4")?.status).toBe("CANCEL_UNKNOWN");
-    expect(h.freezes.length).toBe(1);
-    await flush();
+    // First attempt timed out; the retry read the exchange status (CANCELED)
+    // and resolved cleanly without a freeze.
+    expect(res.ok).toBe(true);
+    expect(res.status).toBe("CANCELED");
     expect(findByClientOrderId("cx4")?.status).toBe("CANCELED");
+    expect(h.freezes.length).toBe(0);
   });
 
   test("cancelling an already-terminal intent is a no-op", async () => {
@@ -856,6 +896,9 @@ describe("position close and native protection", () => {
       symbol: "BTCUSDT", side: "short", qty: "0.001", entryPrice: "51000", markPrice: "50000",
       unrealizedProfit: "1", leverage: "1", liquidationPrice: "0", notional: "50", updatedAt: Date.now(),
     });
+    h.http.route("/fapi/v2/positionRisk", () =>
+      jsonRes([{ symbol: "BTCUSDT", positionAmt: "-0.001", entryPrice: "51000", markPrice: "50000", unRealizedProfit: "1", liquidationPrice: "0", leverage: "1", positionSide: "BOTH" }]),
+    );
     const out = await h.svc.protectPosition({ symbol: "BTCUSDT", slPrice: "49999" });
     expect(out.sl?.ok).toBe(false);
     expect(out.sl?.error).toContain("Short SL");
@@ -1097,7 +1140,10 @@ describe("position close and native protection", () => {
     const result = await h.svc.protectPosition({ symbol: "BTCUSDT", tpPrice: "52000" });
 
     expect(result.tp?.ok).toBe(false);
-    expect(waits).toEqual([2000]);
+    // The rollback request waited for the recorded Retry-After cooldown.
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toBeGreaterThan(1900);
+    expect(waits[0]).toBeLessThanOrEqual(2000);
     expect(algoPlaceCalls(h).map((call) => queryOf(call).get("triggerPrice"))).toEqual(["52000", "51000"]);
     expect(exchange.algoOrders.map((order) => order.triggerPrice)).toEqual(["51000"]);
   });

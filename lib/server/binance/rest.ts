@@ -81,7 +81,6 @@ export class BinanceRestClient {
   private timeoutMs = 10_000;
   private ipBanUntil = 0;
   private ipBanNeedsOperatorReset = false;
-  private sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   constructor(
     private readonly cfg: EnvConfig,
@@ -101,7 +100,7 @@ export class BinanceRestClient {
   }
 
   setSleeperForTests(sleep: (ms: number) => Promise<void>): void {
-    this.sleep = sleep;
+    this.limiter.setSleeperForTests(sleep);
   }
 
   private host(): string {
@@ -175,10 +174,13 @@ export class BinanceRestClient {
         throw err;
       }
       if (err instanceof BinanceApiError && err.httpStatus === 429) {
+        // Never sleep inside the request (and therefore inside a mutation
+        // lock): record the Retry-After cooldown and fail this call at once.
+        // The limiter makes the next request wait before it is sent.
         if (err.retryAfterMs != null) {
           const delayMs = Math.min(30_000, err.retryAfterMs);
-          await this.sleep(delayMs);
-          log.warn("Binance HTTP 429 Retry-After honored once before returning control to caller", {
+          this.limiter.noteRetryAfter(delayMs);
+          log.warn("Binance HTTP 429 Retry-After recorded as rate-limiter cooldown", {
             path,
             retryAfterMs: delayMs,
           });

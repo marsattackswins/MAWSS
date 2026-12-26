@@ -250,8 +250,8 @@ describe("POST /api/live/orders/cancel with REST breaker open", () => {
       price: "50000",
     });
 
-    // Timeout keeps ok:false / 422 (uncertain outcome persisted, freeze
-    // raised) — unchanged by the circuit-open fix.
+    // A transport timeout is retried (exit mutation); the retry reaches the
+    // exchange route and succeeds — never a 503 circuit_open.
     http.scriptTimeout("/fapi/v1/order");
     const { sessionId } = createSession("brk-cancel-timeout");
     const res = await postMutation(
@@ -260,10 +260,9 @@ describe("POST /api/live/orders/cancel with REST breaker open", () => {
       sessionId,
     );
     await flush();
-    expect(res.status).toBe(422);
+    expect(res.status).toBe(200);
     const body = (await res.json()) as { ok: boolean; error?: string };
-    expect(body.ok).toBe(false);
-    expect(body.error).toContain("timed out");
+    expect(body.ok).toBe(true);
     expect(getMetrics().getCounter(METRICS.BROKER_CIRCUIT_OPEN)).toBe(0);
   });
 
@@ -327,16 +326,15 @@ describe("POST /api/live/positions/close with REST breaker open", () => {
     expect(getMetrics().getCounter(METRICS.BROKER_CIRCUIT_OPEN)).toBe(0);
   });
 
-  test("transport timeout keeps the existing 422 semantics (not 503)", async () => {
+  test("transport timeout is retried and the close succeeds on the next attempt (not 503)", async () => {
     await bootRealBroker();
     http.scriptTimeout("/fapi/v1/order");
     const { sessionId } = createSession("brk-close-timeout");
     const res = await postMutation("/api/live/positions/close", { symbol: "BTCUSDT" }, sessionId);
     await flush();
-    expect(res.status).toBe(422);
+    expect(res.status).toBe(200);
     const body = (await res.json()) as { ok: boolean; error?: string };
-    expect(body.ok).toBe(false);
-    expect(body.error).toContain("timed out");
+    expect(body.ok).toBe(true);
     expect(getMetrics().getCounter(METRICS.BROKER_CIRCUIT_OPEN)).toBe(0);
   });
 

@@ -1,5 +1,7 @@
 import "server-only";
 
+import crypto from "node:crypto";
+
 import { audit } from "../audit/log";
 import { redactJson } from "../audit/redact";
 import { alert } from "../alerts/dispatch";
@@ -29,7 +31,7 @@ import {
 import { Reconciler, checkPositionProtection, type ReconResult } from "./recon";
 import { incomeLedgerIncludes, syncIncomeHistory, type IncomeSyncResult } from "./income";
 import { markIncomeSyncFailed, markIncomeSyncSucceeded } from "./metrics-freshness";
-import { withRiskMutationSync } from "./mutation-queue";
+import { withRiskMutation, withRiskMutationSync } from "./mutation-queue";
 import { cancelAllAndFlatten, type EmergencyFlattenSummary } from "./emergency";
 import { cancelOrphanedClosePositionAlgos, openClosePositionAlgoIds } from "./algo-orphans";
 import { publishLive } from "./sse";
@@ -75,6 +77,27 @@ import {
   type FreezeCode,
 } from "./freeze";
 import { trackFillReceived, trackFreezeTriggered, trackOrderFilled, trackSystemStart, trackSystemStop, trackUnfreezeCleared, updateTradingGauges } from "../metrics/instrument";
+
+/**
+ * Stable dedupe key for a persisted stream event. A re-sent event carries the
+ * same exchange identifiers even if the wrapper timestamp differs, so the key
+ * uses the semantic event fields only (never the local receive time).
+ */
+function streamEventDedupeKey(ev: UserStreamEvent): string {
+  const kind = String(ev.e);
+  let key: string;
+  if (kind === "ORDER_TRADE_UPDATE") {
+    const o = (ev as OrderTradeUpdateEvent).o;
+    key = ["ot", o.s, o.i, o.c, o.t ?? "", o.X, o.l, o.z, o.L, o.rp, o.T ?? ""].join("|");
+  } else if (kind === "ALGO_UPDATE") {
+    const algo = ev as AlgoUpdateEvent;
+    const o = algo.o;
+    key = ["algo", o.s ?? "", o.caid ?? "", o.aid ?? "", o.X ?? "", o.ai ?? "", o.T ?? algo.T ?? ""].join("|");
+  } else {
+    key = ["raw", kind, JSON.stringify(ev)].join("|");
+  }
+  return crypto.createHash("sha256").update(key).digest("hex");
+}
 
 export type ManagerStatus = "idle" | "starting" | "ready" | "error";
 
@@ -237,7 +260,8 @@ export class BinanceLiveManager {
         if (this.isGenerationCurrent(generation)) this.unfreezeIfClear();
       },
       isCurrent: () => this.isGenerationCurrent(generation),
-      restoreProtection: (intent) => this.orders.restoreProtection(intent),
+      // Restores run in recon's post phase, outside its settle lock.
+      restoreProtection: (intent) => withRiskMutation(() => this.orders.restoreProtection(intent)),
     });
   }
 
@@ -692,21 +716,27 @@ export class BinanceLiveManager {
    * live view already knew are cancelled, so a fresh position's new orders
    * (new client ids) are never touched.
    */
-  private cleanupOrphanedConditionalOrders(symbols: string[], generation: number): void {
+  private cleanupOrphanedConditionalOrders(
+    symbols: string[],
+    generation: number,
+    source = "account-update",
+  ): Promise<void> {
+    const tasks: Promise<void>[] = [];
     for (const symbol of new Set(symbols)) {
       const candidateIds = openClosePositionAlgoIds(symbol);
       if (candidateIds.length === 0) continue;
-      void cancelOrphanedClosePositionAlgos(symbol, candidateIds, {
+      tasks.push(cancelOrphanedClosePositionAlgos(symbol, candidateIds, {
         getOpenAlgoOrders: (candidate) => this.rest.getOpenAlgoOrders(candidate),
         cancelAlgoOrder: (clientAlgoId) => this.rest.cancelAlgoOrder({ clientAlgoId }),
         isSymbolFlat: () => !liveState().positions.has(symbol),
         isCurrent: () => this.isGenerationCurrent(generation),
-      }, this.persistenceProfile, "account-update").catch((err: unknown) => {
+      }, this.persistenceProfile, source).then(() => undefined).catch((err: unknown) => {
         if (this.isGenerationCurrent(generation)) {
           log.warn("orphaned conditional order cleanup failed", { symbol, error: String(err) });
         }
-      });
+      }));
     }
+    return Promise.all(tasks).then(() => undefined);
   }
 
   /**
@@ -754,6 +784,7 @@ export class BinanceLiveManager {
     await checkPositionProtection(symbol, {
       persistenceProfile: this.persistenceProfile,
       isCurrent: () => this.isGenerationCurrent(generation),
+      restoreProtection: (intent) => withRiskMutation(() => this.orders.restoreProtection(intent)),
     });
   }
 
@@ -828,19 +859,26 @@ export class BinanceLiveManager {
 
   private processEvent(ev: UserStreamEvent, generation = this.lifecycleGeneration): void | Promise<void> {
     if (!this.isGenerationCurrent(generation)) return;
-    return withRiskMutationSync(() => {
+    // Symbols whose position just closed in this event. Their untriggered
+    // closePosition legs are cancelled right after the state lock is released,
+    // as part of this event instead of waiting for a later reconciliation.
+    const orphanSymbols: string[] = [];
+    const finish = () => this.cleanupOrphanedConditionalOrders(orphanSymbols, generation, "closing-fill");
+    const result = withRiskMutationSync(() => {
       if (!this.isGenerationCurrent(generation)) return;
-      return this.processEventUnlocked(ev);
+      this.processEventUnlocked(ev, orphanSymbols);
     });
+    return result instanceof Promise ? result.then(finish) : finish();
   }
 
-  private processEventUnlocked(ev: UserStreamEvent): void {
+  private processEventUnlocked(ev: UserStreamEvent, orphanSymbols: string[] = []): void {
     assertPersistenceProfile(this.persistenceProfile);
     const db = getDb();
+    const dedupeKey = streamEventDedupeKey(ev);
     const eventRow = db
       .prepare(
-        `INSERT INTO order_events (profile_id, ts, event_time, source, event_type, exchange_order_id, client_order_id, symbol, payload, processed)
-         VALUES (?, ?, ?, 'stream', ?, ?, ?, ?, ?, 0)`,
+        `INSERT OR IGNORE INTO order_events (profile_id, ts, event_time, source, event_type, exchange_order_id, client_order_id, symbol, payload, processed, dedupe_key)
+         VALUES (?, ?, ?, 'stream', ?, ?, ?, ?, ?, 0, ?)`,
       )
       .run(
         this.persistenceProfile.id,
@@ -866,8 +904,25 @@ export class BinanceLiveManager {
             ? (ev as AlgoUpdateEvent).o.s ?? null
             : null,
         redactJson(ev),
+        dedupeKey,
       );
-    const eventId = eventRow.lastInsertRowid;
+    let eventId: number | bigint;
+    if (eventRow.changes === 0) {
+      const existing = db
+        .prepare(`SELECT id, processed FROM order_events WHERE profile_id = ? AND dedupe_key = ?`)
+        .get(this.persistenceProfile.id, dedupeKey) as { id: number; processed: number } | undefined;
+      if (!existing) throw new Error("order_events dedupe conflict without a stored row");
+      if (existing.processed === 1) {
+        // Re-sent stream event: already applied and emitted. Drop it silently
+        // so state is not updated twice and no duplicate updates are published.
+        log.debug("duplicate stream event ignored", { eventType: ev.e, eventId: existing.id });
+        return;
+      }
+      // A prior attempt failed before committing: retry processing this row.
+      eventId = existing.id;
+    } else {
+      eventId = eventRow.lastInsertRowid;
+    }
 
     try {
       if (ev.e === "ORDER_TRADE_UPDATE") {
@@ -916,6 +971,11 @@ export class BinanceLiveManager {
         }
         if (o.X === "FILLED") {
           trackOrderFilled(o.c, o.s, o.z, o.L);
+          // A filled closePosition leg ends the position: the sibling leg is
+          // now an orphan and must be cancelled immediately.
+          if (o.cp === true || liveState().orders.get(o.c)?.closePosition === true) {
+            orphanSymbols.push(o.s);
+          }
         }
         updateTradingGauges();
         publishLive("order-update", {
@@ -926,7 +986,8 @@ export class BinanceLiveManager {
         });
         if (persistedFills.length > 0) publishLive("fills", persistedFills);
       } else if (ev.e === "ALGO_UPDATE") {
-        this.processAlgoUpdate(ev as AlgoUpdateEvent);
+        const triggeredCloseSymbol = this.processAlgoUpdate(ev as AlgoUpdateEvent);
+        if (triggeredCloseSymbol) orphanSymbols.push(triggeredCloseSymbol);
         db.prepare(`UPDATE order_events SET processed = 1 WHERE id = ? AND profile_id = ?`).run(eventId, this.persistenceProfile.id);
       } else {
         if (ev.e === "ACCOUNT_UPDATE") {
@@ -936,9 +997,9 @@ export class BinanceLiveManager {
           publishLive("account-update", { at: Date.now() });
           if (positionAmountChanged) this.scheduleAccountUpdateSnapshot();
           // Going flat abandons the untriggered closePosition leg: clean it up
-          // now instead of waiting for the next reconciliation pass.
+          // after the state lock is released (never inside the event lock).
           const flatSymbols = accountEv.a.P.filter((p) => Number(p.pa) === 0).map((p) => p.s);
-          if (flatSymbols.length > 0) this.cleanupOrphanedConditionalOrders(flatSymbols, this.lifecycleGeneration);
+          orphanSymbols.push(...flatSymbols);
           // ACCOUNT_UPDATE `up` values are fill-time snapshots, not current
           // quotes. Immediately refresh the mark for every touched symbol so
           // the position's PnL becomes mark-derived again (applyMarkPrice).
@@ -1021,12 +1082,16 @@ export class BinanceLiveManager {
     }
   }
 
-  private processAlgoUpdate(ev: AlgoUpdateEvent): void {
-      const order = applyAlgoOrderEvent(ev);
+  /** Returns the symbol when a closePosition leg fired and a sibling leg is
+   * still open, so the caller cancels the sibling right away (OCO). */
+  private processAlgoUpdate(ev: AlgoUpdateEvent): string | null {
       const payload = ev.o;
       const clientAlgoId = payload.caid;
       const symbol = payload.s;
       const status = payload.X ?? "UNKNOWN";
+      const prior = clientAlgoId ? liveState().orders.get(clientAlgoId) : undefined;
+      const closesPosition = payload.cp === true || prior?.closePosition === true;
+      const order = applyAlgoOrderEvent(ev);
       if (clientAlgoId) {
         // FINISHED/TRIGGERED only say the conditional order fired; the actual
         // order's own status is read by reconciliation. Never infer FILLED.
@@ -1095,6 +1160,15 @@ export class BinanceLiveManager {
         });
       }
     if (symbol) this.scheduleAlgoOrderRefresh(symbol);
+    if (
+      closesPosition &&
+      symbol &&
+      (status === "TRIGGERED" || status === "FINISHED") &&
+      openClosePositionAlgoIds(symbol).length > 0
+    ) {
+      return symbol;
+    }
+    return null;
   }
 
   /**

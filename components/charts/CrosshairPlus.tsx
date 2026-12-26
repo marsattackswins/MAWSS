@@ -10,6 +10,7 @@
 
 import { formatPrice } from "@/lib/maws/feed";
 import { getChart, setLastCrosshair } from "@/lib/chart-registry";
+import { useLiveStore } from "@/lib/live/store";
 import { useAppStore } from "@/lib/store";
 import { newClientOrderId, submitOrderFromUi } from "@/lib/trading/ui-orders";
 import { resolveOrderQty, resolveSymbolTrading } from "@/lib/trading/symbol-settings";
@@ -62,6 +63,7 @@ export function CrosshairPlus({ pane, suppress }: { pane: ChartPaneState; suppre
   const addAlert = useAppStore((s) => s.addAlert);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [plus, setPlus] = useState<PlusAnchor | null>(null);
+  const orderSubmitting = useLiveStore((s) => s.orderSubmitting);
   const [open, setOpen] = useState(false);
   const openRef = useRef(false);
   const overPlusRef = useRef(false);
@@ -279,7 +281,9 @@ export function CrosshairPlus({ pane, suppress }: { pane: ChartPaneState; suppre
           <button
             type="button"
             className="plus-row"
+            disabled={orderSubmitting}
             onClick={() => {
+              if (orderSubmitting) return;
               const qty = resolveOrderQty(pane.symbol, plus.price);
               if (qty > 0) {
                 submitOrderFromUi({
@@ -300,7 +304,9 @@ export function CrosshairPlus({ pane, suppress }: { pane: ChartPaneState; suppre
           <button
             type="button"
             className="plus-row"
+            disabled={orderSubmitting}
             onClick={() => {
+              if (orderSubmitting) return;
               const qty = resolveOrderQty(pane.symbol, plus.price);
               if (qty > 0) {
                 submitOrderFromUi({

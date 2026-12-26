@@ -126,26 +126,36 @@ function setup() {
 }
 
 describe("emergency priority lane (orders)", () => {
-  test("a lane timeout verifies the close and records a remaining position", async () => {
+  test("emergency close waits for the lock instead of running lock-less, and overtakes a queued normal order", async () => {
     const h = setup();
+    let positionReadsWhenNormalRan = -1;
     const release = await acquireRiskMutationDrain();
 
-    const result = await h.svc.emergencyClosePosition("BTCUSDT");
-    release();
+    const normal = withRiskMutation(async () => {
+      positionReadsWhenNormalRan = h.http.callsTo("/fapi/v2/positionRisk").length;
+    });
+    await tick();
+    const emergency = h.svc.emergencyClosePosition("BTCUSDT");
+    await tick();
+    // The close is still waiting for the lock: it never runs concurrently.
+    expect(h.http.callsTo("/fapi/v2/positionRisk")).toHaveLength(0);
 
+    release();
+    const [result] = await Promise.all([emergency, normal]);
     expect(result.ok).toBe(true);
+    // The emergency close ran and read the position before the queued normal
+    // task was let in (high lane first).
+    expect(positionReadsWhenNormalRan).toBe(1);
+    // One fresh position read, and no lock-less timeout audit.
+    expect(h.http.callsTo("/fapi/v2/positionRisk")).toHaveLength(1);
     const audits = getDb()
       .prepare(`SELECT action FROM audit_log WHERE action LIKE 'position.emergency.%'`)
       .all() as Array<{ action: string }>;
-    const actions = audits.map((row) => row.action);
-    expect(actions).toContain("position.emergency.priority_lane_timeout");
-    expect(actions).toContain("position.emergency.position_remaining");
-    // Fresh read before the close + verification read afterwards.
-    expect(h.http.callsTo("/fapi/v2/positionRisk")).toHaveLength(2);
+    expect(audits.map((row) => row.action)).not.toContain("position.emergency.priority_lane_timeout");
     expect(getProtectionIntent("BTCUSDT")).toBeNull();
   });
 
-  test("the normal (non-timed-out) emergency path does no extra verification read", async () => {
+  test("the normal emergency path does one fresh position read", async () => {
     const h = setup();
     const result = await h.svc.emergencyClosePosition("BTCUSDT");
     expect(result.ok).toBe(true);

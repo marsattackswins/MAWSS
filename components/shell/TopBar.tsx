@@ -223,6 +223,7 @@ function BuySellStrip({
   const livePhase = useLiveStore((s) => s.phase);
   const liveProfileId = useLiveStore((s) => s.profileId);
   const liveReady = useLiveStore((s) => s.ready);
+  const orderSubmitting = useLiveStore((s) => s.orderSubmitting);
   const timeframe = useAppStore((s) => {
     const pane = s.panes.find((p) => p.id === s.activePaneId);
     return pane?.timeframe ?? "1D";
@@ -258,8 +259,16 @@ function BuySellStrip({
   // When not connected to any broker, treat as a halted state so the buttons
   // are visibly disabled and the title explains why.
   const disconnected = connectedBroker !== "binance";
-  const disabled = !quote || !feedLive || profileBlocked || disconnected;
-  const feedTitle = disconnected ? "Connect a trading profile to trade" : profileBlocked ? "Trading halted: profile switch in progress" : !feedLive ? "Trading halted: market data not live" : undefined;
+  const disabled = !quote || !feedLive || profileBlocked || disconnected || orderSubmitting;
+  const feedTitle = orderSubmitting
+    ? "Order submission in progress"
+    : disconnected
+      ? "Connect a trading profile to trade"
+      : profileBlocked
+        ? "Trading halted: profile switch in progress"
+        : !feedLive
+          ? "Trading halted: market data not live"
+          : undefined;
   return (
     <div
       className="ml-1 flex shrink-0 items-center gap-1"
@@ -288,7 +297,7 @@ function BuySellStrip({
         aria-label="Sell at bid"
         className="trade-block trade-block-sell flex h-[32px] shrink-0 items-center gap-2 px-2 text-[12px] tabular-nums disabled:[&>span]:text-(--app-disabled)"
         onClick={() => {
-          if (!quote) return;
+          if (!quote || orderSubmitting) return;
           const qty = marginToQty(symbol, marginValue, bid);
           if (qty > 0) onSell(bid, qty);
         }}
@@ -349,7 +358,7 @@ function BuySellStrip({
         aria-label="Buy at ask"
         className="trade-block trade-block-buy flex h-[32px] shrink-0 items-center gap-2 px-2 text-[12px] tabular-nums disabled:opacity-40"
         onClick={() => {
-          if (!quote) return;
+          if (!quote || orderSubmitting) return;
           const qty = marginToQty(symbol, marginValue, ask);
           if (qty > 0) onBuy(ask, qty);
         }}
