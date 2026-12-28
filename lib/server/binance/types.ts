@@ -49,6 +49,8 @@ export interface PositionModeResponse {
 export interface TickerPrice {
   symbol: string;
   price: string;
+  /** Exchange observation time when provided by the ticker endpoint. */
+  time?: number;
 }
 
 /** Premium-index row: mark price + time (used for live PnL refreshes). */

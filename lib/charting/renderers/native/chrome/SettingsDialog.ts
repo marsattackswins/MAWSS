@@ -66,7 +66,19 @@ export type HostSettingsRow =
     | { kind: 'heading'; label: string; id?: string }
     | { kind: 'toggle'; label: string; get: () => boolean; set: (v: boolean) => void; id?: string }
     | { kind: 'select'; label: string; options: readonly SettingsSelectOption[]; get: () => string; set: (v: string) => void; id?: string }
-    | { kind: 'color'; label: string; get: () => string; set: (v: string) => void; id?: string };
+    | { kind: 'color'; label: string; get: () => string; set: (v: string) => void; id?: string }
+    | {
+          kind: 'slider';
+          label: string;
+          min: number;
+          max: number;
+          step: number;
+          get: () => number;
+          set: (v: number) => void;
+          /** Optional readout text (e.g. `(v) => `${v}%``). */
+          format?: (v: number) => string;
+          id?: string;
+      };
 
 /** A host-contributed settings tab (see `RendererControl.setSettingsSections`). */
 export interface HostSettingsSection {
@@ -100,7 +112,7 @@ function styleLabel(id: string): string {
 }
 
 const SD_STYLE_ID = 'vela-settings-controls';
-const SD_STYLE_REV = '37';
+const SD_STYLE_REV = '40';
 
 /**
  * The dialog's surface palette. It follows the STABLE chrome surface (the tokens written on
@@ -165,7 +177,8 @@ ${overlayScrollbarCss('.vela-sd-rail', 6)}
    hairline. The pills name the sections; the active one is filled with the accent, so
    the eye lands on it before reading the label. */
 .vela-sd-head{display:flex;align-items:center;padding:0 20px 12px;}
-.vela-sd-search{flex:1 1 auto;display:flex;align-items:center;gap:9px;height:38px;padding:0 8px 0 12px;box-sizing:border-box;background:color-mix(in srgb,var(--vela-fg) 4%,var(--vela-surface));border:1px solid var(--vela-border);border-radius:8px;transition:border-color var(--vela-dur-fast) ease,background var(--vela-dur-fast) ease;}
+.vela-sd-search{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:9px;height:38px;padding:0 8px 0 12px;box-sizing:border-box;background:color-mix(in srgb,var(--vela-fg) 4%,var(--vela-surface));border:1px solid var(--vela-border);border-radius:8px;transition:border-color var(--vela-dur-fast) ease,background var(--vela-dur-fast) ease;}
+.vela-dialog--settings .vela-dialog-header{flex:0 0 auto;}
 .vela-sd-search:focus-within{border-color:var(--vela-border-strong);background:var(--vela-surface);}
 .vela-sd-search-icon{display:inline-flex;flex:none;line-height:0;color:var(--vela-fg-muted);}
 .vela-sd-search input{flex:1 1 auto;min-width:0;height:100%;background:transparent;border:none;outline:none;color:var(--vela-fg);font-family:inherit;font-size:13px;}
@@ -196,12 +209,18 @@ ${overlayScrollbarCss('.vela-sd-rail', 6)}
 /* Swatches: a hairline keeps a black or transparent colour readable on the card. */
 .vela-dialog--settings .vela-color-field{border-color:color-mix(in srgb,var(--vela-fg) 20%,var(--vela-border));border-radius:6px;}
 .vela-dialog--settings .vela-color-field:hover{border-color:var(--vela-fg-muted);}
+/* Host slider rows: full-width row so the label never truncates and the range flexes
+   inside the settings block; range input + right-aligned % readout. */
+.vela-sd-slider-row{display:flex !important;align-items:center;justify-content:space-between;gap:12px;grid-column:1 / -1;}
+.vela-sd-slider{flex:1 1 auto;min-width:0;max-width:200px;display:flex;align-items:center;justify-content:flex-end;gap:8px;}
+.vela-sd-slider-input{flex:1 1 auto;min-width:60px;width:auto;max-width:150px;height:16px;margin:0;accent-color:var(--app-accent,var(--vela-accent));cursor:pointer;}
+.vela-sd-slider-val{min-width:34px;text-align:right;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--vela-fg);}
 .vela-sd-close:hover{background:transparent;color:var(--vela-fg-bright);}
 .vela-dialog--settings .vela-dialog-close:hover{background:transparent;color:var(--vela-fg-bright);}
 .vela-sd-header-actions{display:inline-flex;align-items:center;gap:4px;flex:none;}
 .vela-sd-icon-btn{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;color:var(--vela-fg-muted);line-height:0;width:28px;height:28px;border-radius:7px;transition:color var(--vela-dur-fast) ease;}
 .vela-sd-icon-btn:hover{background:transparent;color:var(--vela-fg-bright);}
-.vela-sd-apply{display:none;cursor:pointer;align-items:center;height:28px;padding:0 12px;border:1px solid var(--vela-border);border-radius:7px;background:#fff;color:#111;font-family:inherit;font-size:12px;font-weight:600;line-height:1;transition:opacity var(--vela-dur-fast) ease;}
+.vela-sd-apply{display:none;cursor:pointer;align-items:center;flex:none;height:28px;padding:0 12px;border:1px solid var(--vela-border);border-radius:7px;background:#fff;color:#111;font-family:inherit;font-size:12px;font-weight:600;line-height:1;white-space:nowrap;transition:opacity var(--vela-dur-fast) ease;}
 .vela-sd-apply[data-visible="true"]{display:inline-flex;}
 .vela-sd-apply:hover{opacity:0.88;}
 /* Rows/blocks gated away by chart-type conditions, TOC filters, or the instance strip.
@@ -350,6 +369,8 @@ export class SettingsDialog {
     private mobileLayout = false;
     /** ⌘K / Ctrl+K focus shortcut of the OPEN dialog's find field (null while closed). */
     private searchKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+    /** Re-fits the card when the host (chart workspace) resizes while the dialog is open. */
+    private sizeObserver: ResizeObserver | null = null;
 
     /** The visibility policy: setting ids hidden by the host (subtree semantics). */
     private hiddenSettings: ReadonlySet<string> = new Set();
@@ -531,7 +552,8 @@ export class SettingsDialog {
         const panes = this.buildContent(ui, config, section, mobile);
         ui.show();
         // Size the card to the full pill strip, fixed in px so hiding pills while
-        // searching cannot resize the dialog. CSS min/max still clamp it.
+        // searching cannot resize the dialog. The host (chart workspace) bounds it so
+        // the header actions and close button never clip at the host edges.
         const fitToRail = (): void => {
             if (this.ui !== ui) return;
             const rail = ui.panel.querySelector<HTMLElement>('.vela-sd-rail');
@@ -553,26 +575,38 @@ export class SettingsDialog {
                 (parseFloat(panelStyle.borderLeftWidth) || 0) +
                 (parseFloat(panelStyle.borderRightWidth) || 0);
             let needed = Math.ceil((first.left - railLeft) + (last.right - first.left) + padRight + borderX);
+            const hostW = Math.floor(this.container.clientWidth || 0);
+            const maxW = hostW > 0 ? Math.max(280, hostW - 16) : 0;
+            if (maxW > 0) {
+                ui.panel.style.minWidth = '0px';
+                ui.panel.style.maxWidth = `${maxW}px`;
+                needed = Math.min(needed, maxW);
+            }
             ui.panel.style.width = `${needed}px`;
             // If the browser was still holding a narrower clamp, grow by the exact overflow.
             const over = last.right - (rail.getBoundingClientRect().right - padRight);
             if (over > 0.5) {
                 needed += Math.ceil(over) + 1;
+                if (maxW > 0) needed = Math.min(needed, maxW);
                 ui.panel.style.width = `${needed}px`;
             }
         };
         // Size the card to the TALLEST tab's natural content height — every pane is
         // measured by showing it alone with the card at `height:auto` — then lock it so
         // no tab's rows are stretched to fill and switching tabs or searching never
-        // resizes the card. Only the pane scrolls, capped at the viewport. Measured via
+        // resizes the card. Only the pane scrolls, capped at the host height (not the
+        // window: the contained dialog is centered in the chart workspace). Measured via
         // offsetHeight (not getBoundingClientRect) so the open animation's transform
         // scale cannot skew the number.
         const fitToTallest = (): void => {
             if (this.ui !== ui) return;
             ui.panel.classList.add('vela-sd-compact');
             ui.panel.classList.remove('vela-sd-dense');
-            const viewportMax = Math.max(240, Math.floor(window.innerHeight - 24));
-            let target = Math.min(620, viewportMax);
+            const hostH = Math.floor(this.container.clientHeight || 0);
+            const viewportMax = hostH > 0
+                ? Math.max(120, hostH - 16)
+                : Math.max(240, Math.floor(window.innerHeight - 24));
+            let target = mobile ? viewportMax : Math.min(620, viewportMax);
             if (!mobile) {
                 const slots = [...ui.body.querySelectorAll<HTMLElement>('.vela-sd-paneslot')];
                 const prevDisplays = slots.map((s) => s.style.display);
@@ -592,6 +626,17 @@ export class SettingsDialog {
             if (!mobile) fitToRail();
             fitToTallest();
         }));
+        // The card is pinned to the chart workspace; re-fit it when that host changes
+        // size (side panel toggle, splitter drag, window resize) while it is open.
+        if (typeof ResizeObserver !== 'undefined') {
+            const ro = new ResizeObserver(() => {
+                if (this.ui !== ui) return;
+                if (!mobile) fitToRail();
+                fitToTallest();
+            });
+            ro.observe(this.container);
+            this.sizeObserver = ro;
+        }
         // Web fonts can load after the first frames and widen the pills; re-fit once
         // they are ready so the category strip never clips or overhangs.
         if (!mobile && typeof document !== 'undefined' && document.fonts?.ready) {
@@ -623,6 +668,9 @@ export class SettingsDialog {
         // Keep the pane's scroll offset across the rebuild — a host-sections refresh
         // (Advanced toggle) would otherwise yank the view back to the top mid-read.
         const prevScroll = ui.body.querySelector('.vela-sd-pane')?.scrollTop ?? 0;
+        // buildContent inserts the find field into the header; drop the previous one
+        // so an in-place refresh never stacks a second search bar beside it.
+        for (const old of [...ui.panel.querySelectorAll('.vela-sd-search')]) old.remove();
         ui.body.replaceChildren();
         this.layoutPanes(this.buildContent(ui, config, this.activeSection ?? undefined, this.mobileLayout));
         const pane = ui.body.querySelector('.vela-sd-pane');
@@ -824,6 +872,7 @@ export class SettingsDialog {
                     if (hr.kind === 'heading') body.append(this.sectionTitle(hr.label));
                     else if (hr.kind === 'toggle') body.append(this.boolRow(hr.label, hr.get(), (v) => { hr.set(v); this.updateDirty(); }));
                     else if (hr.kind === 'color') body.append(this.colorRow(hr.label, hr.get(), (v) => { hr.set(v); this.updateDirty(); }));
+                    else if (hr.kind === 'slider') body.append(this.sliderRow(hr.label, hr.get(), hr.min, hr.max, hr.step, (v) => { hr.set(v); this.updateDirty(); }, hr.format));
                     else body.append(this.selectRowLabeled(hr.label, hr.get(), normalizeSelectOptions(hr.options), (v) => { hr.set(v); this.updateDirty(); }));
                 }
             }
@@ -1186,6 +1235,10 @@ export class SettingsDialog {
         if (this.searchKeyHandler) document.removeEventListener('keydown', this.searchKeyHandler);
         this.searchKeyHandler = null;
         this.tabs = [];
+        if (this.sizeObserver) {
+            this.sizeObserver.disconnect();
+            this.sizeObserver = null;
+        }
         for (const dispose of this.hintTips) dispose(); // a tip open at close time must not outlive its row
         this.hintTips = [];
         ui?.destroy();
@@ -1831,6 +1884,54 @@ export class SettingsDialog {
             control.appendChild(u);
         }
         return this.rowWith(label, [control]);
+    }
+
+    /** A host slider row: range input plus a live readout (e.g. `100%`). */
+    private sliderRow(
+        label: string,
+        value: number,
+        min: number,
+        max: number,
+        step: number,
+        onChange: (v: number) => void,
+        format?: (v: number) => string,
+    ): HTMLElement {
+        const fmt = format ?? ((v: number) => String(v));
+        const wrap = document.createElement('div');
+        wrap.className = 'vela-sd-slider';
+        const input = document.createElement('input');
+        input.type = 'range';
+        input.className = 'vela-sd-slider-input';
+        input.min = String(min);
+        input.max = String(max);
+        input.step = String(step);
+        // Snap to the step grid based at `min` (e.g. 80, 85, … 140) so every value
+        // the readout and host callback see is a real 5% increment.
+        const snap = (raw: number): number => {
+            const safe = Number.isFinite(raw) ? raw : min;
+            const clamped = Math.min(max, Math.max(min, safe));
+            const snapped = min + Math.round((clamped - min) / step) * step;
+            return Math.round(snapped * 1e6) / 1e6;
+        };
+        const initial = snap(value);
+        input.value = String(initial);
+        input.setAttribute('aria-label', label);
+        const readout = document.createElement('span');
+        readout.className = 'vela-sd-slider-val';
+        readout.textContent = fmt(initial);
+        input.addEventListener('input', () => {
+            const v = snap(Number(input.value));
+            if (Number(input.value) !== v) input.value = String(v);
+            readout.textContent = fmt(v);
+            onChange(v);
+        });
+        wrap.append(input, readout);
+        return fieldRow({
+            label,
+            labelSize: 'sm',
+            className: 'vela-sd-row vela-sd-slider-row',
+            control: wrap,
+        });
     }
 
     /** A dropdown whose option values differ from their display labels. */

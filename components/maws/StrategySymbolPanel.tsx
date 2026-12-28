@@ -80,7 +80,7 @@ export function StrategySymbolPanel({ symbol }: { symbol: string }) {
         className="flex w-full cursor-pointer items-center gap-2 px-3 pt-2"
       >
         <AssetLogo symbol={symbol} size={24} />
-        <span className="truncate text-[13px] font-semibold text-(--app-text)">
+        <span className="truncate text-[length:var(--app-fs-13)] font-semibold text-(--app-text)">
           {formatTicker(symbol)}
         </span>
         <div className="flex-1" />
@@ -88,7 +88,7 @@ export function StrategySymbolPanel({ symbol }: { symbol: string }) {
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto">
-        <div className="px-3 pt-2 text-[11px] leading-4 text-(--app-muted)">
+        <div className="px-3 pt-2 text-[length:var(--app-fs-11)] leading-4 text-(--app-muted)">
           {info.name} / TetherUS PERPETUAL CONTRACT
           <span className="ml-2">BINANCE</span>
           <span className="ml-2">Swap • Crypto</span>
@@ -117,7 +117,7 @@ export function StrategySymbolPanel({ symbol }: { symbol: string }) {
   );
 }
 
-/** Live price line shared by both layouts (28px figure under the sidebar header). */
+/** Live price line shared by both layouts (22px figure under the sidebar header). */
 function PriceFigure({
   symbol,
   quote,
@@ -129,13 +129,13 @@ function PriceFigure({
 }) {
   return (
     <div>
-      <div className="text-[28px] leading-none font-semibold tracking-tight text-(--app-text)">
+      <div className="text-[length:var(--app-fs-22)] leading-none font-semibold tracking-tight text-(--app-text)">
         {quote ? formatPrice(symbol, quote.last) : "—"}
-        <span className="ml-1 text-[13px] font-normal text-(--app-muted)">
+        <span className="ml-1 text-[length:var(--app-fs-12)] font-normal text-(--app-muted)">
           {getSymbol(symbol).quote}
         </span>
       </div>
-      <div className="mt-2 text-[13px]" style={{ color: up ? "var(--app-up)" : "var(--app-down)" }}>
+      <div className="mt-2 text-[length:var(--app-fs-13)]" style={{ color: up ? "var(--app-up)" : "var(--app-down)" }}>
         {quote
           ? `${up ? "+" : ""}${formatPrice(symbol, quote.change)}  ${up ? "+" : ""}${quote.changePct.toFixed(2)}%`
           : "—"}
@@ -226,7 +226,7 @@ function CompactSymbolPanel({ symbol }: { symbol: string }) {
         className="flex min-w-0 flex-1 items-center justify-center px-2"
       >
         <span
-          className="shrink-0 whitespace-nowrap text-[13px] font-semibold leading-none tabular-nums"
+          className="shrink-0 whitespace-nowrap text-[length:var(--app-fs-13)] font-semibold leading-none tabular-nums"
           style={{ color: up ? "var(--app-up)" : "var(--app-down)" }}
         >
           {quote ? formatPrice(symbol, quote.last) : "—"}
@@ -327,7 +327,7 @@ function MarketStateLine() {
           {open.map((session) => (
             <span key={session.name} className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: session.color }} />
           ))}
-          <span className="truncate text-[12px] leading-none text-(--app-text)">Open</span>
+          <span className="truncate text-[length:var(--app-fs-12)] leading-none text-(--app-text)">Open</span>
         </>
       ) : open.length > 0 ? (
         open.map((s) => <SessionPip key={s.name} color={s.color} label={s.name} />)
@@ -352,7 +352,7 @@ function SessionPip({
     <span className="flex min-w-0 shrink items-center gap-2">
       <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
       <span
-        className={`truncate text-[12px] leading-none ${muted ? "text-(--app-muted)" : "text-(--app-text)"}`}
+        className={`truncate text-[length:var(--app-fs-12)] leading-none ${muted ? "text-(--app-muted)" : "text-(--app-text)"}`}
       >
         {label}
       </span>
@@ -448,7 +448,7 @@ function NewsBlock({
         className="w-full cursor-pointer rounded-[8px] border border-(--app-border) bg-(--app-elevated) px-3 py-2 text-left"
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="flex min-w-0 items-center gap-2 text-[13px] font-semibold text-(--app-text)">
+          <span className="flex min-w-0 items-center gap-2 text-[length:var(--app-fs-13)] font-semibold text-(--app-text)">
             <span className="min-w-0 truncate">News</span>
             {headline?.url ? (
               <a
@@ -464,7 +464,7 @@ function NewsBlock({
             ) : null}
           </span>
           {headline ? (
-            <span className="shrink-0 text-[13px] font-semibold text-(--app-text)">
+            <span className="shrink-0 text-[length:var(--app-fs-13)] font-semibold text-(--app-text)">
               {formatNewsAge(headline.at)}
             </span>
           ) : null}
@@ -475,7 +475,7 @@ function NewsBlock({
         >
           <p
             ref={headlineRef}
-            className="text-[13px] leading-[18px] text-(--app-text)"
+            className="text-[length:var(--app-fs-13)] leading-[var(--app-lh-18)] text-(--app-text)"
           >
             {headline?.headline ?? "No Finnhub headlines yet — open News for the full feed."}
           </p>

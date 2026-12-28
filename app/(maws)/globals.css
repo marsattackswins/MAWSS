@@ -37,6 +37,26 @@
   --app-warn: #f0b90b;
   /* Ink for warn-filled controls (amber needs dark ink, the light theme's does not). */
   --app-warn-ink: #1a1a1a;
+  /* Shell (non-chart) text scale. applyAppTheme() sets --app-font-scale from
+     appSettings.uiFontScale; charts keep chartSettings.scaleFontSize. */
+  --app-font-scale: 1;
+  --app-fs-8: calc(8px * var(--app-font-scale));
+  --app-fs-9: calc(9px * var(--app-font-scale));
+  --app-fs-10: calc(10px * var(--app-font-scale));
+  --app-fs-11: calc(11px * var(--app-font-scale));
+  --app-fs-12: calc(12px * var(--app-font-scale));
+  --app-fs-12-5: calc(12.5px * var(--app-font-scale));
+  --app-fs-13: calc(13px * var(--app-font-scale));
+  --app-fs-14: calc(14px * var(--app-font-scale));
+  --app-fs-16: calc(16px * var(--app-font-scale));
+  --app-fs-22: calc(22px * var(--app-font-scale));
+  --app-lh-13: calc(13px * var(--app-font-scale));
+  --app-lh-14: calc(14px * var(--app-font-scale));
+  --app-lh-15: calc(15px * var(--app-font-scale));
+  --app-lh-16: calc(16px * var(--app-font-scale));
+  --app-lh-18: calc(18px * var(--app-font-scale));
+  --app-lh-19: calc(19px * var(--app-font-scale));
+  --app-lh-22: calc(22px * var(--app-font-scale));
   /* Shared elevation — one menu shadow, one dialog shadow. */
   --app-shadow-menu: 0 8px 28px rgba(0, 0, 0, 0.55);
   --app-shadow-dialog: 0 16px 60px rgba(0, 0, 0, 0.65);

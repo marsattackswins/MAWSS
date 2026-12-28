@@ -362,8 +362,8 @@ export function MarketSessions({
         {/* Fixed header — stays put while the strip below it slides, so folding reads
             as a drawer opening under a label, exactly like the News card. */}
         <div className="flex items-center justify-between gap-2">
-          <div className="text-[13px] font-semibold text-(--app-text)">Sessions</div>
-          <span className="shrink-0 text-[13px] font-semibold text-(--app-text)">
+          <div className="text-[length:var(--app-fs-13)] font-semibold text-(--app-text)">Sessions</div>
+          <span className="shrink-0 text-[length:var(--app-fs-13)] font-semibold text-(--app-text)">
             {state.badge}
           </span>
         </div>
@@ -383,8 +383,8 @@ export function MarketSessions({
         <div
           className={
             expanded
-              ? "mt-3 space-y-2 border-t border-(--app-border) pt-2 text-[11px]"
-              : "mt-4 space-y-2 text-[11px]"
+              ? "mt-3 space-y-2 border-t border-(--app-border) pt-2 text-[length:var(--app-fs-11)]"
+              : "mt-4 space-y-2 text-[length:var(--app-fs-11)]"
           }
         >
           {currentNames ? (

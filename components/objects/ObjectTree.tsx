@@ -29,10 +29,10 @@ export function ObjectTree() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-8 items-center justify-between border-b border-(--app-border) px-2">
-        <span className="text-[13px] font-semibold text-(--app-text)">Object tree</span>
+        <span className="text-[length:var(--app-fs-13)] font-semibold text-(--app-text)">Object tree</span>
         <button
           type="button"
-          className="text-[11px] text-(--app-muted) hover:text-(--app-text)"
+          className="text-[length:var(--app-fs-11)] text-(--app-muted) hover:text-(--app-text)"
           onClick={() => setDrawingsHidden(!drawingsHidden)}
         >
           {drawingsHidden ? "Show all" : "Hide all"}
@@ -59,10 +59,10 @@ export function ObjectTree() {
                   size={12}
                   className={`text-(--app-muted) ${collapsed ? "-rotate-90" : ""}`}
                 />
-                <span className="text-[12px] font-semibold text-(--app-text)">
+                <span className="text-[length:var(--app-fs-12)] font-semibold text-(--app-text)">
                   {formatTicker(pane.symbol)}
                 </span>
-                <span className="text-[11px] text-(--app-meta)">{pane.timeframe}</span>
+                <span className="text-[length:var(--app-fs-11)] text-(--app-meta)">{pane.timeframe}</span>
               </button>
               {!collapsed && (
                 <div className="ml-3 border-l border-(--app-border) pb-2">
@@ -71,7 +71,7 @@ export function ObjectTree() {
                     return (
                     <div
                       key={study.id}
-                      className="flex items-center gap-1 px-2 py-1 text-[12px] text-(--app-text)"
+                      className="flex items-center gap-1 px-2 py-1 text-[length:var(--app-fs-12)] text-(--app-text)"
                     >
                       <span className={`flex-1 ${hidden ? "text-(--app-meta)" : ""}`}>
                         {indicatorTitle(study.type, pane.symbol)}
@@ -96,12 +96,12 @@ export function ObjectTree() {
                     );
                   })}
                   {pane.drawings.length === 0 && studies.length === 0 && (
-                    <div className="px-2 py-1 text-[11px] text-(--app-meta)">Empty</div>
+                    <div className="px-2 py-1 text-[length:var(--app-fs-11)] text-(--app-meta)">Empty</div>
                   )}
                   {pane.drawings.map((d) => (
                     <div
                       key={d.id}
-                      className={`flex cursor-pointer items-center gap-1 px-2 py-1 text-[12px] ${
+                      className={`flex cursor-pointer items-center gap-1 px-2 py-1 text-[length:var(--app-fs-12)] ${
                         selectedDrawingId === d.id ? "bg-[var(--maws-elevated)] text-(--app-text)" : "text-(--app-text)"
                       }`}
                       onClick={() => {
@@ -141,7 +141,7 @@ export function ObjectTree() {
                   {pane.drawings.length > 0 && (
                     <button
                       type="button"
-                      className="px-2 pt-1 text-[11px] text-(--app-muted) hover:text-(--app-down)"
+                      className="px-2 pt-1 text-[length:var(--app-fs-11)] text-(--app-muted) hover:text-(--app-down)"
                       onClick={() => clearDrawings(pane.id)}
                     >
                       Remove drawings

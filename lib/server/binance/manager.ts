@@ -218,9 +218,9 @@ export class BinanceLiveManager {
       rest: this.rest,
       getConstraints: (symbol) => this.metadata.getConstraints(symbol),
       getReferencePrice: (symbol) => this.getReferencePrice(symbol),
-      getMarkPrice: async (symbol) => {
-        const mark = await this.rest.getMarkPrice(symbol);
-        return { price: mark.markPrice, at: mark.time ?? Date.now() };
+      getProtectionTriggerPrice: async (symbol) => {
+        const ticker = await this.rest.getTickerPrice(symbol);
+        return { price: ticker.price, at: ticker.time ?? Date.now() };
       },
       getRiskSnapshot: () => this.getRiskSnapshot(),
       fetchFreshRisk: async () => {

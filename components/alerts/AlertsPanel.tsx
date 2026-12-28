@@ -59,7 +59,7 @@ export function AlertsPanel() {
   return (
     <div className="flex h-full min-h-0 flex-col" style={{ color: "var(--maws-text)" }}>
       <div
-        className="flex h-8 items-center gap-1 border-b px-2 text-[13px] font-semibold"
+        className="flex h-8 items-center gap-1 border-b px-2 text-[length:var(--app-fs-13)] font-semibold"
         style={{ borderColor: "var(--maws-border)" }}
       >
         <span className="flex-1">Alerts</span>
@@ -85,14 +85,14 @@ export function AlertsPanel() {
         </button>
       </div>
       <div className="border-b px-2 py-2" style={{ borderColor: "var(--maws-border)" }}>
-        <div className="mb-1 text-[11px]" style={{ color: "var(--maws-muted)" }}>
+        <div className="mb-1 text-[length:var(--app-fs-11)]" style={{ color: "var(--maws-muted)" }}>
           {formatTicker(pane.symbol)} last {quote ? formatPrice(pane.symbol, quote.last) : "—"}
         </div>
         <div className="flex gap-1">
           <select
             value={side}
             onChange={(e) => setSide(e.target.value as "above" | "below")}
-            className="h-7 border px-1 text-[12px]"
+            className="h-7 border px-1 text-[length:var(--app-fs-12)]"
             style={{
               borderColor: "var(--maws-border)",
               background: "var(--maws-bg)",
@@ -106,7 +106,7 @@ export function AlertsPanel() {
             value={price}
             onChange={(e) => setPrice(e.target.value)}
             placeholder="Price"
-            className="h-7 w-full border px-2 text-[12px] outline-none"
+            className="h-7 w-full border px-2 text-[length:var(--app-fs-12)] outline-none"
             style={{
               borderColor: "var(--maws-border)",
               background: "var(--maws-bg)",
@@ -115,7 +115,7 @@ export function AlertsPanel() {
           />
           <button
             type="button"
-            className="flex h-7 items-center gap-1 bg-(--app-accent) px-2 text-[11px] text-white"
+            className="flex h-7 items-center gap-1 bg-(--app-accent) px-2 text-[length:var(--app-fs-11)] text-white"
             onClick={() => {
               const value = Number(price) || quote?.last;
               if (!value) return;
@@ -130,7 +130,7 @@ export function AlertsPanel() {
         {perm.supported && !perm.granted && (
           <button
             type="button"
-            className="mt-1 text-[11px] text-(--app-accent) hover:underline"
+            className="mt-1 text-[length:var(--app-fs-11)] text-(--app-accent) hover:underline"
             onClick={toggleDesktop}
           >
             {alertDesktop
@@ -141,7 +141,7 @@ export function AlertsPanel() {
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         <div
-          className="sticky top-0 z-10 grid border-b px-2 py-1 text-[11px] uppercase"
+          className="sticky top-0 z-10 grid border-b px-2 py-1 text-[length:var(--app-fs-11)] uppercase"
           style={{
             gridTemplateColumns: template,
             minWidth: "max-content",
@@ -172,7 +172,7 @@ export function AlertsPanel() {
           </span>
         </div>
         {alerts.length === 0 && (
-          <div className="px-3 py-6 text-center text-[12px] text-(--app-muted)">
+          <div className="px-3 py-6 text-center text-[length:var(--app-fs-12)] text-(--app-muted)">
             No alerts. Add a price level for the active symbol.
           </div>
         )}
@@ -190,12 +190,12 @@ export function AlertsPanel() {
                 checked={alert.enabled}
                 onChange={() => toggleAlert(alert.id)}
               />
-              <span className="truncate pr-1 text-[12px] text-(--app-text)">{formatTicker(alert.symbol)}</span>
-              <span className="truncate pr-1 text-[12px] text-(--app-text)">
+              <span className="truncate pr-1 text-[length:var(--app-fs-12)] text-(--app-text)">{formatTicker(alert.symbol)}</span>
+              <span className="truncate pr-1 text-[length:var(--app-fs-12)] text-(--app-text)">
                 {alert.side === "above" ? "≥" : "≤"} {formatPrice(alert.symbol, alert.price)}
               </span>
               <span
-                className="truncate pr-1 text-[11px]"
+                className="truncate pr-1 text-[length:var(--app-fs-11)]"
                 style={{ color: hit || live ? "var(--app-up)" : "var(--app-muted)" }}
                 title={hit ? `${formatPrice(alert.symbol, hit.last)} at ${clock(hit.at)}` : undefined}
               >

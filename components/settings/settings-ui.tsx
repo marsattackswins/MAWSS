@@ -21,7 +21,7 @@ export const settingsUi = {
   closeBtn: dialogFrame.closeBtn,
   tabs: "flex shrink-0 gap-4 border-b border-[var(--app-border)] px-5",
   tab: (on: boolean) =>
-    `h-9 border-b-2 text-[13px] capitalize ${
+    `h-9 border-b-2 text-[length:var(--app-fs-13)] capitalize ${
       on
         ? "border-[var(--app-text)] text-[var(--app-text)]"
         : "border-transparent text-[var(--app-muted)] hover:text-[var(--app-text)]"
@@ -29,18 +29,18 @@ export const settingsUi = {
   body: dialogFrame.body,
   footer: dialogFrame.footer,
   sectionTitle:
-    "mb-2 flex items-center gap-2 text-[11px] font-semibold tracking-[0.08em] text-[var(--app-muted)]",
-  label: "text-[12px] text-[var(--app-muted)]",
-  text: "text-[13px] text-[var(--app-text)]",
-  muted: "text-[12px] text-[var(--app-muted)]",
+    "mb-2 flex items-center gap-2 text-[length:var(--app-fs-11)] font-semibold tracking-[0.08em] text-[var(--app-muted)]",
+  label: "text-[length:var(--app-fs-12)] text-[var(--app-muted)]",
+  text: "text-[length:var(--app-fs-13)] text-[var(--app-text)]",
+  muted: "text-[length:var(--app-fs-12)] text-[var(--app-muted)]",
   input:
-    "h-8 rounded-[4px] border border-[var(--app-border)] bg-[var(--app-bg)] px-2 text-[13px] text-[var(--app-text)] outline-none focus:border-[var(--app-muted)] disabled:opacity-45",
+    "h-8 rounded-[4px] border border-[var(--app-border)] bg-[var(--app-bg)] px-2 text-[length:var(--app-fs-13)] text-[var(--app-text)] outline-none focus:border-[var(--app-muted)] disabled:opacity-45",
   inputSm:
-    "h-8 w-[88px] rounded-[4px] border border-[var(--app-border)] bg-[var(--app-bg)] px-2 text-[13px] text-[var(--app-text)] outline-none focus:border-[var(--app-muted)] disabled:opacity-45",
+    "h-8 w-[88px] rounded-[4px] border border-[var(--app-border)] bg-[var(--app-bg)] px-2 text-[length:var(--app-fs-13)] text-[var(--app-text)] outline-none focus:border-[var(--app-muted)] disabled:opacity-45",
   select:
-    "h-8 appearance-none rounded-[4px] border border-[var(--app-border)] bg-[var(--app-bg)] px-2 pr-7 text-[13px] text-[var(--app-text)] outline-none focus:border-[var(--app-muted)] disabled:opacity-45",
+    "h-8 appearance-none rounded-[4px] border border-[var(--app-border)] bg-[var(--app-bg)] px-2 pr-7 text-[length:var(--app-fs-13)] text-[var(--app-text)] outline-none focus:border-[var(--app-muted)] disabled:opacity-45",
   navItem: (on: boolean) =>
-    `mx-2 flex w-[calc(100%-16px)] items-center gap-2 rounded-[4px] px-2 py-2 text-left text-[13px] ${
+    `mx-2 flex w-[calc(100%-16px)] items-center gap-2 rounded-[4px] px-2 py-2 text-left text-[length:var(--app-fs-13)] ${
       on
         ? "bg-[var(--app-hover)] text-[var(--app-text)]"
         : "text-[var(--app-text)] hover:bg-[var(--app-border)]"
@@ -190,7 +190,7 @@ export function SettingsBtn({
   variant?: "primary" | "secondary" | "ghost";
 }) {
   const base =
-    "h-9 rounded-[4px] px-4 text-[13px] font-semibold transition-colors disabled:opacity-45";
+    "h-9 rounded-[4px] px-4 text-[length:var(--app-fs-13)] font-semibold transition-colors disabled:opacity-45";
   const styles =
     variant === "primary"
       ? "bg-white text-black hover:bg-[#e0e3eb]"
@@ -304,7 +304,7 @@ export function SettingsSelectWrap({ children }: { children: ReactNode }) {
   return (
     <div className="relative">
       {children}
-      <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[11px] text-[var(--app-muted)]">
+      <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[length:var(--app-fs-11)] text-[var(--app-muted)]">
         ▾
       </span>
     </div>

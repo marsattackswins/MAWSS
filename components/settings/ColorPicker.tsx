@@ -15,11 +15,11 @@ import { createPortal } from "react-dom";
 const popoverShell =
   "overflow-hidden rounded-[8px] border border-(--app-border) bg-(--app-elevated) shadow-(--app-shadow-menu)";
 const divider = "h-px bg-(--app-hover)";
-const labelClass = "text-[12px] text-(--app-muted)";
+const labelClass = "text-[length:var(--app-fs-12)] text-(--app-muted)";
 const inputClass =
-  "h-7 min-w-0 rounded-[4px] border border-[var(--app-border)] bg-(--app-hover) px-2 text-[12px] text-(--app-text) outline-none focus:border-[var(--app-muted)]";
+  "h-7 min-w-0 rounded-[4px] border border-[var(--app-border)] bg-(--app-hover) px-2 text-[length:var(--app-fs-12)] text-(--app-text) outline-none focus:border-[var(--app-muted)]";
 const primaryBtnClass =
-  "h-7 shrink-0 rounded-[4px] bg-white px-2 text-[12px] font-semibold text-black hover:bg-[#e0e3eb]";
+  "h-7 shrink-0 rounded-[4px] bg-white px-2 text-[length:var(--app-fs-12)] font-semibold text-black hover:bg-[#e0e3eb]";
 
 const CUSTOM_KEY = "maws.custom-colors.v1";
 const MAX_CUSTOM = 17;
@@ -530,7 +530,7 @@ export function SettingsColorSwatch({
                         e.stopPropagation();
                         setCustomOpen(true);
                       }}
-                      className="flex aspect-square w-full items-center justify-center rounded-[4px] border border-[var(--app-border)] bg-(--app-hover) text-[13px] leading-none text-(--app-text) hover:border-[var(--app-muted)] hover:bg-(--app-hover) hover:text-white"
+                      className="flex aspect-square w-full items-center justify-center rounded-[4px] border border-[var(--app-border)] bg-(--app-hover) text-[length:var(--app-fs-13)] leading-none text-(--app-text) hover:border-[var(--app-muted)] hover:bg-(--app-hover) hover:text-white"
                     >
                       +
                     </button>

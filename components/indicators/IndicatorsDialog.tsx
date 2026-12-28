@@ -55,7 +55,7 @@ type FavoriteKey = string; // native: `<type>`; pine: `pine:<id>`
 /** One row grid, same tracks as the command center's command rows. */
 const ROW_CLASS =
   "group grid min-h-[36px] grid-cols-[96px_minmax(0,1fr)_auto] items-center gap-4 rounded-[6px] px-2 transition-colors hover:bg-(--app-overlay) sm:grid-cols-[116px_minmax(0,1fr)_auto]";
-const ROW_LEAD = "truncate text-[10px] text-(--app-meta) sm:text-[11px]";
+const ROW_LEAD = "truncate text-[length:var(--app-fs-10)] text-(--app-meta) sm:text-[length:var(--app-fs-11)]";
 const ICON_BTN =
   "flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-(--app-muted) transition-colors hover:bg-(--app-hover) hover:text-(--app-text)";
 
@@ -279,7 +279,7 @@ export function IndicatorsDialog() {
           >
             <span
               id="indicators-dialog-title"
-              className="shrink-0 select-none whitespace-nowrap text-[16px] font-semibold tracking-[0.2px] text-(--app-text)"
+              className="shrink-0 select-none whitespace-nowrap text-[length:var(--app-fs-16)] font-semibold tracking-[0.2px] text-(--app-text)"
             >
               Indicators
             </span>
@@ -294,7 +294,7 @@ export function IndicatorsDialog() {
                 }}
                 aria-label="Search indicators"
                 placeholder="Search all indicators"
-                className="indicators-search-input command-center-search-input min-w-0 flex-1 bg-transparent text-[13px] text-(--app-text) outline-none placeholder:text-(--app-meta)"
+                className="indicators-search-input command-center-search-input min-w-0 flex-1 bg-transparent text-[length:var(--app-fs-13)] text-(--app-text) outline-none placeholder:text-(--app-meta)"
               />
               {q ? (
                 <button
@@ -319,7 +319,7 @@ export function IndicatorsDialog() {
                   type="button"
                   aria-pressed={tab === t}
                   onClick={() => setTab(t)}
-                  className="command-center-category-tab h-[30px] shrink-0 whitespace-nowrap rounded-[6px] px-3.5 text-[12.5px] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
+                  className="command-center-category-tab h-[30px] shrink-0 whitespace-nowrap rounded-[6px] px-3.5 text-[length:var(--app-fs-12-5)] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
                 >
                   {t}
                 </button>
@@ -363,7 +363,7 @@ export function IndicatorsDialog() {
                 type="button"
                 aria-pressed={category === c}
                 onClick={() => setCategory(c)}
-                className="indicators-subcategory-tab h-[26px] shrink-0 whitespace-nowrap rounded-[6px] px-3 text-[12px] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
+                className="indicators-subcategory-tab h-[26px] shrink-0 whitespace-nowrap rounded-[6px] px-3 text-[length:var(--app-fs-12)] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
               >
                 {c}
               </button>
@@ -376,13 +376,13 @@ export function IndicatorsDialog() {
               <>
                 {liveScripts.length > 0 ? (
                   <div className="mb-2">
-                    <div className="py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-(--app-meta)">
+                    <div className="py-1 text-[length:var(--app-fs-10)] font-semibold uppercase tracking-[0.08em] text-(--app-meta)">
                       On chart
                     </div>
                     {liveScripts.map((l) => (
                       <div key={l.id} className={ROW_CLASS}>
                         <span className={ROW_LEAD}>on chart</span>
-                        <span className="min-w-0 truncate text-[12px] text-(--app-text)">{l.title}</span>
+                        <span className="min-w-0 truncate text-[length:var(--app-fs-12)] text-(--app-text)">{l.title}</span>
                         <div className="flex shrink-0 items-center gap-1">
                           <button
                             type="button"
@@ -432,7 +432,7 @@ export function IndicatorsDialog() {
                       <span className={ROW_LEAD}>pine</span>
                       <button
                         type="button"
-                        className="min-w-0 truncate text-left text-[12px] text-(--app-text) hover:underline"
+                        className="min-w-0 truncate text-left text-[length:var(--app-fs-12)] text-(--app-text) hover:underline"
                         onClick={() => {
                           runScript(s);
                           close();
@@ -466,8 +466,8 @@ export function IndicatorsDialog() {
                   ))
                 ) : (
                   <div className="flex min-h-[220px] flex-col items-center justify-center text-center">
-                    <p className="text-[13px] font-medium text-(--app-text)">No scripts in the library</p>
-                    <p className="mt-1 text-[11px] text-(--app-meta)">
+                    <p className="text-[length:var(--app-fs-13)] font-medium text-(--app-text)">No scripts in the library</p>
+                    <p className="mt-1 text-[length:var(--app-fs-11)] text-(--app-meta)">
                       Write one in the Pine editor (right dock → Pine scripts).
                     </p>
                   </div>
@@ -490,7 +490,7 @@ export function IndicatorsDialog() {
                     }}
                   >
                     <span className={ROW_LEAD}>{kind === "native" ? velaIndicatorCategory(key) : "maws"}</span>
-                    <span className="min-w-0 truncate text-[12px] text-(--app-text)">
+                    <span className="min-w-0 truncate text-[length:var(--app-fs-12)] text-(--app-text)">
                       {kind === "native" ? entry!.title : script!.name}
                     </span>
                     <div className="flex shrink-0 items-center gap-1">
@@ -501,14 +501,14 @@ export function IndicatorsDialog() {
                             e.stopPropagation();
                             removeNative(key);
                           }}
-                          className="flex h-6 select-none items-center whitespace-nowrap rounded-[4px] px-1.5 text-[10px] font-medium leading-none text-(--app-down) opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 pointer-events-none hover:bg-(--app-down)/10"
+                          className="flex h-6 select-none items-center whitespace-nowrap rounded-[4px] px-1.5 text-[length:var(--app-fs-10)] font-medium leading-none text-(--app-down) opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 pointer-events-none hover:bg-(--app-down)/10"
                         >
                           Remove from chart
                         </button>
                       ) : (
                         <span
                           aria-hidden="true"
-                          className="flex h-6 select-none items-center whitespace-nowrap px-1.5 text-[10px] font-medium leading-none text-(--app-meta) opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                          className="flex h-6 select-none items-center whitespace-nowrap px-1.5 text-[length:var(--app-fs-10)] font-medium leading-none text-(--app-meta) opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
                         >
                           Add to chart
                         </span>
@@ -534,8 +534,8 @@ export function IndicatorsDialog() {
             ) : (
               <div className="flex min-h-[220px] flex-col items-center justify-center text-center">
                 <Search size={20} className="mb-3 text-(--app-muted)" aria-hidden="true" />
-                <p className="text-[13px] font-medium text-(--app-text)">{emptyTitle}</p>
-                <p className="mt-1 text-[11px] text-(--app-meta)">
+                <p className="text-[length:var(--app-fs-13)] font-medium text-(--app-text)">{emptyTitle}</p>
+                <p className="mt-1 text-[length:var(--app-fs-11)] text-(--app-meta)">
                   {tab === "Favorites"
                     ? "Click the diamond on an indicator or a script."
                     : "Try another name."}

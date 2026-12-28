@@ -276,33 +276,33 @@ export function BrokerDialog() {
         />
 
         {switching ? (
-          <div className="mx-5 mb-3 flex items-center gap-2 rounded-[4px] border border-(--app-accent)/40 bg-(--app-accent)/10 px-3 py-2 text-[12px] text-(--app-text)" role="status">
+          <div className="mx-5 mb-3 flex items-center gap-2 rounded-[4px] border border-(--app-accent)/40 bg-(--app-accent)/10 px-3 py-2 text-[length:var(--app-fs-12)] text-(--app-text)" role="status">
             <LoaderCircle size={14} className="animate-spin text-[var(--app-accent)]" />
             Switching profile… Existing profile remains confirmed until the server reports readiness.
           </div>
         ) : null}
         {livePhase === "degraded" || livePhase === "failed" || livePhase === "detached" ? (
-          <div className="mx-5 mb-3 flex items-start gap-2 rounded-[4px] border border-(--app-down)/40 bg-(--app-down)/10 px-3 py-2 text-[12px] text-[var(--app-down)]" role="alert">
+          <div className="mx-5 mb-3 flex items-start gap-2 rounded-[4px] border border-(--app-down)/40 bg-(--app-down)/10 px-3 py-2 text-[length:var(--app-fs-12)] text-[var(--app-down)]" role="alert">
             <CircleAlert size={14} className="mt-1 shrink-0" />
             <span>{profileErrorMessage(liveReason)}{liveManagerError ? ` ${liveManagerError}.` : ""} {profilePhaseLabel(livePhase)}. Normal trading remains disabled until a ready profile is confirmed.</span>
           </div>
         ) : null}
         {authenticationRequired ? (
-          <div className="mx-5 mb-3 flex items-center justify-between gap-3 rounded-[4px] border border-(--app-accent)/40 bg-(--app-accent)/10 px-3 py-2 text-[12px] text-(--app-text)" role="status">
+          <div className="mx-5 mb-3 flex items-center justify-between gap-3 rounded-[4px] border border-(--app-accent)/40 bg-(--app-accent)/10 px-3 py-2 text-[length:var(--app-fs-12)] text-(--app-text)" role="status">
             <span>Log in to connect Testnet or Live</span>
             <a
               href="/login?next=/"
-              className="rounded-[4px] bg-[var(--app-accent)] px-3 py-2 text-[12px] font-semibold text-white"
+              className="rounded-[4px] bg-[var(--app-accent)] px-3 py-2 text-[length:var(--app-fs-12)] font-semibold text-white"
             >
               Log in
             </a>
           </div>
         ) : loadError ? (
-          <div className="mx-5 mb-3 text-[12px] text-[var(--app-warn)]">{loadError}</div>
+          <div className="mx-5 mb-3 text-[length:var(--app-fs-12)] text-[var(--app-warn)]">{loadError}</div>
         ) : null}
 
         <div className="grid grid-cols-2 gap-3 px-5 pb-5">
-          {loading ? <div className="col-span-2 flex items-center justify-center py-14 text-[12px] text-(--app-muted)"><LoaderCircle size={16} className="mr-2 animate-spin" />Loading server profiles…</div> : null}
+          {loading ? <div className="col-span-2 flex items-center justify-center py-14 text-[length:var(--app-fs-12)] text-(--app-muted)"><LoaderCircle size={16} className="mr-2 animate-spin" />Loading server profiles…</div> : null}
           {!loading && orderedProfiles.map((profile) => {
             const selected = activeProfile === profile.profileId && livePhase !== "switching";
             const unavailable = !profile.configured && !authenticationRequired;
@@ -316,11 +316,11 @@ export function BrokerDialog() {
                 onClick={() => selectProfile(profile)}
                 className={`relative flex min-h-[190px] flex-col items-start rounded-[4px] border px-4 py-4 text-left transition-colors focus:outline-none focus:ring-1 focus:ring-[var(--app-accent)] ${selected ? "border-[var(--app-up)] bg-(--app-up)/10" : "border-(--app-border) bg-[var(--app-panel)] hover:border-[var(--app-accent)]"} disabled:cursor-not-allowed disabled:opacity-55`}
               >
-                {selected ? <span className="absolute right-3 top-3 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--app-up)]"><Check size={12} />Active</span> : null}
+                {selected ? <span className="absolute right-3 top-3 flex items-center gap-1 text-[length:var(--app-fs-11)] font-semibold uppercase tracking-wide text-[var(--app-up)]"><Check size={12} />Active</span> : null}
                 <ProfileMark profileId={profile.profileId} />
-                <span className="mt-3 text-[13px] font-semibold text-(--app-text)">{profile.label}</span>
-                <span className="mt-1 text-[12px] leading-4 text-(--app-muted)">{copy.description}</span>
-                <span className="mt-auto flex items-center gap-1 pt-4 text-[11px] text-(--app-muted)">
+                <span className="mt-3 text-[length:var(--app-fs-13)] font-semibold text-(--app-text)">{profile.label}</span>
+                <span className="mt-1 text-[length:var(--app-fs-12)] leading-4 text-(--app-muted)">{copy.description}</span>
+                <span className="mt-auto flex items-center gap-1 pt-4 text-[length:var(--app-fs-11)] text-(--app-muted)">
                   {unavailable
                     ? "Not configured"
                     : authenticationRequired && !selected
@@ -336,7 +336,7 @@ export function BrokerDialog() {
             );
           })}
         </div>
-        <div className="border-t border-(--app-border) px-5 py-3 text-[11px] text-(--app-muted)">
+        <div className="border-t border-(--app-border) px-5 py-3 text-[length:var(--app-fs-11)] text-(--app-muted)">
           Server credentials and endpoints stay on the server. The browser receives only safe profile status.
         </div>
       </DialogPanel>
@@ -365,17 +365,17 @@ export function BrokerDialog() {
       {productionConfirmation ? (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60" onMouseDown={() => { setProductionConfirmation(false); setProductionChecked(false); }}>
           <div role="dialog" aria-modal="true" aria-labelledby="production-confirm-title" className="w-[430px] max-w-[calc(100vw-32px)] rounded-[8px] border border-(--app-warn)/50 bg-(--app-warn)/10 p-5 shadow-(--app-shadow-dialog)" onMouseDown={(event) => event.stopPropagation()}>
-            <div id="production-confirm-title" className="text-[16px] font-semibold text-[var(--app-warn)]">You are connecting to Binance Live.</div>
-            <p className="mt-3 text-[13px] leading-5 text-(--app-text)">This uses the server’s production credentials.</p>
-            <p className="text-[13px] leading-5 text-(--app-text)">Existing orders and positions will not be cancelled or closed.</p>
-            <p className="text-[13px] leading-5 text-(--app-text)">Switching may be blocked if exposure exists.</p>
-            <label className="mt-4 flex cursor-pointer items-start gap-2 text-[12px] text-(--app-text)">
+            <div id="production-confirm-title" className="text-[length:var(--app-fs-16)] font-semibold text-[var(--app-warn)]">You are connecting to Binance Live.</div>
+            <p className="mt-3 text-[length:var(--app-fs-13)] leading-5 text-(--app-text)">This uses the server’s production credentials.</p>
+            <p className="text-[length:var(--app-fs-13)] leading-5 text-(--app-text)">Existing orders and positions will not be cancelled or closed.</p>
+            <p className="text-[length:var(--app-fs-13)] leading-5 text-(--app-text)">Switching may be blocked if exposure exists.</p>
+            <label className="mt-4 flex cursor-pointer items-start gap-2 text-[length:var(--app-fs-12)] text-(--app-text)">
               <input type="checkbox" checked={productionChecked} onChange={(event) => setProductionChecked(event.target.checked)} className="mt-1 accent-[var(--app-warn)]" />
               <span>I understand and want to continue.</span>
             </label>
             <div className="mt-5 flex justify-end gap-2">
-              <button type="button" className="rounded-[4px] px-3 py-2 text-[12px] text-(--app-muted) hover:bg-(--app-warn)/15 hover:text-(--app-text)" onClick={() => { setProductionConfirmation(false); setProductionChecked(false); }}>Cancel</button>
-              <button type="button" disabled={!productionChecked || switching} className="rounded-[4px] bg-[#f0b90b] px-3 py-2 text-[12px] font-semibold text-black disabled:cursor-not-allowed disabled:opacity-40" onClick={() => { setProductionConfirmation(false); void startSwitch("binance-production", true); }}>Connect Production</button>
+              <button type="button" className="rounded-[4px] px-3 py-2 text-[length:var(--app-fs-12)] text-(--app-muted) hover:bg-(--app-warn)/15 hover:text-(--app-text)" onClick={() => { setProductionConfirmation(false); setProductionChecked(false); }}>Cancel</button>
+              <button type="button" disabled={!productionChecked || switching} className="rounded-[4px] bg-[#f0b90b] px-3 py-2 text-[length:var(--app-fs-12)] font-semibold text-black disabled:cursor-not-allowed disabled:opacity-40" onClick={() => { setProductionConfirmation(false); void startSwitch("binance-production", true); }}>Connect Production</button>
             </div>
           </div>
         </div>

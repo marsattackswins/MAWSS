@@ -32,10 +32,10 @@ function StatCell({
       title={title}
       className="flex flex-col justify-center gap-1 whitespace-nowrap border-l border-(--app-border) px-4 py-1 first:border-l-0"
     >
-      <span className="text-[11px] font-semibold uppercase leading-none tracking-[0.08em] text-(--app-muted)">
+      <span className="text-[length:var(--app-fs-11)] font-semibold uppercase leading-none tracking-[0.08em] text-(--app-muted)">
         {label}
       </span>
-      <span className={`text-[13px] font-semibold leading-none ${color}`}>{value}</span>
+      <span className={`text-[length:var(--app-fs-13)] font-semibold leading-none ${color}`}>{value}</span>
     </span>
   );
 }
@@ -101,7 +101,7 @@ export function PerformancePanel({
             hint="Open lots do not count until a closing fill matches them."
           />
         ) : (
-          <table className="w-full min-w-[560px] text-left text-[12px]">
+          <table className="w-full min-w-[560px] text-left text-[length:var(--app-fs-12)]">
             <thead className="sticky top-0 bg-[var(--maws-panel)] text-(--app-muted)">
               <tr>
                 <th className="px-2 py-2 font-normal">Symbol</th>

@@ -101,7 +101,7 @@ function LineAppearanceFields({
   return (
     <div className={label ? "mb-3 border-b border-(--app-border) pb-2" : undefined}>
       {label ? (
-        <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-(--app-muted)">
+        <div className="mb-1 text-[length:var(--app-fs-11)] font-semibold uppercase tracking-wide text-(--app-muted)">
           {label}
         </div>
       ) : null}
@@ -231,7 +231,7 @@ function VwapForm({
           checked={safe.visible}
           onChange={(e) => onChange({ ...safe, visible: e.target.checked })}
         />
-        <span className="w-[56px] shrink-0 text-[13px] text-(--app-text)">VWAP</span>
+        <span className="w-[56px] shrink-0 text-[length:var(--app-fs-13)] text-(--app-text)">VWAP</span>
         <SettingsColorSwatch
           value={safe.color}
           opacity={safe.opacity}
@@ -437,7 +437,7 @@ function EmaForm({
           checked={safe.visible}
           onChange={(e) => onChange({ ...safe, visible: e.target.checked })}
         />
-        <span className="w-[48px] shrink-0 text-[13px] text-(--app-text)">EMA</span>
+        <span className="w-[48px] shrink-0 text-[length:var(--app-fs-13)] text-(--app-text)">EMA</span>
         <SettingsColorSwatch
           value={safe.color}
           opacity={safe.opacity}
@@ -633,7 +633,7 @@ function BbForm({
         checked={visible}
         onChange={(e) => onVisible(e.target.checked)}
       />
-      <span className="w-[72px] shrink-0 text-[13px] text-(--app-text)">{label}</span>
+      <span className="w-[72px] shrink-0 text-[length:var(--app-fs-13)] text-(--app-text)">{label}</span>
       <SettingsColorSwatch
         value={line.color}
         opacity={line.opacity}
@@ -681,7 +681,7 @@ function BbForm({
           checked={safe.backgroundVisible}
           onChange={(e) => onChange({ ...safe, backgroundVisible: e.target.checked })}
         />
-        <span className="w-[72px] shrink-0 text-[13px] text-(--app-text)">Background</span>
+        <span className="w-[72px] shrink-0 text-[length:var(--app-fs-13)] text-(--app-text)">Background</span>
         <SettingsColorSwatch
           value={safe.backgroundColor}
           opacity={safe.backgroundOpacity}
@@ -898,7 +898,7 @@ function StochForm({
         checked={visible}
         onChange={(e) => onVisible(e.target.checked)}
       />
-      <span className="w-[88px] shrink-0 text-[13px] text-(--app-text)">{label}</span>
+      <span className="w-[88px] shrink-0 text-[length:var(--app-fs-13)] text-(--app-text)">{label}</span>
       <SettingsColorSwatch
         value={line.color}
         opacity={line.opacity}
@@ -979,7 +979,7 @@ function StochForm({
           checked={safe.backgroundVisible}
           onChange={(e) => onChange({ ...safe, backgroundVisible: e.target.checked })}
         />
-        <span className="w-[88px] shrink-0 text-[13px] text-(--app-text)">Background</span>
+        <span className="w-[88px] shrink-0 text-[length:var(--app-fs-13)] text-(--app-text)">Background</span>
         <SettingsColorSwatch
           value={safe.backgroundColor}
           opacity={safe.backgroundOpacity}

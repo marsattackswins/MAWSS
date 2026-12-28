@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { workspacePartialize, useAppStore, type Store } from "@/lib/store";
+import { DEFAULT_CHART_SETTINGS } from "@/types";
 
 const WORKSPACES_KEY = "maws.workspaces.v1";
 const WORKSPACES_VERSION = 1 as const;
@@ -69,7 +70,15 @@ function loadDocument(): WorkspaceDocument {
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     if (!parsed || typeof parsed !== "object") return defaultDocument();
     const value = parsed as Partial<WorkspaceDocument>;
-    const items = Array.isArray(value.items) ? value.items.filter(validRecord) : [];
+    const items = Array.isArray(value.items)
+      ? value.items.filter(validRecord).map((item) => ({
+          ...item,
+          snapshot: {
+            ...item.snapshot,
+            chartSettings: { ...DEFAULT_CHART_SETTINGS, ...item.snapshot.chartSettings },
+          },
+        }))
+      : [];
     const activeId = items.some((item) => item.id === value.activeId)
       ? value.activeId!
       : items[0]?.id ?? "workspace-1";

@@ -30,6 +30,9 @@ export type { AppFontFamily } from "@/lib/app-fonts";
 export type AppSettings = {
   /** App-wide typography choice, including canvas-rendered chart text. */
   fontFamily?: AppFontFamily;
+  /** Shell (non-chart) text scale in percent. 100 = default. Charts keep their own
+   *  font size setting (`chartSettings.scaleFontSize`). */
+  uiFontScale?: number;
   /** Page / shell background */
   backgroundColor: string;
   /** Watchlist, docks, side panels */
@@ -58,8 +61,21 @@ export type AppSettings = {
   advancedColors?: boolean;
 };
 
+export const UI_FONT_SCALE_MIN = 80;
+export const UI_FONT_SCALE_MAX = 140;
+export const UI_FONT_SCALE_STEP = 5;
+export const DEFAULT_UI_FONT_SCALE = 100;
+
+/** Clamp to the slider range, snap to its 5% step, and fall back to 100. */
+export function normalizeUiFontScale(raw: unknown): number {
+  const n = typeof raw === "number" && Number.isFinite(raw) ? raw : DEFAULT_UI_FONT_SCALE;
+  const clamped = Math.min(UI_FONT_SCALE_MAX, Math.max(UI_FONT_SCALE_MIN, n));
+  return Math.round(clamped / UI_FONT_SCALE_STEP) * UI_FONT_SCALE_STEP;
+}
+
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   fontFamily: DEFAULT_APP_FONT_FAMILY,
+  uiFontScale: DEFAULT_UI_FONT_SCALE,
   backgroundColor: "#000000",
   panelColor: "#111111",
   elevatedColor: "#1a1a1a",
@@ -87,6 +103,7 @@ export function normalizeAppSettings(
   const base = DEFAULT_APP_SETTINGS;
   return {
     fontFamily: normalizeAppFontFamily(raw?.fontFamily),
+    uiFontScale: normalizeUiFontScale(raw?.uiFontScale),
     backgroundColor: colorOr(base.backgroundColor, raw?.backgroundColor),
     panelColor: colorOr(base.panelColor, raw?.panelColor),
     elevatedColor: colorOr(base.elevatedColor, raw?.elevatedColor),
@@ -112,6 +129,8 @@ export function applyAppTheme(settings: AppSettings) {
   // and the ink for accent-filled controls (see lib/theme-contrast.ts).
   const t = resolveAppTokens(s);
   root.style.setProperty("--app-font-family", appFontCssStack(s.fontFamily));
+  // Shell text scale: globals.css derives --app-fs-* / --app-lh-* from this.
+  root.style.setProperty("--app-font-scale", String(normalizeUiFontScale(s.uiFontScale) / 100));
   root.style.setProperty("--app-bg", s.backgroundColor);
   root.style.setProperty("--app-panel", s.panelColor);
   root.style.setProperty("--app-elevated", s.elevatedColor);
@@ -259,7 +278,9 @@ export function migrateLegacyAppSettings(settings: AppSettings): AppSettings {
     if (typeof sv !== "string" || typeof lv !== "string") return true; // skip non-color keys
     return sv.toLowerCase() === lv.toLowerCase();
   });
-  return isLegacy ? appSettingsFromVelaTheme("black") : settings;
+  return isLegacy
+    ? { ...appSettingsFromVelaTheme("black"), uiFontScale: settings.uiFontScale }
+    : settings;
 }
 
 /** One-time repair for sessions that picked a theme while the border-contrast
@@ -343,8 +364,9 @@ export function migrateOledBlackSurfaces(settings: AppSettings): AppSettings {
 export function applyVelaThemeEverywhere(
   themeName: ThemeName,
   fontFamily: AppFontFamily = DEFAULT_APP_FONT_FAMILY,
+  uiFontScale: number = DEFAULT_UI_FONT_SCALE,
 ): AppSettings {
-  const next = { ...appSettingsFromVelaTheme(themeName), fontFamily };
+  const next = { ...appSettingsFromVelaTheme(themeName), fontFamily, uiFontScale };
   applyAppTheme(next); // shell chrome (all panels, modals, top bar)
   return next;
 }

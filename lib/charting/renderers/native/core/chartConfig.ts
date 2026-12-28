@@ -478,6 +478,19 @@ export interface CrosshairOverride {
     shadeRight?: { color: string; opacity?: number };
 }
 
+/** A candle-width highlight under the crosshair in every indicator pane (`indicatorHighlight`). */
+export interface IndicatorHighlight {
+    color: string;
+}
+
+/** Keep a well-formed `indicatorHighlight` value (enabled + color); off or invalid ⇒ null. */
+export function sanitizeIndicatorHighlight(value: unknown): IndicatorHighlight | null {
+    if (!value || typeof value !== 'object') return null;
+    const v = value as Record<string, unknown>;
+    if (v.enabled === false) return null;
+    return isColor(v.color) ? { color: v.color } : null;
+}
+
 /** Keep the well-formed fields of a `crosshairOverride` value; anything else (or nothing left) ⇒ null. */
 export function sanitizeCrosshairOverride(value: unknown): CrosshairOverride | null {
     if (!value || typeof value !== 'object') return null;

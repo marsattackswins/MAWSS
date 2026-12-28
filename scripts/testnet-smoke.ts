@@ -320,7 +320,7 @@ interface AlgoPlacement {
 /**
  * Places a closePosition conditional order on the Algo endpoint with every
  * parameter the endpoint requires: algoType=CONDITIONAL, triggerPrice,
- * closePosition=true, workingType=MARK_PRICE.
+ * closePosition=true, workingType=CONTRACT_PRICE.
  */
 async function placeClosePositionAlgo(
   params: {
@@ -339,7 +339,7 @@ async function placeClosePositionAlgo(
     type: params.type,
     triggerPrice: params.triggerPrice,
     closePosition: "true",
-    workingType: "MARK_PRICE",
+    workingType: "CONTRACT_PRICE",
     clientAlgoId: params.clientAlgoId,
   });
   const answer = interpret(res, "POST /fapi/v1/algoOrder", stepNumber);
@@ -622,7 +622,7 @@ async function preflight(): Promise<void> {
   console.log("\n6. Steps --run will execute (all tagged [exchange]):");
   const steps = [
     "1.  [exchange] Account fields: totalMaintMargin and totalMarginBalance present and numeric",
-    "2.  [exchange] Open small long, place TP/SL on the Algo API (CONDITIONAL, triggerPrice, closePosition, MARK_PRICE)",
+    "2.  [exchange] Open small long, place TP/SL on the Algo API (CONDITIONAL, triggerPrice, closePosition, CONTRACT_PRICE)",
     "3.  [exchange] Replace TP/SL (±12%): new present, old gone",
     "4.  [exchange] Invalid SL (above mark for long): record Binance's code and message, originals untouched",
     "5.  [exchange] DELETE the TP and confirm it leaves openAlgoOrders (app UNPROTECTED is NOT tested here)",
@@ -723,7 +723,7 @@ async function run(): Promise<void> {
       if (!(await waitForAlgoIds(SYMBOL, [`smk-tp-${rid}`, `smk-sl-${rid}`], 15_000))) {
         throw new StepFailure("TP/SL not visible in openAlgoOrders within 15s");
       }
-      return "position opened; both Algo legs present (algoType=CONDITIONAL, triggerPrice, closePosition=true, workingType=MARK_PRICE)";
+      return "position opened; both Algo legs present (algoType=CONDITIONAL, triggerPrice, closePosition=true, workingType=CONTRACT_PRICE)";
     });
 
     // ── Step 3: Replace TP/SL (±12%) ───────────────────────────────────────
@@ -772,7 +772,7 @@ async function run(): Promise<void> {
         type: "STOP_MARKET",
         triggerPrice: badSl,
         closePosition: "true",
-        workingType: "MARK_PRICE",
+        workingType: "CONTRACT_PRICE",
         clientAlgoId: `smk-bad-${rid}`,
       });
       const answer = interpret(res, "POST /fapi/v1/algoOrder", 4);

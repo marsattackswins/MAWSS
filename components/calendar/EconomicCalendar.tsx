@@ -79,13 +79,13 @@ function EventCard({
 
       <div className="px-3 pt-2 pb-6">
         <div className="flex flex-col gap-2">
-          <div className="flex items-baseline justify-between gap-3 text-[11px] leading-[16px]">
+          <div className="flex items-baseline justify-between gap-3 text-[length:var(--app-fs-11)] leading-[var(--app-lh-16)]">
             <div className="flex min-w-0 items-baseline gap-2 text-(--app-muted)">
               <span className="shrink-0 tabular-nums font-medium text-(--app-text)">
                 {time}
               </span>
               {live && (
-                <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-(--app-text)">
+                <span className="shrink-0 text-[length:var(--app-fs-11)] font-semibold uppercase tracking-wide text-(--app-text)">
                   Live
                 </span>
               )}
@@ -101,14 +101,14 @@ function EventCard({
             )}
           </div>
 
-          <div className="flex items-baseline justify-between gap-3 text-[13px] leading-[18px]">
+          <div className="flex items-baseline justify-between gap-3 text-[length:var(--app-fs-13)] leading-[var(--app-lh-18)]">
             <div className="min-w-0 font-medium text-(--app-text)">{event.title}</div>
             {event.previous ? (
-              <span className="shrink-0 text-[11px] leading-[16px] tabular-nums text-[var(--app-warn)]">
+              <span className="shrink-0 text-[length:var(--app-fs-11)] leading-[var(--app-lh-16)] tabular-nums text-[var(--app-warn)]">
                 Previous: {event.previous}
               </span>
             ) : event.actual ? (
-              <span className="shrink-0 text-[11px] leading-[16px] tabular-nums text-(--app-up)">
+              <span className="shrink-0 text-[length:var(--app-fs-11)] leading-[var(--app-lh-16)] tabular-nums text-(--app-up)">
                 Actual: {event.actual}
               </span>
             ) : (
@@ -117,7 +117,7 @@ function EventCard({
           </div>
 
           {event.actual && event.previous ? (
-            <div className="flex justify-end text-[11px] leading-[16px]">
+            <div className="flex justify-end text-[length:var(--app-fs-11)] leading-[var(--app-lh-16)]">
               <span className="tabular-nums text-(--app-up)">
                 Actual: {event.actual}
               </span>
@@ -126,27 +126,27 @@ function EventCard({
         </div>
 
         {open && guide && (
-          <div className="mt-2 space-y-2 border-t border-(--app-border) pt-2 text-[11px] leading-snug">
+          <div className="mt-2 space-y-2 border-t border-(--app-border) pt-2 text-[length:var(--app-fs-11)] leading-snug">
             <div>
-              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-(--app-meta)">
+              <div className="mb-1 text-[length:var(--app-fs-11)] font-semibold uppercase tracking-wide text-(--app-meta)">
                 Description
               </div>
               <p className="text-(--app-muted)">{guide.description}</p>
             </div>
             <div>
-              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-(--app-meta)">
+              <div className="mb-1 text-[length:var(--app-fs-11)] font-semibold uppercase tracking-wide text-(--app-meta)">
                 Usual effect
               </div>
               <p className="text-(--app-muted)">{guide.usualEffect}</p>
             </div>
             <div>
-              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-(--app-meta)">
+              <div className="mb-1 text-[length:var(--app-fs-11)] font-semibold uppercase tracking-wide text-(--app-meta)">
                 Why traders care
               </div>
               <p className="text-(--app-muted)">{guide.whyTradersCare}</p>
             </div>
             <div
-              className={`text-[11px] font-semibold uppercase tracking-wide ${
+              className={`text-[length:var(--app-fs-11)] font-semibold uppercase tracking-wide ${
                 event.impact === "high"
                   ? "text-(--app-down)"
                   : event.impact === "medium"
@@ -262,7 +262,7 @@ export function EconomicCalendar() {
 
   if (!economicEvents) {
     return (
-      <div className="flex h-full items-center justify-center px-4 text-center text-[13px] text-(--app-muted)">
+      <div className="flex h-full items-center justify-center px-4 text-center text-[length:var(--app-fs-13)] text-(--app-muted)">
         Economic events are hidden in Settings → Events
       </div>
     );
@@ -272,9 +272,9 @@ export function EconomicCalendar() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-8 shrink-0 items-center justify-between border-b border-(--app-border) px-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="text-[13px] font-semibold text-(--app-text)">Calendar</span>
+          <span className="text-[length:var(--app-fs-13)] font-semibold text-(--app-text)">Calendar</span>
           <span
-            className="truncate text-[11px] uppercase tracking-wide text-(--app-meta)"
+            className="truncate text-[length:var(--app-fs-11)] uppercase tracking-wide text-(--app-meta)"
             title={status ?? undefined}
           >
             {loading
@@ -286,7 +286,7 @@ export function EconomicCalendar() {
           <button
             type="button"
             title="Reload calendar"
-            className="h-5 rounded px-1 text-[11px] text-(--app-meta) hover:bg-(--app-hover) hover:text-(--app-text)"
+            className="h-5 rounded px-1 text-[length:var(--app-fs-11)] text-(--app-meta) hover:bg-(--app-hover) hover:text-(--app-text)"
             onClick={() => setReloadToken((n) => n + 1)}
           >
             Reload
@@ -304,7 +304,7 @@ export function EconomicCalendar() {
           </button>
           <button
             type="button"
-            className="min-w-[4.5rem] px-1 text-center text-[12px] text-(--app-text) hover:text-(--app-accent)"
+            className="min-w-[4.5rem] px-1 text-center text-[length:var(--app-fs-12)] text-(--app-text) hover:text-(--app-accent)"
             onClick={() => setCursor(todayStart)}
           >
             {isToday ? "Today" : label}
@@ -322,7 +322,7 @@ export function EconomicCalendar() {
       </div>
 
       {source === "mock" && status && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-(--app-border) px-2 py-1 text-[11px] text-(--app-muted)">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-(--app-border) px-2 py-1 text-[length:var(--app-fs-11)] text-(--app-muted)">
           <span className="min-w-0">{status}</span>
           <PanelButton onClick={() => setReloadToken((n) => n + 1)}>Try again</PanelButton>
         </div>

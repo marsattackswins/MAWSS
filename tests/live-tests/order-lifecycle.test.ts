@@ -42,7 +42,7 @@ function setup(
   cfgOverrides: Partial<EnvConfig> = {},
   depOverrides: {
     getReferencePrice?: (symbol: string) => Promise<ReferencePrice | null>;
-    getMarkPrice?: (symbol: string) => Promise<ReferencePrice | null>;
+    getProtectionTriggerPrice?: (symbol: string) => Promise<ReferencePrice | null>;
     projectReverseRisk?: OrderServiceDeps["projectReverseRisk"];
     getRiskSnapshot?: () => RiskSnapshot;
   } = {},
@@ -76,7 +76,7 @@ function setup(
     rest,
     getConstraints: (s) => (s === "BTCUSDT" ? constraints : null),
     getReferencePrice: depOverrides.getReferencePrice ?? (async () => ({ price: "50000", at: Date.now() })),
-    getMarkPrice: depOverrides.getMarkPrice,
+    getProtectionTriggerPrice: depOverrides.getProtectionTriggerPrice ?? (async () => ({ price: "50000", at: Date.now() })),
     getRiskSnapshot: depOverrides.getRiskSnapshot ?? (() => ({ balanceUsd: 1000, grossExposureUsd: 0, openOrderCount: 0, openPositionCount: 0, realizedTodayUsd: 0, unrealizedPnlUsd: 0, unrealizedPnlFresh: true })),
     projectReverseRisk: depOverrides.projectReverseRisk,
     freeze: (reason) => {
@@ -694,7 +694,7 @@ describe("position close and native protection", () => {
       const params = queryOf(algoPlaceCalls(h)[0]);
       expect(params.get("clientAlgoId")).toBe(clientOrderId);
       expect(params.get("triggerPrice")).toBe(type === "STOP_MARKET" ? "49000" : "51000");
-      expect(params.get("workingType")).toBe("MARK_PRICE");
+      expect(params.get("workingType")).toBe("CONTRACT_PRICE");
     },
   );
 
@@ -861,9 +861,10 @@ describe("position close and native protection", () => {
     expect(tp?.get("triggerPrice")).toBe("45000.5");
     expect(sl?.get("triggerPrice")).toBe("52000.5");
     expect(tp?.get("side")).toBe("BUY"); // short position closes via BUY
-    // Triggers are validated against mark, so they must execute on mark too.
-    expect(tp?.get("workingType")).toBe("MARK_PRICE");
-    expect(sl?.get("workingType")).toBe("MARK_PRICE");
+    // Triggers are validated against last price, so they execute on the same
+    // CONTRACT_PRICE series the chart displays.
+    expect(tp?.get("workingType")).toBe("CONTRACT_PRICE");
+    expect(sl?.get("workingType")).toBe("CONTRACT_PRICE");
     // closePosition=true orders never carry a quantity.
     expect(tp?.get("quantity")).toBeNull();
   });
@@ -905,21 +906,21 @@ describe("position close and native protection", () => {
     expect(placeCalls(h)).toHaveLength(0);
   });
 
-  test("stale mark price is refreshed over REST before protection replacement", async () => {
+  test("stale last price is refreshed over REST before protection replacement", async () => {
     const h = setup({}, {
-      getMarkPrice: async () => ({ price: "50000", at: Date.now() - 11_000 }),
+      getProtectionTriggerPrice: async () => ({ price: "50000", at: Date.now() - 11_000 }),
     });
     const exchange = mockProtectionExchange(h, [
       orderFixture({
-        clientOrderId: "old-tp-stale-mark",
+        clientOrderId: "old-tp-stale-price",
         type: "TAKE_PROFIT_MARKET",
         side: "SELL",
         stopPrice: "51000",
         closePosition: true,
       }),
     ]);
-    h.http.route("/fapi/v1/premiumIndex", () =>
-      jsonRes({ symbol: "BTCUSDT", markPrice: "50000", time: Date.now() }),
+    h.http.route("/fapi/v1/ticker/price", () =>
+      jsonRes({ symbol: "BTCUSDT", price: "50000", time: Date.now() }),
     );
     liveState().positions.set("BTCUSDT", {
       symbol: "BTCUSDT", side: "long", qty: "0.001", entryPrice: "49000", markPrice: "50000",
@@ -929,24 +930,24 @@ describe("position close and native protection", () => {
     const out = await h.svc.protectPosition({ symbol: "BTCUSDT", tpPrice: "52000" });
 
     expect(out.tp?.ok).toBe(true);
-    expect(h.http.callsTo("/fapi/v1/premiumIndex")).toHaveLength(1);
+    expect(h.http.callsTo("/fapi/v1/ticker/price")).toHaveLength(1);
     expect(h.http.callsTo("/fapi/v1/algoOrder").filter((call) => call.method === "DELETE")).toHaveLength(1);
   });
 
-  test("failed fresh-mark fetch rejects before canceling existing protection", async () => {
+  test("failed fresh-price fetch rejects before canceling existing protection", async () => {
     const h = setup({}, {
-      getMarkPrice: async () => ({ price: "50000", at: Date.now() - 11_000 }),
+      getProtectionTriggerPrice: async () => ({ price: "50000", at: Date.now() - 11_000 }),
     });
     const exchange = mockProtectionExchange(h, [
       orderFixture({
-        clientOrderId: "old-tp-mark-failure",
+        clientOrderId: "old-tp-price-failure",
         type: "TAKE_PROFIT_MARKET",
         side: "SELL",
         stopPrice: "51000",
         closePosition: true,
       }),
     ]);
-    h.http.scriptApiError("/fapi/v1/premiumIndex", -1000, "mark unavailable");
+    h.http.scriptApiError("/fapi/v1/ticker/price", -1000, "last price unavailable");
     liveState().positions.set("BTCUSDT", {
       symbol: "BTCUSDT", side: "long", qty: "0.001", entryPrice: "49000", markPrice: "50000",
       unrealizedProfit: "1", leverage: "1", liquidationPrice: "0", notional: "50", updatedAt: Date.now(),
@@ -955,8 +956,8 @@ describe("position close and native protection", () => {
     const out = await h.svc.protectPosition({ symbol: "BTCUSDT", tpPrice: "52000" });
 
     expect(out.tp?.ok).toBe(false);
-    expect(out.tp?.error).toContain("Unable to fetch a fresh mark price");
-    expect(exchange.orders.map((order) => order.clientAlgoId)).toEqual(["old-tp-mark-failure"]);
+    expect(out.tp?.error).toContain("Unable to fetch a fresh last price");
+    expect(exchange.orders.map((order) => order.clientAlgoId)).toEqual(["old-tp-price-failure"]);
     expect(h.http.callsTo("/fapi/v1/algoOrder").filter((call) => call.method === "DELETE" || call.method === "POST")).toHaveLength(0);
   });
 
@@ -964,7 +965,7 @@ describe("position close and native protection", () => {
     let mark = "50000";
     const h = setup(
       { alertWebhookUrl: "https://alerts.example.test/hook" },
-      { getMarkPrice: async () => ({ price: mark, at: Date.now() }) },
+      { getProtectionTriggerPrice: async () => ({ price: mark, at: Date.now() }) },
     );
     resetServerConfigForTests(h.cfg);
     const exchange = mockProtectionExchange(h, [
@@ -1263,7 +1264,7 @@ describe("position close and native protection", () => {
     });
     let markCalls = 0;
     const h = setup({}, {
-      getMarkPrice: async () => {
+      getProtectionTriggerPrice: async () => {
         markCalls += 1;
         if (markCalls === 1) {
           markEntered();

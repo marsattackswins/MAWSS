@@ -157,10 +157,10 @@ export function ProfileConnectMenu({
           >
             <BinanceIcon />
             <div className="flex min-w-0 flex-1 flex-col">
-              <span className="text-[12px] font-medium text-(--app-text)">Testnet</span>
-              <span className="truncate text-[11px] text-(--app-muted)">USDT-M Futures (Testnet)</span>
+              <span className="text-[length:var(--app-fs-12)] font-medium text-(--app-text)">Testnet</span>
+              <span className="truncate text-[length:var(--app-fs-11)] text-(--app-muted)">USDT-M Futures (Testnet)</span>
             </div>
-            <span className="shrink-0 rounded bg-(--app-up)/15 px-2 py-1 text-[11px] font-semibold uppercase text-[var(--app-up)]">
+            <span className="shrink-0 rounded bg-(--app-up)/15 px-2 py-1 text-[length:var(--app-fs-11)] font-semibold uppercase text-[var(--app-up)]">
               Test
             </span>
           </button>
@@ -172,10 +172,10 @@ export function ProfileConnectMenu({
           >
             <BinanceIcon />
             <div className="flex min-w-0 flex-1 flex-col">
-              <span className="text-[12px] font-medium text-(--app-text)">Live</span>
-              <span className="truncate text-[11px] text-(--app-muted)">USDT-M Futures (Live)</span>
+              <span className="text-[length:var(--app-fs-12)] font-medium text-(--app-text)">Live</span>
+              <span className="truncate text-[length:var(--app-fs-11)] text-(--app-muted)">USDT-M Futures (Live)</span>
             </div>
-            <span className="shrink-0 rounded bg-[#f0b90b]/15 px-2 py-1 text-[11px] font-semibold uppercase text-[#f0b90b]">
+            <span className="shrink-0 rounded bg-[#f0b90b]/15 px-2 py-1 text-[length:var(--app-fs-11)] font-semibold uppercase text-[#f0b90b]">
               Live
             </span>
           </button>
@@ -213,13 +213,13 @@ export function ProfileConnectMenu({
             className="w-[430px] max-w-[calc(100vw-32px)] rounded-[8px] border border-(--app-warn)/50 bg-(--app-warn)/10 p-5 shadow-(--app-shadow-dialog)"
             onMouseDown={(event) => event.stopPropagation()}
           >
-            <div id="production-confirm-title" className="text-[16px] font-semibold text-[var(--app-warn)]">
+            <div id="production-confirm-title" className="text-[length:var(--app-fs-16)] font-semibold text-[var(--app-warn)]">
               You are connecting to Binance Live.
             </div>
-            <p className="mt-3 text-[13px] leading-5 text-(--app-text)">This uses the server’s production credentials.</p>
-            <p className="text-[13px] leading-5 text-(--app-text)">Existing orders and positions will not be cancelled or closed.</p>
-            <p className="text-[13px] leading-5 text-(--app-text)">Switching may be blocked if exposure exists.</p>
-            <label className="mt-4 flex cursor-pointer items-start gap-2 text-[12px] text-(--app-text)">
+            <p className="mt-3 text-[length:var(--app-fs-13)] leading-5 text-(--app-text)">This uses the server’s production credentials.</p>
+            <p className="text-[length:var(--app-fs-13)] leading-5 text-(--app-text)">Existing orders and positions will not be cancelled or closed.</p>
+            <p className="text-[length:var(--app-fs-13)] leading-5 text-(--app-text)">Switching may be blocked if exposure exists.</p>
+            <label className="mt-4 flex cursor-pointer items-start gap-2 text-[length:var(--app-fs-12)] text-(--app-text)">
               <input
                 type="checkbox"
                 checked={productionChecked}
@@ -231,7 +231,7 @@ export function ProfileConnectMenu({
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
-                className="rounded-[4px] px-3 py-2 text-[12px] text-(--app-muted) hover:bg-(--app-warn)/15 hover:text-(--app-text)"
+                className="rounded-[4px] px-3 py-2 text-[length:var(--app-fs-12)] text-(--app-muted) hover:bg-(--app-warn)/15 hover:text-(--app-text)"
                 onClick={() => {
                   setProductionConfirmation(false);
                   setProductionChecked(false);
@@ -242,7 +242,7 @@ export function ProfileConnectMenu({
               <button
                 type="button"
                 disabled={!productionChecked}
-                className="rounded-[4px] bg-[var(--app-warn)] px-3 py-2 text-[12px] font-semibold text-(--app-warn-ink) disabled:cursor-not-allowed disabled:opacity-40"
+                className="rounded-[4px] bg-[var(--app-warn)] px-3 py-2 text-[length:var(--app-fs-12)] font-semibold text-(--app-warn-ink) disabled:cursor-not-allowed disabled:opacity-40"
                 onClick={() => {
                   setProductionConfirmation(false);
                   void startSwitch("binance-production", true);

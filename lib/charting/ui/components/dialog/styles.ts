@@ -1,6 +1,6 @@
 import { overlayScrollbarCss } from '../../styles';
 
-export const DIALOG_STYLE_ID = 'vela-ui-dialog-21';
+export const DIALOG_STYLE_ID = 'vela-ui-dialog-23';
 
 export const DIALOG_CSS = `
 .vela-dialog-backdrop {
@@ -77,11 +77,11 @@ export const DIALOG_CSS = `
 /* Width is set in px to the full pill strip when the dialog opens (kept fixed while
    searching); this is the fallback before that measurement and for narrow screens. */
 .vela-dialog--settings {
-    width: min(880px, 94vw);
-    min-width: min(600px, 94vw);
-    max-width: min(880px, 94vw);
+    width: 880px;
+    min-width: 0;
+    max-width: calc(100% - 16px);
     height: 620px;
-    max-height: calc(100vh - 24px);
+    max-height: calc(100% - 16px);
     font-size: 13px;
     cursor: default;
 }
@@ -93,6 +93,7 @@ export const DIALOG_CSS = `
     border-bottom: 1px solid color-mix(in srgb, var(--vela-border) 70%, transparent);
     background: color-mix(in srgb, var(--vela-fg) 4.5%, var(--vela-surface));
     gap: 10px;
+    flex: 0 0 auto;
 }
 .vela-dialog--settings .vela-dialog-title { flex: 0 0 auto; font-size: 16px; }
 .vela-dialog--settings .vela-sd-search { height: 34px; }

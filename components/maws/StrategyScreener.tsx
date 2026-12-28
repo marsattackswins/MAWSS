@@ -70,7 +70,7 @@ function DigitFlashPrice({
   if (!flash) {
     return (
       <span
-        className={`${overlayClass} tabular-nums text-[12px] font-semibold`}
+        className={`${overlayClass} tabular-nums text-[length:var(--app-fs-12)] font-semibold`}
         style={{ color: "var(--app-text)", ...overlayStyle }}
       >
         {formatted}
@@ -79,7 +79,7 @@ function DigitFlashPrice({
   }
   return (
     <span
-      className={`${overlayClass} tabular-nums text-[12px] font-semibold`}
+      className={`${overlayClass} tabular-nums text-[length:var(--app-fs-12)] font-semibold`}
       style={overlayStyle}
     >
       <span style={{ color: "var(--app-text)" }}>{formatted.slice(0, flash.from)}</span>
@@ -183,7 +183,7 @@ function TitleBar() {
       className="flex h-[42px] shrink-0 items-center border-b px-3"
       style={{ borderColor: "var(--app-border)" }}
     >
-      <span className="flex-1 truncate text-[13px] font-semibold" style={{ color: "var(--app-text)" }}>
+      <span className="flex-1 truncate text-[length:var(--app-fs-13)] font-semibold" style={{ color: "var(--app-text)" }}>
         {watchlistName}
       </span>
       <div ref={menuRef} className="flex items-center">
@@ -223,7 +223,7 @@ function TitleBar() {
                       activateWatchlist(watchlist.id);
                       setSwitcherOpen(false);
                     }}
-                    className="block w-full truncate px-3 py-2 text-left text-[12px] hover:bg-(--app-hover)"
+                    className="block w-full truncate px-3 py-2 text-left text-[length:var(--app-fs-12)] hover:bg-(--app-hover)"
                     style={{ color: "var(--app-text)" }}
                   >
                     {watchlist.name}
@@ -263,7 +263,7 @@ function TitleBar() {
                 type="button"
                 role="menuitem"
                 onClick={rename}
-                className="block w-full px-3 py-2 text-left text-[12px] hover:bg-(--app-hover)"
+                className="block w-full px-3 py-2 text-left text-[length:var(--app-fs-12)] hover:bg-(--app-hover)"
                 style={{ color: "var(--app-text)" }}
               >
                 Rename
@@ -272,7 +272,7 @@ function TitleBar() {
                 type="button"
                 role="menuitem"
                 onClick={addNewWatchlist}
-                className="block w-full px-3 py-2 text-left text-[12px] hover:bg-(--app-hover)"
+                className="block w-full px-3 py-2 text-left text-[length:var(--app-fs-12)] hover:bg-(--app-hover)"
                 style={{ color: "var(--app-text)" }}
               >
                 Add new
@@ -281,7 +281,7 @@ function TitleBar() {
                 type="button"
                 role="menuitem"
                 onClick={deleteWatchlist}
-                className="block w-full px-3 py-2 text-left text-[12px] hover:bg-(--app-hover)"
+                className="block w-full px-3 py-2 text-left text-[length:var(--app-fs-12)] hover:bg-(--app-hover)"
                 style={{ color: "var(--app-down)" }}
               >
                 Delete
@@ -312,7 +312,7 @@ function ColumnHeader({
 }) {
   return (
     <div
-      className="grid h-[28px] shrink-0 items-center border-b px-3 text-[11px] font-medium uppercase tracking-[0.05em]"
+      className="grid h-[28px] shrink-0 items-center border-b px-3 text-[length:var(--app-fs-11)] font-medium uppercase tracking-[0.05em]"
       style={{
         color: "var(--app-muted)",
         borderColor: "var(--app-border)",
@@ -389,10 +389,10 @@ function TipStat({ label, value, align = "left" }: { label: string; value: strin
     <span
       className={`flex min-w-0 flex-col ${align === "center" ? "items-center" : align === "right" ? "items-end" : ""}`}
     >
-      <span className="text-[10px] uppercase tracking-[0.05em]" style={{ color: "var(--app-meta)" }}>
+      <span className="text-[length:var(--app-fs-10)] uppercase tracking-[0.05em]" style={{ color: "var(--app-meta)" }}>
         {label}
       </span>
-      <span className="truncate text-[11px] font-semibold tabular-nums" style={{ color: "var(--app-text)" }}>
+      <span className="truncate text-[length:var(--app-fs-11)] font-semibold tabular-nums" style={{ color: "var(--app-text)" }}>
         {value}
       </span>
     </span>
@@ -468,11 +468,11 @@ function RangeTooltip({
       style={{ left: pos?.x ?? 0, top: pos?.y ?? 0, visibility: pos ? "visible" : "hidden" }}
     >
       <div className="flex items-baseline justify-between gap-2">
-        <span className="truncate text-[12px] font-bold" style={{ color: "var(--app-text)" }}>
+        <span className="truncate text-[length:var(--app-fs-12)] font-bold" style={{ color: "var(--app-text)" }}>
           {formatTicker(symbol)}
         </span>
         <span
-          className="shrink-0 text-[10px] font-medium uppercase tracking-[0.05em]"
+          className="shrink-0 text-[length:var(--app-fs-10)] font-medium uppercase tracking-[0.05em]"
           style={{ color: "var(--app-meta)" }}
         >
           {dayMode ? "Today" : "24h range"}
@@ -491,21 +491,21 @@ function RangeTooltip({
             style={{ borderColor: "var(--app-border)" }}
           >
             <span className="flex min-w-0 items-baseline gap-1">
-              <span className="shrink-0 text-[10px] uppercase tracking-[0.05em]" style={{ color: "var(--app-meta)" }}>
+              <span className="shrink-0 text-[length:var(--app-fs-10)] uppercase tracking-[0.05em]" style={{ color: "var(--app-meta)" }}>
                 Last
               </span>
               <DigitFlashPrice symbol={symbol} value={last} />
             </span>
-            <span className="shrink-0 text-[11px] font-semibold tabular-nums" style={{ color: chgColor }}>
+            <span className="shrink-0 text-[length:var(--app-fs-11)] font-semibold tabular-nums" style={{ color: chgColor }}>
               {formatPct(dayChg)}
             </span>
           </div>
           {changePct != null ? (
             <div className="mt-1 flex items-baseline justify-between gap-2">
-              <span className="text-[10px] uppercase tracking-[0.05em]" style={{ color: "var(--app-meta)" }}>
+              <span className="text-[length:var(--app-fs-10)] uppercase tracking-[0.05em]" style={{ color: "var(--app-meta)" }}>
                 24h change
               </span>
-              <span className="text-[11px] font-medium tabular-nums" style={{ color: "var(--app-meta)" }}>
+              <span className="text-[length:var(--app-fs-11)] font-medium tabular-nums" style={{ color: "var(--app-meta)" }}>
                 {formatPct(changePct)}
               </span>
             </div>
@@ -529,12 +529,12 @@ function RangeTooltip({
             style={{ borderColor: "var(--app-border)" }}
           >
             <span className="flex min-w-0 items-baseline gap-1">
-              <span className="shrink-0 text-[10px] uppercase tracking-[0.05em]" style={{ color: "var(--app-meta)" }}>
+              <span className="shrink-0 text-[length:var(--app-fs-10)] uppercase tracking-[0.05em]" style={{ color: "var(--app-meta)" }}>
                 Last
               </span>
               <DigitFlashPrice symbol={symbol} value={last} />
             </span>
-            <span className="shrink-0 text-[11px] font-semibold tabular-nums" style={{ color: chgColor }}>
+            <span className="shrink-0 text-[length:var(--app-fs-11)] font-semibold tabular-nums" style={{ color: chgColor }}>
               {pct}% of range
             </span>
           </div>
@@ -685,7 +685,7 @@ const WatchlistRow = memo(function WatchlistRow({
         <div className="flex min-w-0 items-center">
           <AssetLogo symbol={symbol} size={20} className="mr-2 shrink-0" />
           <span
-            className="min-w-0 truncate text-[12px] font-bold"
+            className="min-w-0 truncate text-[length:var(--app-fs-12)] font-bold"
             style={{ color: "var(--app-text)" }}
           >
             {formatTicker(symbol)}
@@ -695,7 +695,7 @@ const WatchlistRow = memo(function WatchlistRow({
         {/* last price */}
         <div className="relative h-full shrink-0 text-right pr-2" style={{ width: lastWidth }}>
           {last == null ? (
-            <span className="text-[12px] tabular-nums" style={{ color: "var(--app-muted)" }}>—</span>
+            <span className="text-[length:var(--app-fs-12)] tabular-nums" style={{ color: "var(--app-muted)" }}>—</span>
           ) : (
             <DigitFlashPrice symbol={symbol} value={last!} overlay />
           )}
@@ -703,7 +703,7 @@ const WatchlistRow = memo(function WatchlistRow({
 
         {/* day % */}
         <div className="shrink-0 text-right" style={{ width: changeWidth }}>
-          <span className="text-[12px] font-semibold tabular-nums" style={{ color: chgColor }}>
+          <span className="text-[length:var(--app-fs-12)] font-semibold tabular-nums" style={{ color: chgColor }}>
             {shownPct == null ? "—" : formatPct(shownPct)}
           </span>
         </div>
@@ -774,7 +774,7 @@ function PendingRow({
         <span className="mr-2 w-5 shrink-0" />
         <AssetLogo symbol={symbol} size={20} className="mr-2 shrink-0" />
         <span
-          className="min-w-0 truncate text-[12px] font-bold"
+          className="min-w-0 truncate text-[length:var(--app-fs-12)] font-bold"
           style={{ color: "var(--app-text)" }}
         >
           {formatTicker(symbol)}
@@ -785,11 +785,11 @@ function PendingRow({
         {quote ? (
           <DigitFlashPrice symbol={symbol} value={quote.last} overlay />
         ) : (
-          <span className="text-[12px] tabular-nums" style={{ color: "var(--app-muted)" }}>—</span>
+          <span className="text-[length:var(--app-fs-12)] tabular-nums" style={{ color: "var(--app-muted)" }}>—</span>
         )}
       </div>
       <div className="shrink-0 text-right" style={{ width: changeWidth }}>
-        <span className="text-[12px] font-semibold tabular-nums" style={{ color: chgColor }}>
+        <span className="text-[length:var(--app-fs-12)] font-semibold tabular-nums" style={{ color: chgColor }}>
           {quote ? `${quote.changePct > 0 ? "+" : ""}${quote.changePct.toFixed(2)}%` : "—"}
         </span>
       </div>
@@ -1096,7 +1096,7 @@ export function StrategyScreener() {
           />
 
           {watchlist.length === 0 ? (
-            <div className="px-4 py-6 text-[12px]" style={{ color: "var(--app-muted)" }}>
+            <div className="px-4 py-6 text-[length:var(--app-fs-12)]" style={{ color: "var(--app-muted)" }}>
               No symbols in watchlist.
             </div>
           ) : (

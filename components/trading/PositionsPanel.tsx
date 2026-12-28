@@ -34,9 +34,9 @@ const PANEL_TAB_TITLE = {
   performance: "Performance",
 } as const;
 
-const TABLE = "w-full text-left text-[12px] tabular-nums";
+const TABLE = "w-full text-left text-[length:var(--app-fs-12)] tabular-nums";
 const THEAD = "sticky top-0 z-10 border-b border-(--app-border) bg-[var(--maws-panel)] text-(--app-muted)";
-const TH = "px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.08em] whitespace-nowrap";
+const TH = "px-3 py-2 text-[length:var(--app-fs-10)] font-semibold uppercase tracking-[0.08em] whitespace-nowrap";
 const TD = "px-3 py-2 whitespace-nowrap";
 const ROW = "border-b border-(--app-border)/60 text-(--app-text) transition-colors hover:bg-(--app-hover)";
 
@@ -65,7 +65,7 @@ export function FreshnessBadge({ live }: { live: boolean }) {
     : `Live · ${ageS}s ago`;
   return (
     <span
-      className="inline-flex items-center gap-1 whitespace-nowrap text-[10px] font-semibold uppercase tracking-[0.06em]"
+      className="inline-flex items-center gap-1 whitespace-nowrap text-[length:var(--app-fs-10)] font-semibold uppercase tracking-[0.06em]"
       style={{ color: isStale ? "#f0b90b" : "var(--app-up)" }}
     >
       <span
@@ -96,8 +96,8 @@ function Metric({
         : "var(--app-text)";
   return (
     <span className="inline-flex shrink-0 items-baseline gap-1 whitespace-nowrap" title={title ?? label}>
-      <span className="text-[10px] font-semibold uppercase leading-none tracking-[0.06em] text-(--app-muted)">{label}</span>
-      <span className="text-[11px] font-semibold leading-none tabular-nums" style={{ color }}>{value}</span>
+      <span className="text-[length:var(--app-fs-10)] font-semibold uppercase leading-none tracking-[0.06em] text-(--app-muted)">{label}</span>
+      <span className="text-[length:var(--app-fs-11)] font-semibold leading-none tabular-nums" style={{ color }}>{value}</span>
     </span>
   );
 }
@@ -132,7 +132,7 @@ export function PnlCell({
         <span
           role="status"
           aria-label={ageS != null ? `Unrealized PnL is a fill-time snapshot, mark age ${ageS} seconds` : "Unrealized PnL is a fill-time snapshot"}
-          className="ml-1 align-[2px] text-[10px] font-bold uppercase text-[#f0b90b]"
+          className="ml-1 align-[2px] text-[length:var(--app-fs-10)] font-bold uppercase text-[#f0b90b]"
         >
           stale
         </span>
@@ -201,7 +201,7 @@ function Pill({
   return (
     <span
       title={title}
-      className="inline-flex h-[18px] shrink-0 items-center rounded-[3px] px-1.5 text-[10px] font-semibold uppercase tracking-[0.04em]"
+      className="inline-flex h-[18px] shrink-0 items-center rounded-[3px] px-1.5 text-[length:var(--app-fs-10)] font-semibold uppercase tracking-[0.04em]"
       style={{
         color,
         background: `color-mix(in srgb, ${color} 14%, var(--maws-panel))`,
@@ -236,7 +236,7 @@ function StatusTone({ status }: { status: string }) {
 
 function SymbolChip({ symbol }: { symbol: string }) {
   return (
-    <span className="inline-flex items-center rounded-[3px] bg-(--app-hover) px-1.5 py-[3px] text-[11px] font-medium text-(--app-text)">
+    <span className="inline-flex items-center rounded-[3px] bg-(--app-hover) px-1.5 py-[3px] text-[length:var(--app-fs-11)] font-medium text-(--app-text)">
       {formatTicker(symbol)}
     </span>
   );
@@ -270,7 +270,7 @@ function ActionButton({
       title={title}
       disabled={disabled}
       onClick={onClick}
-      className={`inline-flex h-[22px] shrink-0 items-center gap-1 rounded-[4px] border border-(--app-border) bg-transparent px-2 text-[11px] font-medium text-(--app-muted) transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${toneClass}`}
+      className={`inline-flex h-[22px] shrink-0 items-center gap-1 rounded-[4px] border border-(--app-border) bg-transparent px-2 text-[length:var(--app-fs-11)] font-medium text-(--app-muted) transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${toneClass}`}
     >
       {children}
     </button>
@@ -536,7 +536,7 @@ function PositionsTable({
                 <span className={`block font-semibold ${pnlTone}`}>
                   <PnlCell pnl={pnl} markPriceStale={p.markPriceStale} markAgeMs={p.markAgeMs} />
                 </span>
-                <span className={`block text-[11px] ${pnlTone}`}>{formatSignedNum(pct)}%</span>
+                <span className={`block text-[length:var(--app-fs-11)] ${pnlTone}`}>{formatSignedNum(pct)}%</span>
               </td>
               <td className={`${TD} text-right`}>
                 <span className="inline-flex items-center gap-1.5">
@@ -712,7 +712,7 @@ function OrderHistoryTab({
                 key={f.id}
                 type="button"
                 onClick={() => onFilter(f.id)}
-                className={`h-[22px] rounded-[3px] px-2 text-[11px] font-medium transition-colors ${
+                className={`h-[22px] rounded-[3px] px-2 text-[length:var(--app-fs-11)] font-medium transition-colors ${
                   on
                     ? "bg-(--app-hover) text-(--app-text)"
                     : "text-(--app-muted) hover:text-(--app-text)"
@@ -758,7 +758,7 @@ function OrderHistoryTab({
                   <td className={`${TD} text-right`}>{o.price > 0 ? formatPrice(o.symbol, o.price) : "—"}</td>
                   <td className={TD}><StatusTone status={o.status} /></td>
                   <td className={`${TD} text-(--app-muted)`}>{o.time > 0 ? formatStamp(o.time, stampTz) : "—"}</td>
-                  <td className={`${TD} font-mono text-[11px] text-(--app-muted)`}>{o.id}</td>
+                  <td className={`${TD} font-mono text-[length:var(--app-fs-11)] text-(--app-muted)`}>{o.id}</td>
                 </tr>
               ))}
             </tbody>
@@ -810,7 +810,7 @@ function BalanceHistoryTab({
   const net = realized + commission + funding;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-(--app-border) px-3 py-2 text-[11px]">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-(--app-border) px-3 py-2 text-[length:var(--app-fs-11)]">
         <span className="text-(--app-muted)">
           Recent {income.length} entries
         </span>
@@ -983,8 +983,8 @@ export function PositionsPanel() {
     <div className="flex h-full min-h-0 flex-col bg-[var(--maws-panel)]">
       <div className="flex h-[34px] shrink-0 items-center gap-3 border-b border-(--app-border) pl-3 pr-1">
         <div className="flex shrink-0 items-baseline gap-2">
-          <span className="text-[12px] font-semibold text-(--app-text)">{tabTitle}</span>
-          {tabCount ? <span className="text-[11px] text-(--app-muted)">{tabCount}</span> : null}
+          <span className="text-[length:var(--app-fs-12)] font-semibold text-(--app-text)">{tabTitle}</span>
+          {tabCount ? <span className="text-[length:var(--app-fs-11)] text-(--app-muted)">{tabCount}</span> : null}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
           <button

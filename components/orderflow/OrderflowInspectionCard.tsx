@@ -25,7 +25,7 @@ const FADE_MS = 140;
 
 function CardRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-baseline justify-between gap-2 leading-[13px]">
+    <div className="flex items-baseline justify-between gap-2 leading-[var(--app-lh-13)]">
       <span className="shrink-0 text-(--app-muted)">{label}</span>
       <span className="min-w-0 truncate text-right tabular-nums text-(--app-text)">{value}</span>
     </div>
@@ -199,7 +199,7 @@ export function OrderflowInspectionCard({
           ref={cardRef}
           data-orderflow-card
           data-visible={visible ? "true" : "false"}
-          className="absolute top-0 left-0 flex flex-col gap-[1px] overflow-hidden rounded-[3px] border border-(--app-border) bg-(--app-menu) px-1.5 py-1 text-[10px] leading-[13px] text-(--app-text) shadow-(--app-shadow-menu) will-change-transform"
+          className="absolute top-0 left-0 flex flex-col gap-[1px] overflow-hidden rounded-[3px] border border-(--app-border) bg-(--app-menu) px-1.5 py-1 text-[length:var(--app-fs-10)] leading-[var(--app-lh-13)] text-(--app-text) shadow-(--app-shadow-menu) will-change-transform"
           style={{
             width: `min(${CARD_WIDTH}px, calc(100% - ${EDGE_MARGIN * 2}px))`,
             opacity: visible ? 1 : 0,
@@ -208,7 +208,7 @@ export function OrderflowInspectionCard({
         >
           <div className="mb-[3px] flex items-center gap-1">
             <span
-              className="grid h-[13px] w-[13px] shrink-0 place-items-center rounded-[2px] text-[8px] font-bold leading-none"
+              className="grid h-[13px] w-[13px] shrink-0 place-items-center rounded-[2px] text-[length:var(--app-fs-8)] font-bold leading-none"
               style={{ background: color, color: "var(--app-bg)" }}
             >
               {badge}
@@ -217,7 +217,7 @@ export function OrderflowInspectionCard({
               {headline}
             </span>
             {tag && (
-              <span className="shrink-0 text-[8px] font-bold uppercase tracking-wide text-(--app-meta)">
+              <span className="shrink-0 text-[length:var(--app-fs-8)] font-bold uppercase tracking-wide text-(--app-meta)">
                 {tag}
               </span>
             )}
@@ -226,7 +226,7 @@ export function OrderflowInspectionCard({
             domRows.length > 0 ? (
               domRows.map((row) => <CardRow key={row.label} label={row.label} value={row.value} />)
             ) : (
-              <div className="leading-[13px] text-(--app-meta)">No depth or trades here</div>
+              <div className="leading-[var(--app-lh-13)] text-(--app-meta)">No depth or trades here</div>
             )
           ) : (
             <>

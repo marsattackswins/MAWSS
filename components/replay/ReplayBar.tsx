@@ -88,7 +88,7 @@ export function ReplayBar() {
   };
 
   return (
-    <div className="flex h-9 shrink-0 items-center gap-2 border-t border-[var(--maws-border)] bg-[var(--maws-panel)] px-2 text-[12px] text-[var(--maws-text)]">
+    <div className="flex h-9 shrink-0 items-center gap-2 border-t border-[var(--maws-border)] bg-[var(--maws-panel)] px-2 text-[length:var(--app-fs-12)] text-[var(--maws-text)]">
       <button
         type="button"
         className="flex h-7 items-center gap-1 rounded-[4px] px-2 text-[var(--maws-muted)] hover:bg-[var(--maws-elevated)] hover:text-[var(--maws-text)]"
@@ -159,7 +159,7 @@ export function ReplayBar() {
             controller.play(replayIntervalMs(speed));
           }
         }}
-        className="h-7 border border-[var(--maws-border)] bg-[var(--maws-bg)] px-1 text-[12px] text-[var(--maws-text)]"
+        className="h-7 border border-[var(--maws-border)] bg-[var(--maws-bg)] px-1 text-[length:var(--app-fs-12)] text-[var(--maws-text)]"
       >
         {SPEEDS.map((s) => (
           <option key={s} value={s}>

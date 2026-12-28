@@ -22,7 +22,7 @@ function MenuShortcut({ chord }: { chord: ShortcutChord | null | undefined }) {
         .map((key) => (
           <kbd
             key={key}
-            className="rounded-[3px] border border-(--app-border) bg-(--app-elevated) px-1 py-px font-sans text-[9px] font-medium leading-none text-(--app-meta)"
+            className="rounded-[3px] border border-(--app-border) bg-(--app-elevated) px-1 py-px font-sans text-[length:var(--app-fs-9)] font-medium leading-none text-(--app-meta)"
           >
             {key}
           </kbd>

@@ -6,6 +6,7 @@ import { formatAxisValue, formatTimeStamp } from './ticks';
 import { readableText } from '../backend/gl/color';
 import { percentScaleFor } from './ChromeRenderer';
 import { zoomCandleAt, zoomCandleCenter } from '../core/zoom-candles';
+import { candleGeometry } from '../backend/candle-lod';
 
 /**
  * Renderer-owned crosshair layer (chrome). Lives on its OWN transparent canvas
@@ -98,18 +99,40 @@ export class CrosshairRenderer {
         ctx.font = `${scene.style.fontSize}px ${theme.fontFamily}`;
         ctx.textBaseline = 'middle';
 
-        // Snap the vertical line to the nearest displayed candle center. Zoomed out, the
-        // candles are time-aggregated buckets — snap to the bucket's center and stamp its
-        // open time on the chip, so the crosshair reads the candle it points at.
+        // The vertical line tracks the pointer smoothly (not the rounded candle), while
+        // the bar under it drives the time chip, shade edge and indicator highlight.
+        // Zoomed out, the candles are time-aggregated buckets — resolve the bucket under
+        // the pointer and stamp its open time on the chip.
         const rawLogical = Math.round(coords.xToLogical(ch.x));
         const zoom = scene.priceCandles;
         const zi = zoom ? zoomCandleAt(zoom.candles, rawLogical) : -1;
         const zc = zi >= 0 ? zoom!.candles[zi] : undefined;
-        const logical = zc ? zoomCandleCenter(zc) : rawLogical;
-        const x = crisp(coords.logicalToX(logical), ov?.width ?? cs.width);
+        const barLogical = zc ? zoomCandleCenter(zc) : rawLogical;
+        const x = crisp(ch.x, ov?.width ?? cs.width);
+        // Indicator-pane highlight: a candle-width translucent band in every study pane,
+        // aligned with the hovered candle so its indicator values read at a glance.
+        const hl = scene.indicatorHighlight;
+        if (hl && vertical && scene.bars.length > 0) {
+            const spacing = coords.bodySpacing() * (zc ? zoom!.factor : 1);
+            const g = candleGeometry(coords.logicalToX(barLogical), spacing, coords.dpr, 1);
+            const left = Math.max(0, g.bodyX);
+            const right = Math.min(dataW, g.bodyX + g.bodyW);
+            if (right > left) {
+                ctx.fillStyle = hl.color;
+                ctx.globalAlpha = 1;
+                for (const p of scene.panes.values()) {
+                    if (p.kind === 'price' || p.collapsed) continue;
+                    const top = Math.max(0, p.bounds.top);
+                    const bottom = Math.min(dataH, p.bounds.top + p.bounds.height);
+                    if (bottom <= top) continue;
+                    ctx.fillRect(left, top, right - left, bottom - top);
+                    this.pending.push([left, top, right - left, bottom - top]);
+                }
+            }
+        }
         if (vertical && ov?.shadeRight) {
             // From the bar's right edge: the bar under the line stays in the clear.
-            const from = Math.max(0, Math.round(coords.logicalToX(zc ? zc.last + 0.5 : logical + 0.5)));
+            const from = Math.max(0, Math.round(coords.logicalToX(zc ? zc.last + 0.5 : rawLogical + 0.5)));
             if (from < dataW) {
                 ctx.fillStyle = ov.shadeRight.color;
                 ctx.globalAlpha = ov.shadeRight.opacity ?? 1;
@@ -155,7 +178,7 @@ export class CrosshairRenderer {
             this.chip(ctx, dataW + 1, ch.y, formatAxisValue(pane.scale, pane.bounds.height, price, percentScaleFor(scene, pane), scene.priceMintick, pane.axisFormat), chipBg, 'left', false, theme.background);
         }
         // time chip on the bottom axis
-        if (vertical) this.chip(ctx, x, dataH + 1, formatTimeStamp(zc ? zc.time : coords.logicalToTime(logical), scene.timezone, coords.barInterval, scene.timeLabelFormat), chipBg, 'center', true, theme.background);
+        if (vertical) this.chip(ctx, x, dataH + 1, formatTimeStamp(zc ? zc.time : coords.logicalToTime(rawLogical), scene.timezone, coords.barInterval, scene.timeLabelFormat), chipBg, 'center', true, theme.background);
         } finally {
             this.dirty = this.pending;
             this.pending = [];

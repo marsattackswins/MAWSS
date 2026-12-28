@@ -447,6 +447,18 @@ describe("chart-slice actions (real root store)", () => {
     expect(useAppStore.getState().chartSettings.candleStyle).toBe("hollow");
   });
 
+  it("applyChartTemplate keeps the host indicator highlight choice", () => {
+    const s = useAppStore.getState();
+    s.patchChartSettings({
+      indicatorCrosshairHighlight: false,
+      indicatorCrosshairHighlightConfigured: true,
+    });
+    s.applyChartTemplate("hollow");
+    const now = useAppStore.getState().chartSettings;
+    expect(now.indicatorCrosshairHighlight).toBe(false);
+    expect(now.indicatorCrosshairHighlightConfigured).toBe(true);
+  });
+
   it("indicator templates: save (new + upsert), apply, favorite, remove", () => {
     const s = useAppStore.getState();
     // Blank names are rejected.

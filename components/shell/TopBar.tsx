@@ -283,7 +283,7 @@ function BuySellStrip({
         <>
       {/* Connected status dot */}
       <span
-        className="flex shrink-0 items-center gap-1 px-1 text-[11px] text-(--app-muted)"
+        className="flex shrink-0 items-center gap-1 px-1 text-[length:var(--app-fs-11)] text-(--app-muted)"
         title={liveProfileId === "binance-production" ? "Connected to Binance Live" : "Connected to Binance Testnet"}
       >
         <span
@@ -295,7 +295,7 @@ function BuySellStrip({
         disabled={disabled}
         title={feedTitle}
         aria-label="Sell at bid"
-        className="trade-block trade-block-sell flex h-[32px] shrink-0 items-center gap-2 px-2 text-[12px] tabular-nums disabled:[&>span]:text-(--app-disabled)"
+        className="trade-block trade-block-sell flex h-[32px] shrink-0 items-center gap-2 px-2 text-[length:var(--app-fs-12)] tabular-nums disabled:[&>span]:text-(--app-disabled)"
         onClick={() => {
           if (!quote || orderSubmitting) return;
           const qty = marginToQty(symbol, marginValue, bid);
@@ -316,14 +316,14 @@ function BuySellStrip({
           type="button"
           aria-label="Decrease margin"
           disabled={disabled || marginValue <= 10}
-          className="flex h-6 w-[14px] items-center justify-center text-[12px] text-(--app-muted) hover:bg-(--app-hover) disabled:[&>span]:text-(--app-disabled)"
+          className="flex h-6 w-[14px] items-center justify-center text-[length:var(--app-fs-12)] text-(--app-muted) hover:bg-(--app-hover) disabled:[&>span]:text-(--app-disabled)"
           onClick={() => bumpMargin(-1)}
         >
           −
         </button>
         <input
           aria-label="Order margin"
-          className="w-8 border-b border-(--app-border) bg-transparent pb-1 text-center text-[12px] font-medium tabular-nums text-(--app-text) outline-none focus:border-(--app-muted)"
+          className="w-8 border-b border-(--app-border) bg-transparent pb-1 text-center text-[length:var(--app-fs-12)] font-medium tabular-nums text-(--app-text) outline-none focus:border-(--app-muted)"
           value={marginDraft ?? marginValue}
           onChange={(e) => {
             setMarginDraft(e.target.value);
@@ -345,7 +345,7 @@ function BuySellStrip({
           type="button"
           aria-label="Increase margin"
           disabled={disabled}
-          className="flex h-6 w-[14px] items-center justify-center text-[12px] text-(--app-muted) hover:bg-(--app-hover) disabled:text-(--app-disabled)"
+          className="flex h-6 w-[14px] items-center justify-center text-[length:var(--app-fs-12)] text-(--app-muted) hover:bg-(--app-hover) disabled:text-(--app-disabled)"
           onClick={() => bumpMargin(1)}
         >
           +
@@ -356,7 +356,7 @@ function BuySellStrip({
         disabled={disabled}
         title={feedTitle}
         aria-label="Buy at ask"
-        className="trade-block trade-block-buy flex h-[32px] shrink-0 items-center gap-2 px-2 text-[12px] tabular-nums disabled:opacity-40"
+        className="trade-block trade-block-buy flex h-[32px] shrink-0 items-center gap-2 px-2 text-[length:var(--app-fs-12)] tabular-nums disabled:opacity-40"
         onClick={() => {
           if (!quote || orderSubmitting) return;
           const qty = marginToQty(symbol, marginValue, ask);
@@ -610,7 +610,11 @@ export function TopBar() {
           setThemeAngle(THEME_STEP_DEG * themeTurns);
           const next = THEME_CYCLE[step] as ThemeName;
           const currentSettings = useAppStore.getState().appSettings;
-          const nextSettings = applyVelaThemeEverywhere(next, currentSettings.fontFamily);
+          const nextSettings = applyVelaThemeEverywhere(
+            next,
+            currentSettings.fontFamily,
+            currentSettings.uiFontScale,
+          );
           useAppStore
             .getState()
             .setAppSettings({
@@ -713,7 +717,7 @@ export function TopBar() {
       >
         {/* Market-feed health colours the pill itself: live, connecting,
             delayed, or reconnecting, matching the order gate. */}
-        <span className="min-w-0 truncate text-left text-[13px] font-semibold">{formatTicker(pane.symbol)}</span>
+        <span className="min-w-0 truncate text-left text-[length:var(--app-fs-13)] font-semibold">{formatTicker(pane.symbol)}</span>
       </button>
 
       <button
@@ -752,7 +756,7 @@ export function TopBar() {
                 closeAllMenus();
                 setTimeframe(id);
               }}
-              className={`h-[26px] rounded-[4px] px-2 text-[13px] transition-colors ${
+              className={`h-[26px] rounded-[4px] px-2 text-[length:var(--app-fs-13)] transition-colors ${
                 isWhiteTheme
                   ? on
                     ? "bg-(--app-hover) text-(--app-text)"
@@ -800,7 +804,7 @@ export function TopBar() {
           )}
         </div>
         {!BAR_TFS.includes(pane.timeframe) && (
-          <span className="ml-1 text-[11px] text-(--app-muted)">{tfLabel}</span>
+          <span className="ml-1 text-[length:var(--app-fs-11)] text-(--app-muted)">{tfLabel}</span>
         )}
 
         <span className="top-sep" />
@@ -857,7 +861,7 @@ export function TopBar() {
                   >
                     <ChartStyleIcon id={s.id} className="text-(--app-muted)" />
                     <span className="flex-1 text-left">{s.label}</span>
-                    {on ? <span className="text-[12px] text-(--app-text)">✓</span> : null}
+                    {on ? <span className="text-[length:var(--app-fs-12)] text-(--app-text)">✓</span> : null}
                   </button>
                 );
               })}

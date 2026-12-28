@@ -74,7 +74,7 @@ export function ProfileAuthDialog({
       >
         {/* Meta strip: which product this dialog belongs to and which environment. */}
         <div className="flex items-center justify-between gap-3 border-b border-(--app-border) px-5 py-2">
-          <span className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em]">
+          <span className="flex items-center gap-2 text-[length:var(--app-fs-11)] font-semibold uppercase tracking-[0.14em]">
             <span className="text-(--app-muted)">MAWS</span>
             <span className="text-(--app-faint)">/</span>
             <span className="font-medium tracking-[0.10em] text-(--app-muted)">Profile access</span>
@@ -84,7 +84,7 @@ export function ProfileAuthDialog({
               className="size-1.5 rounded-full"
               style={{ background: live ? "var(--app-down)" : "var(--app-up)" }}
             />
-            <span className="text-[11px] font-semibold uppercase tracking-[0.10em] text-(--app-text)">
+            <span className="text-[length:var(--app-fs-11)] font-semibold uppercase tracking-[0.10em] text-(--app-text)">
               {live ? "Live" : "Testnet"}
             </span>
           </span>
@@ -103,10 +103,10 @@ export function ProfileAuthDialog({
             <BinanceMark />
           </span>
           <div className="min-w-0 pt-1">
-            <h2 id="profile-auth-title" className="text-[16px] font-semibold leading-6 text-(--app-text)">
+            <h2 id="profile-auth-title" className="text-[length:var(--app-fs-16)] font-semibold leading-6 text-(--app-text)">
               Connect to {label}
             </h2>
-            <p id="profile-auth-description" className="mt-1 text-[13px] leading-5 text-(--app-muted)">
+            <p id="profile-auth-description" className="mt-1 text-[length:var(--app-fs-13)] leading-5 text-(--app-muted)">
               {live
                 ? "Attaching can place real orders with real funds."
                 : "Demo trading: orders never touch real funds."}
@@ -115,10 +115,10 @@ export function ProfileAuthDialog({
         </div>
 
         {/* One compact line instead of a facts grid: host and endpoint. */}
-        <div className="mt-3 flex items-center gap-2 px-5 text-[12px] text-(--app-muted)">
+        <div className="mt-3 flex items-center gap-2 px-5 text-[length:var(--app-fs-12)] text-(--app-muted)">
           <span className="text-(--app-muted)">{meta.host}</span>
           <span aria-hidden="true">·</span>
-          <span className="font-mono text-[11px]">{meta.detail}</span>
+          <span className="font-mono text-[length:var(--app-fs-11)]">{meta.detail}</span>
           <span aria-hidden="true">·</span>
           <span>{live ? "Real funds" : "Simulated funds"}</span>
         </div>
@@ -127,14 +127,14 @@ export function ProfileAuthDialog({
           <div className="mb-2 flex items-baseline justify-between gap-2">
             <label
               htmlFor="profile-operator-password"
-              className="flex items-center gap-2 text-[12px] font-medium text-(--app-text)"
+              className="flex items-center gap-2 text-[length:var(--app-fs-12)] font-medium text-(--app-text)"
             >
               <LockKeyhole size={12} aria-hidden="true" />
               Operator password
             </label>
             {capsLock ? (
               <span
-                className="flex items-center gap-1 text-[11px] font-medium"
+                className="flex items-center gap-1 text-[length:var(--app-fs-11)] font-medium"
                 style={{ color: "var(--app-down)" }}
               >
                 <CircleAlert size={10} /> Caps Lock is on
@@ -153,7 +153,7 @@ export function ProfileAuthDialog({
               onKeyDown={trackCaps}
               placeholder="Enter operator password"
               aria-invalid={error ? true : undefined}
-              className="profile-auth-field h-11 w-full rounded-[4px] border border-(--app-border) bg-(--app-bg) px-3 pr-10 text-[13px] text-(--app-text) outline-none transition-colors placeholder:text-(--app-muted) hover:border-(--app-muted)"
+              className="profile-auth-field h-11 w-full rounded-[4px] border border-(--app-border) bg-(--app-bg) px-3 pr-10 text-[length:var(--app-fs-13)] text-(--app-text) outline-none transition-colors placeholder:text-(--app-muted) hover:border-(--app-muted)"
               style={
                 error
                   ? { borderColor: "color-mix(in srgb, var(--app-down) 65%, transparent)" }
@@ -175,7 +175,7 @@ export function ProfileAuthDialog({
           {error ? (
             <div
               role="alert"
-              className="mt-2 flex items-start gap-2 rounded-[4px] border px-2 py-2 text-[12px] leading-4"
+              className="mt-2 flex items-start gap-2 rounded-[4px] border px-2 py-2 text-[length:var(--app-fs-12)] leading-4"
               style={{
                 borderColor: "color-mix(in srgb, var(--app-down) 40%, transparent)",
                 background: "color-mix(in srgb, var(--app-down) 10%, transparent)",
@@ -192,14 +192,14 @@ export function ProfileAuthDialog({
           <button
             type="button"
             onClick={onCancel}
-            className="h-9 rounded-[4px] px-3 text-[13px] font-medium text-(--app-muted) transition-colors hover:bg-(--app-hover) hover:text-(--app-text)"
+            className="h-9 rounded-[4px] px-3 text-[length:var(--app-fs-13)] font-medium text-(--app-muted) transition-colors hover:bg-(--app-hover) hover:text-(--app-text)"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={busy || password.length === 0}
-            className="accent-button group flex h-9 items-center gap-2 rounded-[4px] px-4 text-[13px] font-semibold transition-[filter] hover:brightness-110"
+            className="accent-button group flex h-9 items-center gap-2 rounded-[4px] px-4 text-[length:var(--app-fs-13)] font-semibold transition-[filter] hover:brightness-110"
           >
             {busy ? <LoaderCircle size={13} className="animate-spin" /> : null}
             {busy ? "Connecting…" : "Connect"}

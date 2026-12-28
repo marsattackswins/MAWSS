@@ -218,7 +218,7 @@ const TapeRowView = memo(function TapeRowView({
       }}
       data-side={row.side}
       data-big={row.big ? "true" : undefined}
-      className={`of-row-in relative isolate cursor-pointer overflow-hidden text-[11px] tabular-nums${selected ? " bg-(--app-hover)" : ""}`}
+      className={`of-row-in relative isolate cursor-pointer overflow-hidden text-[length:var(--app-fs-11)] tabular-nums${selected ? " bg-(--app-hover)" : ""}`}
     >
       <RowOverlay tint={SIDE_TINT[row.side]} />
       <div className={`relative z-10 ${TAPE_GRID} py-[2px]`}>
@@ -311,7 +311,7 @@ const LiquidationRowView = memo(function LiquidationRowView({
         }
       }}
       data-liquidation-side={row.side}
-      className={`of-row-in relative isolate cursor-pointer overflow-hidden text-[11px] tabular-nums${selected ? " bg-(--app-hover)" : ""}`}
+      className={`of-row-in relative isolate cursor-pointer overflow-hidden text-[length:var(--app-fs-11)] tabular-nums${selected ? " bg-(--app-hover)" : ""}`}
     >
       <RowOverlay tint={LIQUIDATION_TINT[row.side]} />
       <div className={`relative z-10 ${LIQUIDATION_GRID} py-[2px]`}>
@@ -376,7 +376,7 @@ export function TapePanel() {
           onClick={() =>
             setView(VIEW_ORDER[(VIEW_ORDER.indexOf(view) + 1) % VIEW_ORDER.length])
           }
-          className="shrink-0 rounded-[4px] px-1.5 py-[2px] text-[11px] font-semibold hover:bg-(--app-hover)"
+          className="shrink-0 rounded-[4px] px-1.5 py-[2px] text-[length:var(--app-fs-11)] font-semibold hover:bg-(--app-hover)"
           style={{ background: "var(--app-hover)", color: "var(--app-text)" }}
         >
           {VIEW_LABEL[view]}
@@ -390,7 +390,7 @@ export function TapePanel() {
                 value={minimumNotionalUsd}
                 onChange={(event) => setMinimumNotionalUsd(Number(event.target.value))}
                 title="Filter by estimated USDT value (price × quantity)"
-                className="h-[21px] min-w-0 rounded border px-1 text-[10px] text-(--app-text)"
+                className="h-[21px] min-w-0 rounded border px-1 text-[length:var(--app-fs-10)] text-(--app-text)"
                 style={{ borderColor: "var(--app-border)", background: "var(--app-bg)" }}
               >
                 {SIZE_FILTERS.map((filter) => (
@@ -406,7 +406,7 @@ export function TapePanel() {
                 data-testid="tape-size-unit"
                 onClick={() => setSizeUnit(sizeUnit === "usd" ? "base" : "usd")}
                 title={sizeUnit === "usd" ? `Switch to ${baseAsset || "coin"} size` : "Switch to USD size"}
-                className="h-[21px] rounded px-1 text-[10px] font-semibold text-(--app-text) hover:bg-(--app-hover)"
+                className="h-[21px] rounded px-1 text-[length:var(--app-fs-10)] font-semibold text-(--app-text) hover:bg-(--app-hover)"
               >
                 {sizeUnit === "usd" ? "USD" : baseAsset || "Coin"}
               </button>
@@ -446,7 +446,7 @@ export function TapePanel() {
         {view === "tape" ? (
           <>
             <div
-              className={`sticky top-0 z-10 ${TAPE_GRID} bg-(--app-panel) py-1 text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)`}
+              className={`sticky top-0 z-10 ${TAPE_GRID} bg-(--app-panel) py-1 text-[length:var(--app-fs-9)] font-semibold uppercase tracking-wide text-(--app-muted)`}
             >
               <span>Time</span>
               <span>Price</span>
@@ -488,7 +488,7 @@ export function TapePanel() {
         ) : (
           <>
             <div
-              className={`sticky top-0 z-10 ${LIQUIDATION_GRID} bg-(--app-panel) py-1 text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)`}
+              className={`sticky top-0 z-10 ${LIQUIDATION_GRID} bg-(--app-panel) py-1 text-[length:var(--app-fs-9)] font-semibold uppercase tracking-wide text-(--app-muted)`}
             >
               <span>Time</span>
               <span>Price</span>
@@ -547,20 +547,20 @@ export function TapePanel() {
                   className="min-w-0 bg-(--app-panel) px-1.5 py-1.5"
                 >
                   <div className="tabular-nums">
-                    <div className="text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)">
+                    <div className="text-[length:var(--app-fs-9)] font-semibold uppercase tracking-wide text-(--app-muted)">
                       {label}{total.filling ? "*" : ""}
                     </div>
-                    <div className="truncate text-[13px] font-bold leading-tight text-(--app-text)">
+                    <div className="truncate text-[length:var(--app-fs-13)] font-bold leading-tight text-(--app-text)">
                       {formatNotionalUsd(total.totalUsd)}
                     </div>
                   </div>
-                  <div className="mt-1 flex items-center justify-between gap-1 tabular-nums text-[9px]">
+                  <div className="mt-1 flex items-center justify-between gap-1 tabular-nums text-[length:var(--app-fs-9)]">
                     <span style={{ color: "var(--app-down)" }}>L</span>
                     <span className="truncate font-medium" style={{ color: "var(--app-down)" }}>
                       {formatNotionalUsd(total.longUsd)}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-1 tabular-nums text-[9px]">
+                  <div className="flex items-center justify-between gap-1 tabular-nums text-[length:var(--app-fs-9)]">
                     <span style={{ color: "var(--app-up)" }}>S</span>
                     <span className="truncate font-medium" style={{ color: "var(--app-up)" }}>
                       {formatNotionalUsd(total.shortUsd)}

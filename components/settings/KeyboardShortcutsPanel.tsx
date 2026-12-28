@@ -33,7 +33,7 @@ function ShortcutKeys({ shortcut }: { shortcut: string }) {
   return (
     <kbd
       aria-hidden="true"
-      className="rounded-[4px] border border-(--app-border) bg-(--app-hover) px-2 py-1 font-mono text-[10px] font-medium text-(--app-text)"
+      className="rounded-[4px] border border-(--app-border) bg-(--app-hover) px-2 py-1 font-mono text-[length:var(--app-fs-10)] font-medium text-(--app-text)"
     >
       {shortcut}
     </kbd>
@@ -187,7 +187,7 @@ export function KeyboardShortcutsPanel({
             <div className="flex items-center gap-2.5 border-b border-(--app-border)/70 bg-[color-mix(in_srgb,var(--app-text)_4.5%,var(--app-panel))] py-3 pl-5 pr-[13px]">
               <h1
                 id="command-center-title"
-                className="shrink-0 whitespace-nowrap text-[16px] font-semibold tracking-[0.2px] text-(--app-text)"
+                className="shrink-0 whitespace-nowrap text-[length:var(--app-fs-16)] font-semibold tracking-[0.2px] text-(--app-text)"
               >
                 Command center
               </h1>
@@ -198,7 +198,7 @@ export function KeyboardShortcutsPanel({
                   id="command-center-search"
                   type="search"
                   aria-label="Search commands and shortcuts"
-                  className="command-center-search-input min-w-0 flex-1 bg-transparent text-[13px] text-(--app-text) outline-none placeholder:text-(--app-meta)"
+                  className="command-center-search-input min-w-0 flex-1 bg-transparent text-[length:var(--app-fs-13)] text-(--app-text) outline-none placeholder:text-(--app-meta)"
                   value={query}
                   onChange={(event) => {
                     setQuery(event.target.value);
@@ -235,7 +235,7 @@ export function KeyboardShortcutsPanel({
                   type="button"
                   aria-pressed={activeCategory === null}
                   onClick={() => chooseCategory(null)}
-                  className="command-center-category-tab h-[30px] shrink-0 whitespace-nowrap rounded-[6px] px-3.5 text-[12.5px] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
+                  className="command-center-category-tab h-[30px] shrink-0 whitespace-nowrap rounded-[6px] px-3.5 text-[length:var(--app-fs-12-5)] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
                 >
                   All
                 </button>
@@ -245,7 +245,7 @@ export function KeyboardShortcutsPanel({
                     type="button"
                     aria-pressed={activeCategory === category}
                     onClick={() => chooseCategory(category)}
-                    className="command-center-category-tab h-[30px] shrink-0 whitespace-nowrap rounded-[6px] px-3.5 text-[12.5px] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
+                    className="command-center-category-tab h-[30px] shrink-0 whitespace-nowrap rounded-[6px] px-3.5 text-[length:var(--app-fs-12-5)] font-medium text-(--app-meta) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
                   >
                     {category}
                   </button>
@@ -264,7 +264,7 @@ export function KeyboardShortcutsPanel({
                     <button
                       type="button"
                       aria-label={`Command categories: ${activeCategory ?? "All"}`}
-                      className="command-center-category-trigger flex h-7 w-[132px] items-center justify-between gap-2 rounded-[5px] border border-(--app-border) bg-(--app-hover) px-2 text-[10px] text-(--app-text) transition-colors hover:bg-(--app-elevated) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
+                      className="command-center-category-trigger flex h-7 w-[132px] items-center justify-between gap-2 rounded-[5px] border border-(--app-border) bg-(--app-hover) px-2 text-[length:var(--app-fs-10)] text-(--app-text) transition-colors hover:bg-(--app-elevated) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50"
                     >
                       <span className="truncate">{activeCategory ?? "All"}</span>
                       <ChevronDown
@@ -294,7 +294,7 @@ export function KeyboardShortcutsPanel({
                       >
                         <DropdownMenu.RadioItem
                           value="All"
-                          className={`command-center-category-item flex h-7 w-full items-center rounded-[5px] px-2.5 text-left text-[11px] outline-none transition-colors focus:bg-(--app-hover) focus:text-(--app-text) ${
+                          className={`command-center-category-item flex h-7 w-full items-center rounded-[5px] px-2.5 text-left text-[length:var(--app-fs-11)] outline-none transition-colors focus:bg-(--app-hover) focus:text-(--app-text) ${
                             activeCategory === null
                               ? "bg-(--app-hover) font-medium text-(--app-text)"
                               : "text-(--app-meta)"
@@ -306,7 +306,7 @@ export function KeyboardShortcutsPanel({
                           <DropdownMenu.RadioItem
                             key={category}
                             value={category}
-                            className={`command-center-category-item flex h-7 w-full items-center rounded-[5px] px-2.5 text-left text-[11px] outline-none transition-colors focus:bg-(--app-hover) focus:text-(--app-text) ${
+                            className={`command-center-category-item flex h-7 w-full items-center rounded-[5px] px-2.5 text-left text-[length:var(--app-fs-11)] outline-none transition-colors focus:bg-(--app-hover) focus:text-(--app-text) ${
                               activeCategory === category
                                 ? "bg-(--app-hover) font-medium text-(--app-text)"
                                 : "text-(--app-meta)"
@@ -323,7 +323,7 @@ export function KeyboardShortcutsPanel({
             {conflict ? (
               <p
                 role="alert"
-                className="mx-5 mb-1 mt-2.5 rounded-[6px] border border-(--app-down)/30 bg-(--app-down)/10 px-3 py-2 text-[11px] text-(--app-text)"
+                className="mx-5 mb-1 mt-2.5 rounded-[6px] border border-(--app-down)/30 bg-(--app-down)/10 px-3 py-2 text-[length:var(--app-fs-11)] text-(--app-text)"
               >
                 {conflict} <span className="text-(--app-meta)">Press Esc to cancel recording.</span>
               </p>
@@ -339,14 +339,14 @@ export function KeyboardShortcutsPanel({
             {visibleGroups.length === 0 ? (
               <div className="flex min-h-[220px] flex-col items-center justify-center text-center">
                 <Search size={20} className="mb-3 text-(--app-muted)" aria-hidden="true" />
-                <p className="text-[13px] font-medium text-(--app-text)">No matching commands</p>
-                <p className="mt-1 text-[11px] text-(--app-meta)">
+                <p className="text-[length:var(--app-fs-13)] font-medium text-(--app-text)">No matching commands</p>
+                <p className="mt-1 text-[length:var(--app-fs-11)] text-(--app-meta)">
                   Try another action or category.
                 </p>
                 <button
                   type="button"
                   onClick={() => setQuery("")}
-                  className="mt-3 rounded-[5px] px-2 py-1 text-[11px] font-medium text-(--app-text) hover:bg-(--app-hover)"
+                  className="mt-3 rounded-[5px] px-2 py-1 text-[length:var(--app-fs-11)] font-medium text-(--app-text) hover:bg-(--app-hover)"
                 >
                   Clear search
                 </button>
@@ -364,14 +364,14 @@ export function KeyboardShortcutsPanel({
                           key={def.id}
                           className="group/shortcut grid min-h-[36px] grid-cols-[58px_minmax(0,1fr)_auto] items-center gap-2 rounded-[6px] px-2 transition-colors hover:bg-(--app-overlay) sm:grid-cols-[90px_minmax(0,1fr)_auto]"
                         >
-                          <span className="truncate text-[10px] text-(--app-meta) sm:text-[11px]">
+                          <span className="truncate text-[length:var(--app-fs-10)] text-(--app-meta) sm:text-[length:var(--app-fs-11)]">
                             {category}
                           </span>
                           <button
                             type="button"
                             aria-label={`Run command: ${def.label}`}
                             onClick={() => onRunCommand(def.id)}
-                            className="flex min-w-0 items-center rounded-[4px] py-1 text-left text-[11px] text-(--app-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50 sm:text-[12px]"
+                            className="flex min-w-0 items-center rounded-[4px] py-1 text-left text-[length:var(--app-fs-11)] text-(--app-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50 sm:text-[length:var(--app-fs-12)]"
                           >
                             <span className="min-w-0 truncate">{def.label}</span>
                           </button>
@@ -396,7 +396,7 @@ export function KeyboardShortcutsPanel({
                                 setConflict(null);
                                 setRecording(isRecording ? null : def.id);
                               }}
-                              className={`flex h-6 min-w-[58px] items-center justify-center rounded-[4px] px-1.5 text-[9px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50 sm:min-w-0 sm:text-[10px] ${
+                              className={`flex h-6 min-w-[58px] items-center justify-center rounded-[4px] px-1.5 text-[length:var(--app-fs-9)] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--app-meta)/50 sm:min-w-0 sm:text-[length:var(--app-fs-10)] ${
                                 isRecording
                                   ? "bg-(--app-hover) text-(--app-text) ring-1 ring-(--app-meta)/50"
                                   : chord

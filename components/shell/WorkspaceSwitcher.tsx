@@ -56,7 +56,7 @@ export function WorkspaceSwitcher() {
             event.preventDefault();
             setMenuWorkspaceId(item.id);
           }}
-          className={`flex h-[26px] min-w-[22px] items-center justify-center rounded-[4px] px-1.5 text-[11px] font-semibold transition-colors ${
+          className={`flex h-[26px] min-w-[22px] items-center justify-center rounded-[4px] px-1.5 text-[length:var(--app-fs-11)] font-semibold transition-colors ${
             item.id === document.activeId
               ? "bg-(--app-hover) text-(--app-text)"
               : "text-(--app-muted) hover:bg-(--app-hover) hover:text-(--app-text)"
@@ -79,7 +79,7 @@ export function WorkspaceSwitcher() {
       </button>
       {menuWorkspace ? (
         <div className="menu absolute left-0 top-full mt-1 min-w-[190px]" data-dropdown-open>
-          <div className="menu-row border-b border-(--app-border) text-[11px] text-(--app-muted)">
+          <div className="menu-row border-b border-(--app-border) text-[length:var(--app-fs-11)] text-(--app-muted)">
             {menuWorkspace.name}
           </div>
           <button

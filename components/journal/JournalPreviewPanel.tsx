@@ -102,10 +102,10 @@ function pnlColor(value: number): string {
 function Stat({ label, value, color }: { label: string; value: string; color?: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
-      <span className="text-[10px] uppercase tracking-[0.05em]" style={{ color: "var(--app-meta)" }}>
+      <span className="text-[length:var(--app-fs-10)] uppercase tracking-[0.05em]" style={{ color: "var(--app-meta)" }}>
         {label}
       </span>
-      <span className="truncate text-[13px] font-semibold tabular-nums" style={{ color: color ?? "var(--app-text)" }}>
+      <span className="truncate text-[length:var(--app-fs-13)] font-semibold tabular-nums" style={{ color: color ?? "var(--app-text)" }}>
         {value}
       </span>
     </div>
@@ -123,24 +123,24 @@ function TradeRow({ trade, onOpen }: { trade: PreviewTrade; onOpen: () => void }
       className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-(--app-hover)"
     >
       <span
-        className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[9px] font-bold"
+        className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[length:var(--app-fs-9)] font-bold"
         style={{ color: dirColor, background: `color-mix(in srgb, ${dirColor} 14%, transparent)` }}
       >
         {trade.direction === "long" ? "L" : "S"}
       </span>
-      <span className="min-w-0 flex-1 truncate text-[12px] font-semibold" style={{ color: "var(--app-text)" }}>
+      <span className="min-w-0 flex-1 truncate text-[length:var(--app-fs-12)] font-semibold" style={{ color: "var(--app-text)" }}>
         {trade.symbol}
       </span>
       {open ? (
-        <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.05em]" style={{ color: "var(--app-accent)" }}>
+        <span className="shrink-0 text-[length:var(--app-fs-10)] font-semibold uppercase tracking-[0.05em]" style={{ color: "var(--app-accent)" }}>
           Open
         </span>
       ) : (
-        <span className="shrink-0 text-[12px] font-semibold tabular-nums" style={{ color: pnlColor(trade.netPnl) }}>
+        <span className="shrink-0 text-[length:var(--app-fs-12)] font-semibold tabular-nums" style={{ color: pnlColor(trade.netPnl) }}>
           {formatSignedUsd(trade.netPnl)}
         </span>
       )}
-      <span className="w-11 shrink-0 text-right text-[10px] tabular-nums" style={{ color: "var(--app-meta)" }}>
+      <span className="w-11 shrink-0 text-right text-[length:var(--app-fs-10)] tabular-nums" style={{ color: "var(--app-meta)" }}>
         {new Date(trade.openedAt).toLocaleDateString([], { month: "short", day: "numeric" })}
       </span>
     </button>
@@ -233,14 +233,14 @@ export function JournalPreviewPanel() {
   return (
     <div className="flex h-full min-h-0 flex-col" style={{ color: "var(--app-text)" }}>
       <div
-        className="flex h-8 shrink-0 items-center gap-1 border-b px-2 text-[13px] font-semibold"
+        className="flex h-8 shrink-0 items-center gap-1 border-b px-2 text-[length:var(--app-fs-13)] font-semibold"
         style={{ borderColor: "var(--app-border)" }}
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           <span>Journal</span>
           {profileId ? (
             <span
-              className="rounded-[2px] border px-1 py-[1px] text-[9px] font-semibold uppercase leading-none tracking-[0.06em]"
+              className="rounded-[2px] border px-1 py-[1px] text-[length:var(--app-fs-9)] font-semibold uppercase leading-none tracking-[0.06em]"
               style={{
                 borderColor: "var(--app-border)",
                 color:
@@ -281,7 +281,7 @@ export function JournalPreviewPanel() {
 
       {state === "idle" ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center">
-          <span className="text-[12px] font-medium" style={{ color: "var(--app-text)" }}>
+          <span className="text-[length:var(--app-fs-12)] font-medium" style={{ color: "var(--app-text)" }}>
             Connect an account to view the journal
           </span>
           <ProfileConnectMenu
@@ -294,7 +294,7 @@ export function JournalPreviewPanel() {
                 aria-haspopup="menu"
                 aria-expanded={open}
                 data-testid="journal-connect-account"
-                className="mt-1 inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] font-medium hover:bg-(--app-hover)"
+                className="mt-1 inline-flex h-7 items-center gap-1 rounded border px-2 text-[length:var(--app-fs-11)] font-medium hover:bg-(--app-hover)"
                 style={{ borderColor: "var(--app-border)", color: "var(--app-text)" }}
               >
                 <Plug size={12} />
@@ -312,17 +312,17 @@ export function JournalPreviewPanel() {
         </div>
       ) : state === "error" ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center">
-          <span className="text-[12px]" style={{ color: "var(--app-muted)" }}>
+          <span className="text-[length:var(--app-fs-12)]" style={{ color: "var(--app-muted)" }}>
             {error ?? "Journal unavailable"}
           </span>
-          <span className="text-[11px]" style={{ color: "var(--app-meta)" }}>
+          <span className="text-[length:var(--app-fs-11)]" style={{ color: "var(--app-meta)" }}>
             The journal could not load. Try again.
           </span>
           <div className="mt-1 flex gap-2">
             <button
               type="button"
               onClick={() => void load()}
-              className="h-7 rounded border px-2 text-[11px] font-medium hover:bg-(--app-hover)"
+              className="h-7 rounded border px-2 text-[length:var(--app-fs-11)] font-medium hover:bg-(--app-hover)"
               style={{ borderColor: "var(--app-border)", color: "var(--app-text)" }}
             >
               Retry
@@ -330,7 +330,7 @@ export function JournalPreviewPanel() {
             <button
               type="button"
               onClick={openFull}
-              className="h-7 rounded border px-2 text-[11px] font-medium hover:bg-(--app-hover)"
+              className="h-7 rounded border px-2 text-[length:var(--app-fs-11)] font-medium hover:bg-(--app-hover)"
               style={{ borderColor: "var(--app-border)", color: "var(--app-text)" }}
             >
               Open journal
@@ -339,16 +339,16 @@ export function JournalPreviewPanel() {
         </div>
       ) : state === "empty" ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center">
-          <span className="text-[12px] font-medium" style={{ color: "var(--app-text)" }}>
+          <span className="text-[length:var(--app-fs-12)] font-medium" style={{ color: "var(--app-text)" }}>
             No trades journaled yet
           </span>
-          <span className="text-[11px]" style={{ color: "var(--app-meta)" }}>
+          <span className="text-[length:var(--app-fs-11)]" style={{ color: "var(--app-meta)" }}>
             Trades from your Binance {envName} profile will appear here.
           </span>
           <button
             type="button"
             onClick={openFull}
-            className="mt-1 h-7 rounded border px-2 text-[11px] font-medium hover:bg-(--app-hover)"
+            className="mt-1 h-7 rounded border px-2 text-[length:var(--app-fs-11)] font-medium hover:bg-(--app-hover)"
             style={{ borderColor: "var(--app-border)", color: "var(--app-text)" }}
           >
             Open journal
@@ -375,15 +375,15 @@ export function JournalPreviewPanel() {
             <Stat label="Trades" value={`${data.metrics.closedTrades} closed · ${data.metrics.openTrades} open`} />
           </div>
           <div className="flex items-baseline justify-between border-b px-3 py-2" style={{ borderColor: "var(--app-border)" }}>
-            <span className="text-[10px] uppercase tracking-[0.05em]" style={{ color: "var(--app-meta)" }}>
+            <span className="text-[length:var(--app-fs-10)] uppercase tracking-[0.05em]" style={{ color: "var(--app-meta)" }}>
               Today
             </span>
-            <span className="text-[12px] font-semibold tabular-nums" style={{ color: pnlColor(data.todayPnl) }}>
+            <span className="text-[length:var(--app-fs-12)] font-semibold tabular-nums" style={{ color: pnlColor(data.todayPnl) }}>
               {data.todayCount === 0 ? "No closed trades" : `${formatSignedUsd(data.todayPnl)} · ${data.todayCount} trade${data.todayCount === 1 ? "" : "s"}`}
             </span>
           </div>
           <div className="px-1 py-1">
-            <div className="px-2 pt-1 pb-0.5 text-[10px] uppercase tracking-[0.05em]" style={{ color: "var(--app-meta)" }}>
+            <div className="px-2 pt-1 pb-0.5 text-[length:var(--app-fs-10)] uppercase tracking-[0.05em]" style={{ color: "var(--app-meta)" }}>
               Recent trades
             </div>
             {data.trades.map((t) => (

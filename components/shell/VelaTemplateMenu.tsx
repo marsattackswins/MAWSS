@@ -154,7 +154,7 @@ export function VelaTemplateMenu() {
         role="button"
         data-template-trigger
         onClick={() => setOpen(!open)}
-        className={`toolbar-btn gap-1 px-2 text-[12px] ${open ? "is-active" : ""}`}
+        className={`toolbar-btn gap-1 px-2 text-[length:var(--app-fs-12)] ${open ? "is-active" : ""}`}
       >
         <TemplateGlyph />
         <span className="max-w-[140px] truncate">
@@ -176,7 +176,7 @@ export function VelaTemplateMenu() {
           </button>
           {activeTemplate ? (
             <div className="border-t border-(--app-border) px-3 py-2">
-              <div className="text-[11px] leading-[15px] text-(--app-muted)">
+              <div className="text-[length:var(--app-fs-11)] leading-[var(--app-lh-15)] text-(--app-muted)">
                 Template:{" "}
                 <span className="font-semibold text-(--app-text)">{activeTemplate.name}</span>
                 {modified ? " · modified" : ""}
@@ -191,7 +191,7 @@ export function VelaTemplateMenu() {
                   Restore previous version
                 </button>
               ) : null}
-              <label className="mt-1 flex items-center gap-2 px-2 py-1 text-[12px] text-(--app-text)">
+              <label className="mt-1 flex items-center gap-2 px-2 py-1 text-[length:var(--app-fs-12)] text-(--app-text)">
                 <input
                   type="checkbox"
                   checked={Boolean(activeTemplate.autoUpdate)}
@@ -220,18 +220,18 @@ export function VelaTemplateMenu() {
                       }}
                     >
                       <div
-                        className={`truncate text-[13px] font-semibold ${
+                        className={`truncate text-[length:var(--app-fs-13)] font-semibold ${
                           activeTemplate?.id === tpl.id ? "text-(--app-text)" : "text-(--app-text)"
                         }`}
                       >
                         {tpl.name}
                       </div>
-                      <div className="mt-1 line-clamp-2 text-[11px] leading-[15px] text-(--app-muted)">
+                      <div className="mt-1 line-clamp-2 text-[length:var(--app-fs-11)] leading-[var(--app-lh-15)] text-(--app-muted)">
                         {templateIndicatorSummary(tpl)}
                       </div>
                       {(tpl.readOnly || tpl.issues?.length || tpl.unsupportedIndicators?.length) ? (
                         <div
-                          className="mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--app-warn)]"
+                          className="mt-0.5 text-[length:var(--app-fs-10)] font-semibold uppercase tracking-wide text-[var(--app-warn)]"
                           title={[
                             ...(tpl.readOnly
                               ? ["Saved by a newer version of MAWS. This build will not overwrite it."]
@@ -283,7 +283,7 @@ export function VelaTemplateMenu() {
               </MaxScroll>
             </>
           ) : (
-            <div className="border-t border-(--app-border) px-3 py-3 text-[12px] leading-[16px] text-(--app-muted)">
+            <div className="border-t border-(--app-border) px-3 py-3 text-[length:var(--app-fs-12)] leading-[var(--app-lh-16)] text-(--app-muted)">
               No chart templates yet. Configure chart styling and indicators, then save
               a snapshot to apply them to any pane or symbol.
             </div>

@@ -279,6 +279,12 @@ export type ChartSettings = {
   paneSeparatorColor: string;
   crosshairColor: string;
   crosshairStyle: "solid" | "dashed" | "dotted";
+  /** Highlight the candle under the crosshair across indicator panes (on by default). */
+  indicatorCrosshairHighlight: boolean;
+  /** True only after the user changes the highlight toggle; protects a manual off choice. */
+  indicatorCrosshairHighlightConfigured: boolean;
+  /** CSS color for the indicator-pane highlight; alpha carries the opacity. */
+  indicatorCrosshairHighlightColor: string;
   watermark: boolean;
   scaleTextColor: string;
   scaleFontSize: number;
@@ -376,6 +382,9 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   paneSeparatorColor: "#222222",
   crosshairColor: "#758696",
   crosshairStyle: "dashed",
+  indicatorCrosshairHighlight: true,
+  indicatorCrosshairHighlightConfigured: false,
+  indicatorCrosshairHighlightColor: "#787b8666",
   watermark: true,
   scaleTextColor: "#d1d4dc",
   scaleFontSize: 12,

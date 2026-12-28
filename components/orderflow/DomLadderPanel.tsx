@@ -153,14 +153,14 @@ function SpreadRow({
       data-testid="dom-spread-row"
       data-spread={spread ?? undefined}
       data-mid={mid ?? undefined}
-      className={`${GRID_COLS} relative h-[22px] shrink-0 items-center text-[11px] leading-[22px] tabular-nums`}
+      className={`${GRID_COLS} relative h-[22px] shrink-0 items-center text-[length:var(--app-fs-11)] leading-[var(--app-lh-22)] tabular-nums`}
       style={{
         background: "color-mix(in srgb, var(--app-text) 5%, var(--app-panel))",
         borderTop: "1px solid var(--app-border)",
         borderBottom: "1px solid var(--app-border)",
       }}
     >
-      <span className="truncate px-2 text-right text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)">
+      <span className="truncate px-2 text-right text-[length:var(--app-fs-9)] font-semibold uppercase tracking-wide text-(--app-muted)">
         Spread
       </span>
       <span
@@ -171,7 +171,7 @@ function SpreadRow({
         {spread != null ? formatDomPrice(spread, decimals) : "—"}
       </span>
       <span
-        className="truncate px-2 text-left text-[10px] text-(--app-muted)"
+        className="truncate px-2 text-left text-[length:var(--app-fs-10)] text-(--app-muted)"
         data-testid="dom-spread-pct"
         title="Spread as a percent of mid price: (best ask − best bid) ÷ mid × 100"
       >
@@ -285,7 +285,7 @@ function DomRowView({
           selectPrice();
         }
       }}
-      className={`of-row-in ${GRID_COLS} relative h-[19px] shrink-0 cursor-pointer items-center text-[11px] leading-[19px] tabular-nums hover:bg-(--app-hover)${isLinkedPrice || selected ? " bg-(--app-hover)" : ""}`}
+      className={`of-row-in ${GRID_COLS} relative h-[19px] shrink-0 cursor-pointer items-center text-[length:var(--app-fs-11)] leading-[var(--app-lh-19)] tabular-nums hover:bg-(--app-hover)${isLinkedPrice || selected ? " bg-(--app-hover)" : ""}`}
       style={{
         borderBottom: "1px solid color-mix(in srgb, var(--app-border) 55%, transparent)",
       }}
@@ -414,7 +414,7 @@ function Ladder({
     <div className="flex h-full min-h-0 flex-col" data-testid="dom-ladder">
       {/* Three-column header: resting bids, price, resting asks. */}
       <div
-        className={`${GRID_COLS} shrink-0 border-b text-[9px] font-semibold uppercase tracking-wide text-(--app-muted)`}
+        className={`${GRID_COLS} shrink-0 border-b text-[length:var(--app-fs-9)] font-semibold uppercase tracking-wide text-(--app-muted)`}
         style={{ background: "var(--app-panel)", borderColor: "var(--app-border)" }}
       >
         <span
@@ -485,7 +485,7 @@ function Ladder({
             type="button"
             data-testid="dom-recenter-pill"
             onClick={onRequestCenter}
-            className="absolute right-2 bottom-2 z-10 inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold text-(--app-text) shadow-sm hover:bg-(--app-hover)"
+            className="absolute right-2 bottom-2 z-10 inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[length:var(--app-fs-10)] font-semibold text-(--app-text) shadow-sm hover:bg-(--app-hover)"
             style={{
               borderColor: "var(--app-border)",
               background: "var(--app-elevated)",
@@ -500,7 +500,7 @@ function Ladder({
       {/* Session footer */}
       <div
         data-testid="dom-footer"
-        className="flex h-[22px] shrink-0 items-center gap-2.5 overflow-hidden border-t px-2 text-[10px] tabular-nums"
+        className="flex h-[22px] shrink-0 items-center gap-2.5 overflow-hidden border-t px-2 text-[length:var(--app-fs-10)] tabular-nums"
         style={{ borderColor: "var(--app-border)", background: "var(--app-panel)" }}
       >
         <span className="shrink-0 text-(--app-muted)">
@@ -547,7 +547,7 @@ function DomToolbar({
   onToggleUnit: () => void;
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-1 text-[11px]">
+    <div className="flex shrink-0 items-center gap-1 text-[length:var(--app-fs-11)]">
       <select
         aria-label="Price aggregation step"
         data-testid="dom-step-select"
@@ -557,7 +557,7 @@ function DomToolbar({
           onStepChange(raw === "auto" ? null : Number(raw));
         }}
         title="Price aggregation step"
-        className="h-[21px] rounded border px-1 text-[10px] text-(--app-text)"
+        className="h-[21px] rounded border px-1 text-[length:var(--app-fs-10)] text-(--app-text)"
         style={{ borderColor: "var(--app-border)", background: "var(--app-bg)" }}
       >
         <option value="auto">Auto</option>
@@ -574,7 +574,7 @@ function DomToolbar({
         value={minNotionalUsd}
         onChange={(event) => onMinNotionalChange(Number(event.target.value))}
         title="Filter levels below USD notional threshold"
-        className="h-[21px] rounded border px-1 text-[10px] text-(--app-text)"
+        className="h-[21px] rounded border px-1 text-[length:var(--app-fs-10)] text-(--app-text)"
         style={{ borderColor: "var(--app-border)", background: "var(--app-bg)" }}
       >
         {SIZE_FILTERS.map((filter) => (
@@ -591,7 +591,7 @@ function DomToolbar({
         data-testid="dom-size-unit"
         onClick={onToggleUnit}
         title={unit === "usd" ? `Switch to ${baseAsset || "coin"} size` : "Switch to USD size"}
-        className="h-[21px] rounded px-1 text-[10px] font-semibold text-(--app-text) hover:bg-(--app-hover)"
+        className="h-[21px] rounded px-1 text-[length:var(--app-fs-10)] font-semibold text-(--app-text) hover:bg-(--app-hover)"
       >
         {unit === "usd" ? "USD" : baseAsset || "Coin"}
       </button>
@@ -789,7 +789,7 @@ export const DomLadderView = memo(function DomLadderView({
 
       {status === "stale" ? (
         <p
-          className="border-t border-(--app-border) px-2 py-1 text-[11px] leading-[15px] text-(--app-meta)"
+          className="border-t border-(--app-border) px-2 py-1 text-[length:var(--app-fs-11)] leading-[var(--app-lh-15)] text-(--app-meta)"
           data-testid="dom-stale-note"
         >
           No book update for more than 5 seconds — the values below are not live.

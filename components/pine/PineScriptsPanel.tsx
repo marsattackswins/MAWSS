@@ -129,7 +129,7 @@ function MenuRow({
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="flex h-8 w-full items-center gap-2 px-4 text-left text-[12px] transition-colors hover:bg-(--app-hover) disabled:opacity-40 disabled:hover:bg-transparent"
+      className="flex h-8 w-full items-center gap-2 px-4 text-left text-[length:var(--app-fs-12)] transition-colors hover:bg-(--app-hover) disabled:opacity-40 disabled:hover:bg-transparent"
       style={{ color: danger ? "var(--app-down)" : TEXT }}
     >
       <span
@@ -140,7 +140,7 @@ function MenuRow({
       </span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {hint && (
-        <span className="shrink-0 text-[11px]" style={{ color: MUTED }}>
+        <span className="shrink-0 text-[length:var(--app-fs-11)]" style={{ color: MUTED }}>
           {hint}
         </span>
       )}
@@ -151,7 +151,7 @@ function MenuRow({
 function MenuLabel({ children }: { children: React.ReactNode }) {
   return (
     <div
-      className="px-4 pb-2 pt-2 text-[11px] font-semibold uppercase tracking-[0.08em]"
+      className="px-4 pb-2 pt-2 text-[length:var(--app-fs-11)] font-semibold uppercase tracking-[0.08em]"
       style={{ color: MUTED }}
     >
       {children}
@@ -494,7 +494,7 @@ export function PineScriptsPanel() {
               if (e.key === "Escape") setRenaming(false);
             }}
             aria-label="Script name"
-            className="h-6 min-w-0 flex-1 rounded-[4px] border bg-transparent px-1 text-[12px] outline-none"
+            className="h-6 min-w-0 flex-1 rounded-[4px] border bg-transparent px-1 text-[length:var(--app-fs-12)] outline-none"
             style={{ borderColor: BORDER, color: TEXT }}
           />
         ) : (
@@ -502,7 +502,7 @@ export function PineScriptsPanel() {
             type="button"
             onClick={() => setMenu(menu === "scripts" ? null : "scripts")}
             onDoubleClick={() => setRenaming(true)}
-            className="flex min-w-0 flex-1 items-center gap-1 text-left text-[13px] font-semibold hover:text-(--app-text)"
+            className="flex min-w-0 flex-1 items-center gap-1 text-left text-[length:var(--app-fs-13)] font-semibold hover:text-(--app-text)"
             title="Recent scripts"
             data-pine-menu-trigger
             style={{ color: TEXT }}
@@ -520,7 +520,7 @@ export function PineScriptsPanel() {
           type="button"
           onClick={run}
           disabled={!draft.trim()}
-          className="flex h-[26px] shrink-0 items-center gap-1 rounded-[4px] border px-2 text-[12px] transition-colors hover:bg-(--app-hover) disabled:opacity-40"
+          className="flex h-[26px] shrink-0 items-center gap-1 rounded-[4px] border px-2 text-[length:var(--app-fs-12)] transition-colors hover:bg-(--app-hover) disabled:opacity-40"
           style={{ borderColor: BORDER, color: TEXT }}
           title="Run on the active chart"
         >
@@ -568,7 +568,7 @@ export function PineScriptsPanel() {
         <MenuPanel menuRef={menuRef} className="left-1 top-[42px]">
           <MenuLabel>Recent scripts</MenuLabel>
           {scripts.length === 0 ? (
-            <p className="px-4 pb-3 text-[12px] leading-[18px]" style={{ color: MUTED }}>
+            <p className="px-4 pb-3 text-[length:var(--app-fs-12)] leading-[var(--app-lh-18)]" style={{ color: MUTED }}>
               No saved scripts yet — save the script you are editing to list it here.
             </p>
           ) : (
@@ -578,7 +578,7 @@ export function PineScriptsPanel() {
                   key={s.id}
                   type="button"
                   onClick={() => openDocument(s)}
-                  className="flex h-8 w-full items-center px-4 text-left text-[12px] transition-colors hover:bg-(--app-hover)"
+                  className="flex h-8 w-full items-center px-4 text-left text-[length:var(--app-fs-12)] transition-colors hover:bg-(--app-hover)"
                   style={{
                     color: TEXT,
                     background: s.id === openId ? BORDER : undefined,
@@ -593,7 +593,7 @@ export function PineScriptsPanel() {
           <button
             type="button"
             onClick={newScript}
-            className="flex h-8 w-full items-center gap-2 px-4 text-left text-[12px] transition-colors hover:bg-(--app-hover)"
+            className="flex h-8 w-full items-center gap-2 px-4 text-left text-[length:var(--app-fs-12)] transition-colors hover:bg-(--app-hover)"
             style={{ color: TEXT }}
           >
             <span className="flex w-4 shrink-0 items-center justify-center" style={{ color: MUTED }}>
@@ -652,7 +652,7 @@ export function PineScriptsPanel() {
         <MenuPanel menuRef={menuRef} className="right-1 top-[42px]">
           <MenuLabel>Recent runs</MenuLabel>
           {recent.length === 0 && (
-            <p className="px-4 pb-3 text-[12px] leading-[18px]" style={{ color: MUTED }}>
+            <p className="px-4 pb-3 text-[length:var(--app-fs-12)] leading-[var(--app-lh-18)]" style={{ color: MUTED }}>
               No runs yet in this session.
             </p>
           )}
@@ -674,7 +674,7 @@ export function PineScriptsPanel() {
         <MenuPanel menuRef={menuRef} className="bottom-8 right-1">
           <MenuLabel>Pine version</MenuLabel>
           <MenuRow label="Pine v5" checked onClick={() => setMenu(null)} />
-          <p className="px-4 pb-2 text-[11px]" style={{ color: MUTED }}>
+          <p className="px-4 pb-2 text-[length:var(--app-fs-11)]" style={{ color: MUTED }}>
             Pine v6 is not part of the installed runtime.
           </p>
         </MenuPanel>
@@ -688,12 +688,12 @@ export function PineScriptsPanel() {
           style={{ borderColor: BORDER, background: SURFACE }}
         >
           {logs.length === 0 && (
-            <div className="px-2 py-1 text-[11px]" style={{ color: MUTED }}>
+            <div className="px-2 py-1 text-[length:var(--app-fs-11)]" style={{ color: MUTED }}>
               No output yet.
             </div>
           )}
           {logs.map((entry) => (
-            <div key={entry.id} className="flex gap-2 px-2 py-1 text-[11px]">
+            <div key={entry.id} className="flex gap-2 px-2 py-1 text-[length:var(--app-fs-11)]">
               <span className="shrink-0" style={{ color: MUTED }}>
                 {clock(entry.time)}
               </span>
@@ -715,14 +715,14 @@ export function PineScriptsPanel() {
             setMenu(null);
             setLogsOpen((v) => !v);
           }}
-          className="flex flex-1 items-center gap-1 px-2 text-[11px] transition-colors hover:bg-(--app-hover)"
+          className="flex flex-1 items-center gap-1 px-2 text-[length:var(--app-fs-11)] transition-colors hover:bg-(--app-hover)"
           style={{ color: MUTED }}
           title={logsOpen ? "Hide logs" : "Show logs"}
         >
           {logsOpen ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
           <span>Logs</span>
           <span
-            className="rounded-[4px] px-1 text-[11px]"
+            className="rounded-[4px] px-1 text-[length:var(--app-fs-11)]"
             style={{ background: BORDER, color: TEXT }}
           >
             {logs.length}
@@ -731,7 +731,7 @@ export function PineScriptsPanel() {
         <button
           type="button"
           onClick={() => setMenu(menu === "version" ? null : "version")}
-          className="flex items-center gap-1 border-l px-2 text-[11px] transition-colors hover:bg-(--app-hover)"
+          className="flex items-center gap-1 border-l px-2 text-[length:var(--app-fs-11)] transition-colors hover:bg-(--app-hover)"
           style={{ borderColor: BORDER, color: MUTED }}
           title="Pine version"
           data-pine-menu-trigger

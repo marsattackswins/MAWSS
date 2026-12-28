@@ -13,7 +13,7 @@ import type { ReactNode } from "react";
  */
 
 export const panelActionClass =
-  "inline-flex h-7 shrink-0 items-center rounded-[4px] border border-(--app-border) bg-(--app-hover) px-3 text-[12px] font-medium text-(--app-text) hover:border-(--app-accent) hover:text-(--app-accent) disabled:cursor-not-allowed disabled:text-(--app-disabled)";
+  "inline-flex h-7 shrink-0 items-center rounded-[4px] border border-(--app-border) bg-(--app-hover) px-3 text-[length:var(--app-fs-12)] font-medium text-(--app-text) hover:border-(--app-accent) hover:text-(--app-accent) disabled:cursor-not-allowed disabled:text-(--app-disabled)";
 
 export function PanelButton({
   children,
@@ -58,14 +58,14 @@ function PanelMessage({
       className={`flex h-full min-h-[120px] flex-col items-center justify-center gap-2 px-4 py-6 text-center ${className}`}
     >
       <p
-        className={`max-w-[46ch] text-[13px] leading-[18px] ${
+        className={`max-w-[46ch] text-[length:var(--app-fs-13)] leading-[var(--app-lh-18)] ${
           tone === "error" ? "text-(--app-text)" : "text-(--app-muted)"
         }`}
       >
         {text}
       </p>
       {hint ? (
-        <p className="max-w-[46ch] text-[11px] leading-[16px] text-(--app-meta)">{hint}</p>
+        <p className="max-w-[46ch] text-[length:var(--app-fs-11)] leading-[var(--app-lh-16)] text-(--app-meta)">{hint}</p>
       ) : null}
       {action ? <div className="mt-1">{action}</div> : null}
     </div>

@@ -8,7 +8,7 @@ import {
   themeIndicatorSettings,
   themeStudySettings,
 } from "@/lib/app-theme";
-import type { ChartSettings } from "@/types";
+import { DEFAULT_CHART_SETTINGS, type ChartSettings } from "@/types";
 
 /**
  * vela-chart-settings.ts — the single bridge between MAWS's persisted
@@ -89,6 +89,29 @@ export function stripThemeOwnedConfigColors(
     }
   }
   return doc;
+}
+
+/** On unless the user explicitly turned it off in Chart settings. Legacy/untouched
+ *  saved `false` values have no configured marker and stay on. */
+export function isIndicatorHighlightOn(s: Partial<ChartSettings>): boolean {
+  if (s.indicatorCrosshairHighlightConfigured !== true) return true;
+  return s.indicatorCrosshairHighlight === true;
+}
+
+/** Saved highlight color, falling back to the default for legacy workspace snapshots. */
+export function indicatorHighlightColor(s: Partial<ChartSettings>): string {
+  const color = s.indicatorCrosshairHighlightColor;
+  return typeof color === "string" && color.trim() !== ""
+    ? color
+    : DEFAULT_CHART_SETTINGS.indicatorCrosshairHighlightColor;
+}
+
+/** MAWS ChartSettings → the runtime `indicatorHighlight` renderer feature value. */
+export function indicatorHighlightFeature(s: ChartSettings): { enabled: boolean; color: string } {
+  return {
+    enabled: isIndicatorHighlightOn(s),
+    color: indicatorHighlightColor(s),
+  };
 }
 
 /** MAWS ChartSettings → a (partial) Vela `ChartConfig` document. */
@@ -262,14 +285,30 @@ type HostRow =
   | { kind: "heading"; label: string }
   | { kind: "toggle"; label: string; get: () => boolean; set: (v: boolean) => void }
   | { kind: "select"; label: string; options: ReadonlyArray<readonly [string, string] | string>; get: () => string; set: (v: string) => void }
-  | { kind: "color"; label: string; get: () => string; set: (v: string) => void };
+  | { kind: "color"; label: string; get: () => string; set: (v: string) => void }
+  | {
+      kind: "slider";
+      label: string;
+      min: number;
+      max: number;
+      step: number;
+      get: () => number;
+      set: (v: number) => void;
+      format?: (v: number) => string;
+    };
 
 export type MawsHostSection = { title: string; rows: readonly HostRow[]; placement?: "after-symbol" | "end" | "before-events" | "symbol" | "scales" | "canvas" | "events" };
 
 /** MAWS-only chart knobs, contributed to Vela's dialog via
  *  `renderer.setSettingsSections(...)`. Every row reads/writes the zustand
  *  `chartSettings` directly — no draft, live apply. */
-import { applyVelaThemeEverywhere } from "@/lib/app-theme";
+import {
+  applyVelaThemeEverywhere,
+  normalizeUiFontScale,
+  UI_FONT_SCALE_MAX,
+  UI_FONT_SCALE_MIN,
+  UI_FONT_SCALE_STEP,
+} from "@/lib/app-theme";
 import { forEachChart } from "@/lib/chart-registry";
 import { registerHostSettingsSections } from "@/lib/charting/core/host-extensions";
 import type { ThemeName } from "@/lib/charting";
@@ -310,6 +349,14 @@ function applyMappedChartKeys(): void {
         h.vela.renderer.applyConfig(config);
       } catch {
         /* renderer without the config seam */
+      }
+      try {
+        h.vela.renderer.set(
+          "indicatorHighlight",
+          indicatorHighlightFeature(useAppStore.getState().chartSettings),
+        );
+      } catch {
+        /* renderer without the feature seam */
       }
       // Fixed price-axis precision: `setPricePrecision` takes a tick size, so a
       // "digit" preference maps to a 10^-d synthetic tick (overriding the
@@ -510,7 +557,25 @@ export function mawsHostSections(): MawsHostSection[] {
     {
       title: "Chart chrome",
       placement: "canvas",
-      rows: [t("Crosshair plus button", "showPlusButton")],
+      rows: [
+        t("Crosshair plus button", "showPlusButton"),
+        {
+          kind: "toggle",
+          label: "Indicator crosshair highlight",
+          get: () => isIndicatorHighlightOn(st()),
+          set: (v: boolean) =>
+            patch({
+              indicatorCrosshairHighlight: v,
+              indicatorCrosshairHighlightConfigured: true,
+            }),
+        },
+        {
+          kind: "color",
+          label: "Indicator highlight color",
+          get: () => indicatorHighlightColor(st()),
+          set: (v: string) => patch({ indicatorCrosshairHighlightColor: v }),
+        },
+      ],
     },
 
     // ── Theme — folded INSIDE the built-in Canvas tab ('canvas' placement) so
@@ -542,7 +607,7 @@ export function mawsHostSections(): MawsHostSection[] {
             const name = (v === "black" || v === "classic" || v === "light" || v === "gruvbox" ? v : "dark") as ThemeName;
             const currentApp = stApp();
             // Apply CSS vars to shell immediately.
-            const next = applyVelaThemeEverywhere(name, currentApp.fontFamily);
+            const next = applyVelaThemeEverywhere(name, currentApp.fontFamily, currentApp.uiFontScale);
             // Persist the new palette.
             useAppStore.getState().setAppSettings({ ...next, advancedColors: currentApp.advancedColors });
             // Reskin every live chart canvas AND mirror the theme's chart
@@ -558,6 +623,17 @@ export function mawsHostSections(): MawsHostSection[] {
           options: APP_FONT_OPTIONS,
           get: (): string => normalizeAppFontFamily(stApp().fontFamily),
           set: (v: string) => patchApp({ fontFamily: normalizeAppFontFamily(v) }),
+        },
+        // Shell text scale (panels, bars, menus). Charts keep their own font size.
+        {
+          kind: "slider",
+          label: "Interface font size",
+          min: UI_FONT_SCALE_MIN,
+          max: UI_FONT_SCALE_MAX,
+          step: UI_FONT_SCALE_STEP,
+          get: (): number => normalizeUiFontScale(stApp().uiFontScale),
+          set: (v: number) => patchApp({ uiFontScale: normalizeUiFontScale(v) }),
+          format: (v: number) => `${v}%`,
         },
         // Advanced toggle: shows/hides per-component color pickers.
         {

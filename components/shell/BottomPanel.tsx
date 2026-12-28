@@ -43,7 +43,7 @@ export const PANEL_TOOLBAR_HEIGHT = 32;
  * (set inline), so the open tab reads at a glance without a bright accent.
  */
 export const PANEL_TAB_CLASS =
-  "relative box-border flex h-[24px] min-h-[24px] shrink-0 appearance-none items-center justify-center whitespace-nowrap rounded-[3px] bg-transparent px-2 py-0 text-[10px] font-semibold uppercase leading-none tracking-[0.06em] outline-none transition-colors focus:outline-none focus-visible:ring-0";
+  "relative box-border flex h-[24px] min-h-[24px] shrink-0 appearance-none items-center justify-center whitespace-nowrap rounded-[3px] bg-transparent px-2 py-0 text-[length:var(--app-fs-10)] font-semibold uppercase leading-none tracking-[0.06em] outline-none transition-colors focus:outline-none focus-visible:ring-0";
 
 export function isPanelTabActive(tab: string, open: boolean, itemId: string): boolean {
   return tab === itemId && open;
@@ -100,7 +100,7 @@ function PanelDateTime() {
 
   return (
     <time
-      className="ml-1 shrink-0 whitespace-nowrap pl-2 pr-1 text-[11px] text-(--app-meta)"
+      className="ml-1 shrink-0 whitespace-nowrap pl-2 pr-1 text-[length:var(--app-fs-11)] text-(--app-meta)"
       dateTime={value || undefined}
       aria-label="Current date and time"
     >
@@ -172,7 +172,7 @@ function StatusDot({ tone, pulse = false }: { tone: ChipTone; pulse?: boolean })
 /** Small uppercase caption that names a zone of the account menu. */
 function MenuSectionLabel({ children }: { children: string }) {
   return (
-    <div className="px-0.5 pb-1.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-(--app-faint)">
+    <div className="px-0.5 pb-1.5 text-[length:var(--app-fs-9)] font-semibold uppercase tracking-[0.12em] text-(--app-faint)">
       {children}
     </div>
   );
@@ -193,7 +193,7 @@ function StatusDetail({
   pulse?: boolean;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-1.5 text-[11px] leading-[16px]">
+    <div className="flex items-baseline justify-between gap-1.5 text-[length:var(--app-fs-11)] leading-[var(--app-lh-16)]">
       <span className="shrink-0 text-(--app-meta)">{short ?? label}</span>
       <span
         className="inline-flex min-w-0 items-center gap-1 truncate font-semibold tabular-nums"
@@ -248,10 +248,10 @@ function ActionCard({
         {icon}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[12px] font-medium leading-[16px] text-(--app-text)">
+        <span className="block truncate text-[length:var(--app-fs-12)] font-medium leading-[var(--app-lh-16)] text-(--app-text)">
           {title}
         </span>
-        <span className="block truncate text-[10px] leading-[14px] text-(--app-meta)">
+        <span className="block truncate text-[length:var(--app-fs-10)] leading-[var(--app-lh-14)] text-(--app-meta)">
           {subtitle}
         </span>
       </span>
@@ -509,7 +509,7 @@ export function FpsBadge({
       aria-expanded={open}
       onClick={onToggle}
       title={formatFpsTooltip(stats, gpu)}
-      className="inline-flex h-[24px] shrink-0 items-center gap-1.5 rounded-[4px] border px-1.5 text-[10px] outline-none transition-colors hover:brightness-110 focus-visible:ring-1 focus-visible:ring-(--app-accent)"
+      className="inline-flex h-[24px] shrink-0 items-center gap-1.5 rounded-[4px] border px-1.5 text-[length:var(--app-fs-10)] outline-none transition-colors hover:brightness-110 focus-visible:ring-1 focus-visible:ring-(--app-accent)"
       style={
         open
           ? {
@@ -582,7 +582,7 @@ export function UnifiedStatusBadge({
       aria-haspopup="menu"
       aria-expanded={open}
       onClick={onToggle}
-      className="inline-flex h-[24px] shrink-0 items-center gap-1.5 rounded-[4px] border pl-1.5 pr-1 text-[10px] outline-none transition-colors hover:brightness-110 focus-visible:ring-0"
+      className="inline-flex h-[24px] shrink-0 items-center gap-1.5 rounded-[4px] border pl-1.5 pr-1 text-[length:var(--app-fs-10)] outline-none transition-colors hover:brightness-110 focus-visible:ring-0"
       style={{
         borderColor: "var(--app-border)",
         background: open ? MENU_BLOCK_BG : MENU_BADGE_BG,
@@ -610,7 +610,7 @@ export function UnifiedStatusBadge({
       <span
         data-status="account"
         title={detail}
-        className="inline-flex items-center gap-1.5 rounded-[3px] border px-1.5 py-[3px] text-[10px] font-semibold uppercase leading-none tracking-[0.06em]"
+        className="inline-flex items-center gap-1.5 rounded-[3px] border px-1.5 py-[3px] text-[length:var(--app-fs-10)] font-semibold uppercase leading-none tracking-[0.06em]"
         style={{
           color: toneColor(envTone),
           borderColor: `color-mix(in srgb, ${TONE_TOKEN[envTone]} 32%, transparent)`,
@@ -670,7 +670,7 @@ export function AccountBadge({
       aria-haspopup="menu"
       aria-expanded={open}
       onClick={onToggle}
-      className="inline-flex h-[24px] items-center gap-1.5 rounded-[4px] border pl-1 pr-1 text-[10px] outline-none transition-colors hover:brightness-110 focus-visible:ring-1 focus-visible:ring-(--app-accent)"
+      className="inline-flex h-[24px] items-center gap-1.5 rounded-[4px] border pl-1 pr-1 text-[length:var(--app-fs-10)] outline-none transition-colors hover:brightness-110 focus-visible:ring-1 focus-visible:ring-(--app-accent)"
       style={
         open
           ? {
@@ -685,7 +685,7 @@ export function AccountBadge({
       }
     >
       <span
-        className="inline-flex items-center gap-1.5 rounded-[3px] border px-1.5 py-[3px] text-[10px] font-semibold uppercase leading-none tracking-[0.06em]"
+        className="inline-flex items-center gap-1.5 rounded-[3px] border px-1.5 py-[3px] text-[length:var(--app-fs-10)] font-semibold uppercase leading-none tracking-[0.06em]"
         style={{
           color: toneColor(envTone),
           borderColor: `color-mix(in srgb, ${TONE_TOKEN[envTone]} 32%, transparent)`,
@@ -957,13 +957,13 @@ function LiveStatusIndicator() {
                   className="h-2 w-2 shrink-0 rounded-full"
                   style={{ backgroundColor: toneColor(envTone) }}
                 />
-                <span className="truncate text-[13px] font-semibold text-(--app-text)">
+                <span className="truncate text-[length:var(--app-fs-13)] font-semibold text-(--app-text)">
                   {envName}
                 </span>
               </span>
               <span className="inline-flex shrink-0 items-center gap-1.5">
                 <span
-                  className="rounded-[5px] border px-1.5 py-[3px] text-[9px] font-semibold uppercase leading-none tracking-[0.08em]"
+                  className="rounded-[5px] border px-1.5 py-[3px] text-[length:var(--app-fs-9)] font-semibold uppercase leading-none tracking-[0.08em]"
                   style={{
                     color: fpsAccent,
                     borderColor: `color-mix(in srgb, ${TONE_TOKEN[fpsBadgeTone]} 32%, transparent)`,
@@ -973,7 +973,7 @@ function LiveStatusIndicator() {
                   {fpsStats.fps > 0 ? `${fpsStats.fps} FPS` : fpsStats.statusLabel}
                 </span>
                 <span
-                  className="rounded-[5px] border px-1.5 py-[3px] text-[9px] font-semibold uppercase leading-none tracking-[0.08em]"
+                  className="rounded-[5px] border px-1.5 py-[3px] text-[length:var(--app-fs-9)] font-semibold uppercase leading-none tracking-[0.08em]"
                   style={{
                     color: toneColor(envTone),
                     borderColor: `color-mix(in srgb, ${TONE_TOKEN[envTone]} 32%, transparent)`,
@@ -1003,12 +1003,12 @@ function LiveStatusIndicator() {
               />
               <div className="flex items-center justify-between gap-2 pt-1.5">
                 <TimelineBarMeter history={pingStreamHistory} />
-                <span className="text-[10px] font-semibold tabular-nums text-(--app-meta)">
+                <span className="text-[length:var(--app-fs-10)] font-semibold tabular-nums text-(--app-meta)">
                   {streamOn ? "30s heartbeat" : "Stream down"}
                 </span>
               </div>
               {frozen && frozenReason ? (
-                <div className="pt-1 text-[10px] leading-4 text-(--app-meta)">{frozenReason}</div>
+                <div className="pt-1 text-[length:var(--app-fs-10)] leading-4 text-(--app-meta)">{frozenReason}</div>
               ) : null}
             </div>
 
@@ -1051,7 +1051,7 @@ function LiveStatusIndicator() {
                 ) : null}
                 <div className="flex items-center justify-between gap-2 pt-1.5">
                   <TimelineBarMeter history={snapshot.history} />
-                  <span className="text-[10px] font-semibold tabular-nums text-(--app-meta)">
+                  <span className="text-[length:var(--app-fs-10)] font-semibold tabular-nums text-(--app-meta)">
                     {fpsStats.fps > 0
                       ? `${fpsStats.fps} / ${fpsStats.refreshRate} Hz`
                       : `${fpsStats.refreshRate} Hz`}
@@ -1059,7 +1059,7 @@ function LiveStatusIndicator() {
                 </div>
               </div>
               {fpsHint ? (
-                <div className="pt-1.5 text-[10px] leading-[14px] text-(--app-meta)">
+                <div className="pt-1.5 text-[length:var(--app-fs-10)] leading-[var(--app-lh-14)] text-(--app-meta)">
                   {fpsHint}
                 </div>
               ) : null}
@@ -1068,7 +1068,7 @@ function LiveStatusIndicator() {
                 onClick={() => {
                   void handleCopyDiagnostics();
                 }}
-                className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-[6px] border px-2.5 py-1.5 text-[11px] font-medium text-(--app-text) outline-none transition-colors hover:bg-(--app-hover)"
+                className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-[6px] border px-2.5 py-1.5 text-[length:var(--app-fs-11)] font-medium text-(--app-text) outline-none transition-colors hover:bg-(--app-hover)"
                 style={{ borderColor: "var(--app-border)", background: MENU_BLOCK_BG }}
               >
                 {copied ? <Check size={12} /> : <Copy size={12} />}
@@ -1112,7 +1112,7 @@ function LiveStatusIndicator() {
                 data-selected={activeIndex === 2}
                 onMouseEnter={() => setActiveIndex(2)}
                 onClick={() => runAction(2)}
-                className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] outline-none transition-colors"
+                className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[length:var(--app-fs-12)] outline-none transition-colors"
                 style={
                   activeIndex === 2
                     ? {
@@ -1136,7 +1136,7 @@ function LiveStatusIndicator() {
         onClick={() => {
           void toggleKillSwitch();
         }}
-        className={`inline-flex h-[24px] shrink-0 items-center rounded-[3px] border px-2 text-[10px] font-semibold uppercase tracking-[0.06em] leading-none transition-colors disabled:cursor-wait disabled:opacity-60 ${
+        className={`inline-flex h-[24px] shrink-0 items-center rounded-[3px] border px-2 text-[length:var(--app-fs-10)] font-semibold uppercase tracking-[0.06em] leading-none transition-colors disabled:cursor-wait disabled:opacity-60 ${
           killSwitch
             ? "border-[var(--app-down)] bg-[var(--app-down)] text-white hover:bg-[var(--app-down)]/80"
             : "border-[color-mix(in_srgb,var(--app-down)_35%,transparent)] bg-transparent text-[color-mix(in_srgb,var(--app-down)_72%,var(--app-text))] hover:bg-[color-mix(in_srgb,var(--app-down)_10%,transparent)]"

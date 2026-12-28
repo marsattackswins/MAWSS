@@ -35,7 +35,7 @@ function OrderflowFooterBody() {
   return (
     <div
       data-testid="orderflow-footer"
-      className="flex h-[22px] shrink-0 items-center gap-2.5 border-t px-2 text-[11px] tabular-nums"
+      className="flex h-[22px] shrink-0 items-center gap-2.5 border-t px-2 text-[length:var(--app-fs-11)] tabular-nums"
       style={{ borderColor: "var(--app-border)", background: "var(--app-panel)" }}
     >
       <span className="font-semibold text-(--app-text)">Delta</span>

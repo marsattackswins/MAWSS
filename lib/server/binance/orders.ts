@@ -131,7 +131,7 @@ export interface ReferencePrice {
 export const STALE_REFERENCE_MS = 30_000;
 /** Minimum IP-ban freeze window when Binance does not send Retry-After. */
 export const DEFAULT_IP_BAN_MS = 5 * 60_000;
-export const PROTECTION_MARK_MAX_AGE_MS = 10_000;
+export const PROTECTION_PRICE_MAX_AGE_MS = 10_000;
 
 type ProtectionReplaceResult = OrderResult & {
   rollbackRestored?: boolean;
@@ -271,8 +271,8 @@ export interface OrderServiceDeps {
   rest: BinanceRestClient;
   getConstraints(symbol: string): SymbolConstraints | null;
   getReferencePrice(symbol: string): Promise<ReferencePrice | null>;
-  /** Optional uncached mark-price fetch for protective-order validation. */
-  getMarkPrice?(symbol: string): Promise<ReferencePrice | null>;
+  /** Optional uncached last (contract) price fetch for protective-order validation. */
+  getProtectionTriggerPrice?(symbol: string): Promise<ReferencePrice | null>;
   getRiskSnapshot(): RiskSnapshot;
   /**
    * Must return an authoritative hypothetical post-flip risk snapshot.
@@ -364,26 +364,26 @@ export class OrderService {
     return null;
   }
 
-  private async getFreshProtectionMark(symbol: string): Promise<ReferencePrice> {
+  private async getFreshProtectionPrice(symbol: string): Promise<ReferencePrice> {
     let reference: ReferencePrice | null = null;
     try {
-      reference = this.deps.getMarkPrice
-        ? await this.deps.getMarkPrice(symbol)
-        : await this.deps.getReferencePrice(symbol);
+      reference = this.deps.getProtectionTriggerPrice
+        ? await this.deps.getProtectionTriggerPrice(symbol)
+        : null;
     } catch {
-      // Fall through to an uncached REST mark-price request.
+      // Fall through to an uncached REST last-price request.
     }
     if (
       reference &&
       Number.isFinite(Number(reference.price)) &&
       Number(reference.price) > 0 &&
-      Date.now() - reference.at <= PROTECTION_MARK_MAX_AGE_MS
+      Date.now() - reference.at <= PROTECTION_PRICE_MAX_AGE_MS
     ) {
       return reference;
     }
 
-    const mark = await this.deps.rest.getMarkPrice(symbol);
-    return { price: mark.markPrice, at: mark.time ?? Date.now() };
+    const ticker = await this.deps.rest.getTickerPrice(symbol);
+    return { price: ticker.price, at: ticker.time ?? Date.now() };
   }
 
   private protectionPriceError(
@@ -396,7 +396,7 @@ export class OrderService {
       const trigger = parseDec(price);
       const mark = parseDec(reference.price);
       if (isNegative(trigger) || isZero(trigger)) return "Trigger price must be greater than zero";
-      if (eq(trigger, mark)) return `Trigger is immediately-triggering at mark ${reference.price}`;
+      if (eq(trigger, mark)) return `Trigger is immediately-triggering at last price ${reference.price}`;
       const isTakeProfit = type === "TAKE_PROFIT_MARKET";
       const beyond = isTakeProfit
         ? (side === "long" ? gt(trigger, mark) : lt(trigger, mark))
@@ -406,7 +406,7 @@ export class OrderService {
       const direction = isTakeProfit
         ? (side === "long" ? "above" : "below")
         : (side === "long" ? "below" : "above");
-      return `${side === "long" ? "Long" : "Short"} ${label} must be strictly ${direction} the current mark ${reference.price}`;
+      return `${side === "long" ? "Long" : "Short"} ${label} must be strictly ${direction} the current last price ${reference.price}`;
     } catch {
       return "Trigger price must be a positive decimal";
     }
@@ -1854,24 +1854,24 @@ export class OrderService {
 
     let reference: ReferencePrice;
     try {
-      reference = await this.getFreshProtectionMark(input.symbol);
+      reference = await this.getFreshProtectionPrice(input.symbol);
     } catch (err) {
       if (err instanceof CircuitBreakerOpenError) throw err;
-      const result = failed(`Unable to fetch a fresh mark price for ${input.symbol}: ${String(err)}`);
+      const result = failed(`Unable to fetch a fresh last price for ${input.symbol}: ${String(err)}`);
       return {
         ...(input.tpPrice ? { tp: result } : {}),
         ...(input.slPrice ? { sl: result } : {}),
       };
     }
     if (!Number.isFinite(Number(reference.price)) || Number(reference.price) <= 0) {
-      const result = failed(`No current mark price available for ${input.symbol}`);
+      const result = failed(`No current last price available for ${input.symbol}`);
       return {
         ...(input.tpPrice ? { tp: result } : {}),
         ...(input.slPrice ? { sl: result } : {}),
       };
     }
-    if (Date.now() - reference.at > PROTECTION_MARK_MAX_AGE_MS) {
-      const result = failed(`Current mark price for ${input.symbol} is stale`);
+    if (Date.now() - reference.at > PROTECTION_PRICE_MAX_AGE_MS) {
+      const result = failed(`Current last price for ${input.symbol} is stale`);
       return {
         ...(input.tpPrice ? { tp: result } : {}),
         ...(input.slPrice ? { sl: result } : {}),
@@ -2281,12 +2281,12 @@ export class OrderService {
   ): Promise<string | null> {
     let mark: ReferencePrice;
     try {
-      mark = await this.getFreshProtectionMark(symbol);
+      mark = await this.getFreshProtectionPrice(symbol);
     } catch (err) {
-      return `Cannot safely restore the previous ${type} order without a fresh mark: ${String(err)}`;
+      return `Cannot safely restore the previous ${type} order without a fresh last price: ${String(err)}`;
     }
-    if (Date.now() - mark.at > PROTECTION_MARK_MAX_AGE_MS) {
-      return `Cannot safely restore the previous ${type} order because the mark is stale`;
+    if (Date.now() - mark.at > PROTECTION_PRICE_MAX_AGE_MS) {
+      return `Cannot safely restore the previous ${type} order because the last price is stale`;
     }
     const side = liveState().positions.get(symbol)?.side;
     if (!side) return `Cannot safely restore the previous ${type} order without an open position`;
@@ -2295,7 +2295,7 @@ export class OrderService {
     if (type === "STOP_MARKET") {
       return `Market passed the old stop level ${price}; ${error}`;
     }
-    return `Previous take-profit ${price} is no longer valid at mark ${mark.price}; ${error}`;
+    return `Previous take-profit ${price} is no longer valid at last price ${mark.price}; ${error}`;
   }
 
   private isProtectiveOrder(
@@ -2494,10 +2494,11 @@ function buildAlgoOrderParams(input: SubmitOrderInput, clientAlgoId: string): Pl
     side: input.side,
     type: input.type as "STOP_MARKET" | "TAKE_PROFIT_MARKET",
     triggerPrice: input.stopPrice,
-    // Trigger levels are validated against the mark price (protectionPriceError
-    // / getFreshProtectionMark), so the exchange must evaluate the same series;
-    // the CONTRACT_PRICE default can fire early when last and mark diverge.
-    workingType: "MARK_PRICE" as const,
+    // Trigger levels are validated against the last (contract) price and the
+    // chart displays that same series, so the exchange must evaluate
+    // CONTRACT_PRICE; MARK_PRICE can stay on the far side of a wick when the
+    // two prices diverge (notably on testnet).
+    workingType: "CONTRACT_PRICE" as const,
     clientAlgoId,
   };
   if (input.closePosition) return { ...base, closePosition: true };

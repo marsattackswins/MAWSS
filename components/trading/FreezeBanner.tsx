@@ -84,7 +84,7 @@ export function FreezeBanner() {
       <div
         data-testid="freeze-banner"
         role="status"
-        className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--app-down)] bg-(--app-down)/10 px-3 py-1 text-[12px] text-[var(--app-down)]"
+        className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--app-down)] bg-(--app-down)/10 px-3 py-1 text-[length:var(--app-fs-12)] text-[var(--app-down)]"
       >
         <span className="font-semibold">Submissions frozen</span>
         <ul className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-1" data-testid="freeze-list">
@@ -121,8 +121,8 @@ export function FreezeBanner() {
 
       {dialogOpen ? (
         <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/50" data-testid="freeze-dialog">
-          <div role="dialog" aria-modal="true" aria-labelledby="freeze-dialog-title" className="w-[440px] rounded-[6px] border border-(--app-border) bg-(--app-elevated) p-4 text-[13px] text-(--app-text) shadow-(--app-shadow-menu)">
-            <h2 id="freeze-dialog-title" className="mb-2 text-[14px] font-semibold">
+          <div role="dialog" aria-modal="true" aria-labelledby="freeze-dialog-title" className="w-[440px] rounded-[6px] border border-(--app-border) bg-(--app-elevated) p-4 text-[length:var(--app-fs-13)] text-(--app-text) shadow-(--app-shadow-menu)">
+            <h2 id="freeze-dialog-title" className="mb-2 text-[length:var(--app-fs-14)] font-semibold">
               Clear submission freezes?
             </h2>
             <p className="mb-2 text-(--app-muted)">

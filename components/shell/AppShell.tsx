@@ -128,7 +128,7 @@ function LiveNotices() {
         <div
           key={n.id}
           role="status"
-          className={`flex items-start gap-2 rounded-[4px] border px-3 py-2 text-[12px] shadow-(--app-shadow-menu) ${
+          className={`flex items-start gap-2 rounded-[4px] border px-3 py-2 text-[length:var(--app-fs-12)] shadow-(--app-shadow-menu) ${
             n.tone === "error"
               ? "border-[var(--app-down)] bg-[color-mix(in_srgb,var(--app-down)_14%,var(--app-elevated))] text-[var(--app-down)]"
               : n.tone === "success"

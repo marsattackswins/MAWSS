@@ -22,6 +22,7 @@ import {
 } from "@/lib/vela-indicators";
 import {
   applyThemeToCharts,
+  indicatorHighlightFeature,
   mawsHostSections,
   mawsToVelaConfig,
   velaToMawsPatch,
@@ -43,6 +44,7 @@ function flashThemeToStore(name: string): void {
   const next = applyVelaThemeEverywhere(
     name as unknown as Parameters<typeof applyVelaThemeEverywhere>[0],
     current.fontFamily,
+    current.uiFontScale,
   );
   useAppStore.getState().setAppSettings({ ...next, advancedColors: current.advancedColors });
   applyThemeToCharts(name as unknown as Parameters<typeof applyThemeToCharts>[0]);
@@ -155,6 +157,10 @@ function wireCrosshairAndViewport(chart: Vela, paneId: string): () => void {
 function wireChartSettings(renderer: NativeRenderer): () => void {
   try {
     renderer.applyConfig(mawsToVelaConfig(useAppStore.getState().chartSettings));
+    renderer.applyFeature(
+      "indicatorHighlight",
+      indicatorHighlightFeature(useAppStore.getState().chartSettings),
+    );
     renderer.setSettingsSections(mawsHostSections());
     // `symbol.timezone` is the renderer's own Time zone group: the workspace's
     // `time-zone` host section replaces it (exchange-rule aware), so showing both

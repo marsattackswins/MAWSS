@@ -25,8 +25,8 @@ export const dialogFrame = {
   header:
     "flex shrink-0 justify-between gap-3 border-b border-(--app-border) px-5 py-3",
   titleGroup: "min-w-0",
-  title: "text-[16px] font-semibold text-(--app-text)",
-  subtitle: "mt-1 text-[12px] text-(--app-muted)",
+  title: "text-[length:var(--app-fs-16)] font-semibold text-(--app-text)",
+  subtitle: "mt-1 text-[length:var(--app-fs-12)] text-(--app-muted)",
   closeBtn:
     "flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px] text-(--app-muted) hover:bg-(--app-hover) hover:text-(--app-text)",
   body: "min-h-0 flex-1 overflow-y-auto px-5 py-4",

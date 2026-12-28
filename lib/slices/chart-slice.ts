@@ -667,7 +667,18 @@ export function createChartSlice(set: RootSet, get: RootGet): ChartSlice {
       }),
     applyChartTemplate: (id) => {
       const tpl = get().chartTemplates.find((t) => t.id === id);
-      if (tpl) set({ chartSettings: { ...DEFAULT_CHART_SETTINGS, ...tpl.settings } });
+      if (!tpl) return;
+      const current = get().chartSettings ?? DEFAULT_CHART_SETTINGS;
+      // A template must not turn the host-owned highlight toggle on or off.
+      set({
+        chartSettings: {
+          ...DEFAULT_CHART_SETTINGS,
+          ...tpl.settings,
+          indicatorCrosshairHighlight: current.indicatorCrosshairHighlight,
+          indicatorCrosshairHighlightConfigured: current.indicatorCrosshairHighlightConfigured,
+          indicatorCrosshairHighlightColor: current.indicatorCrosshairHighlightColor,
+        },
+      });
     },
     saveIndicatorTemplate: (name) => {
       const pane =

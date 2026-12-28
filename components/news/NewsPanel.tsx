@@ -30,7 +30,7 @@ function NewsRow({ item, now }: { item: NewsItem; now: number }) {
           : "cursor-default opacity-80"
       }`}
     >
-      <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wide text-(--app-muted)">
+      <div className="flex items-center justify-between gap-2 text-[length:var(--app-fs-11)] uppercase tracking-wide text-(--app-muted)">
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate">
             {item.source}
@@ -42,11 +42,11 @@ function NewsRow({ item, now }: { item: NewsItem; now: number }) {
         </span>
         <span className="shrink-0 normal-case tracking-normal">{formatNewsAge(item.at, now)}</span>
       </div>
-      <div className="mt-1 text-[13px] leading-[18px] font-medium text-(--app-text)">
+      <div className="mt-1 text-[length:var(--app-fs-13)] leading-[var(--app-lh-18)] font-medium text-(--app-text)">
         {item.headline}
       </div>
       {item.summary ? (
-        <div className="mt-1 line-clamp-2 text-[11px] leading-[15px] text-(--app-muted)">
+        <div className="mt-1 line-clamp-2 text-[length:var(--app-fs-11)] leading-[var(--app-lh-15)] text-(--app-muted)">
           {item.summary}
         </div>
       ) : null}
@@ -118,7 +118,7 @@ export function NewsPanel() {
 
   if (!latestNews) {
     return (
-      <div className="flex h-full items-center justify-center px-4 text-center text-[13px] text-(--app-muted)">
+      <div className="flex h-full items-center justify-center px-4 text-center text-[length:var(--app-fs-13)] text-(--app-muted)">
         Latest news is hidden in Settings → Events
       </div>
     );
@@ -128,15 +128,15 @@ export function NewsPanel() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-8 shrink-0 items-center justify-between border-b border-(--app-border) px-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="text-[13px] font-semibold text-(--app-text)">News</span>
-          <span className="truncate text-[11px] uppercase tracking-wide text-(--app-meta)">
+          <span className="text-[length:var(--app-fs-13)] font-semibold text-(--app-text)">News</span>
+          <span className="truncate text-[length:var(--app-fs-11)] uppercase tracking-wide text-(--app-meta)">
             Finnhub
             {tab === "asset" ? ` · ${formatTicker(pane.symbol)}` : ""}
           </span>
           <button
             type="button"
             title="Reload news"
-            className="flex h-5 items-center gap-1 rounded px-1 text-[11px] text-(--app-meta) hover:bg-(--app-hover) hover:text-(--app-text)"
+            className="flex h-5 items-center gap-1 rounded px-1 text-[length:var(--app-fs-11)] text-(--app-meta) hover:bg-(--app-hover) hover:text-(--app-text)"
             onClick={() => setReloadToken((n) => n + 1)}
           >
             <RefreshCw size={10} />
@@ -153,7 +153,7 @@ export function NewsPanel() {
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`h-6 rounded px-2 text-[11px] ${
+              className={`h-6 rounded px-2 text-[length:var(--app-fs-11)] ${
                 active
                   ? "bg-[var(--maws-elevated)] text-(--app-text)"
                   : "text-(--app-muted) hover:bg-[var(--maws-elevated)] hover:text-(--app-text)"
@@ -166,7 +166,7 @@ export function NewsPanel() {
       </div>
 
       {error && items.length > 0 ? (
-        <div className="shrink-0 border-b border-(--app-border) px-2 py-2 text-[11px] text-(--app-muted)">
+        <div className="shrink-0 border-b border-(--app-border) px-2 py-2 text-[length:var(--app-fs-11)] text-(--app-muted)">
           {error}
           {error.includes("FINNHUB_API_KEY")
             ? " — add it to .env.local and restart the dev server."
