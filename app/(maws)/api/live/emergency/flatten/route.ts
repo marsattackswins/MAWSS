@@ -5,7 +5,7 @@ import { authenticate, isAuthFailure, jsonError, jsonOk } from "@/lib/server/htt
 import { clientIp } from "@/lib/server/auth/guard";
 import { verifyRequestToken } from "@/lib/server/auth/token-attempts";
 import { runBrokerMutation } from "@/lib/server/response/broker-mutation";
-import { assertProfileMutationRequest, ProfileCoordinatorError, profileErrorStatus } from "@/lib/server/profile/coordinator";
+import { assertProfileMutationRequest, ProfileCoordinatorError, profileCoordinator, profileErrorStatus } from "@/lib/server/profile/coordinator";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +46,10 @@ export async function POST(req: Request): Promise<Response> {
     result = await runBrokerMutation(
       () => {
         assertProfileMutationRequest(req);
+        if (cfg.fastExecution) {
+          const manager = profileCoordinator().getActiveManager();
+          if (manager) return manager.fastFlattenAll(triggeredBy);
+        }
         return getBroker().emergencyFlatten(triggeredBy);
       },
     );

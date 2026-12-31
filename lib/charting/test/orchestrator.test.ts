@@ -1971,10 +1971,10 @@ describe('EngineOrchestrator — built-in volume native indicators', () => {
         expect(model).toBeDefined(); // legend row mounted (no series — the layer draws outside the model)
         expect(model!.series).toHaveLength(0);
         expect(model!.paneId).toBe('price');
-        expect(renderer.volumePushes).toEqual([{ upColor: BULLISH, downColor: BEARISH, heightFrac: 0.2 }]);
+        expect(renderer.volumePushes).toEqual([{ upColor: BULLISH, downColor: BEARISH, heightFrac: 0.2, scaleLabels: false }]);
         const summary = chart.inspect().indicators.find((s) => s.nativeType === 'volume');
         expect(summary?.native).toBe(true);
-        expect(summary?.inputs).toBe(5); // colors + height% + both legend switches drive the settings dialog
+        expect(summary?.inputs).toBe(6); // colors + height% + both legend switches + scaleLabels drive the settings dialog
     });
 
     it('volume: false opts out; a manual add still works and stays single-instance', async () => {
@@ -1996,7 +1996,7 @@ describe('EngineOrchestrator — built-in volume native indicators', () => {
         handle.setInputs({ upColor: '#112233', heightPct: 35 });
         await flush();
         const last = renderer.volumePushes[renderer.volumePushes.length - 1] as { upColor: string; downColor: string; heightFrac: number };
-        expect(last).toEqual({ upColor: '#112233', downColor: BEARISH, heightFrac: 0.35 });
+        expect(last).toEqual({ upColor: '#112233', downColor: BEARISH, heightFrac: 0.35, scaleLabels: false });
     });
 
     it('the VPVR is not auto-added; adding it mounts a legend row and pushes its config', async () => {
@@ -3027,11 +3027,11 @@ describe('handle.updateCode — the same indicator runs new code', () => {
 });
 
 describe('on-demand history while zoomed out', () => {
-    async function deepChart(total = 30_000, bars = 1000, feed = new DeepHistoryFeed(total)) {
+    async function deepChart(total = 30_000, bars = 1000, feed = new DeepHistoryFeed(total), timeframe = '1m') {
         const renderer = new FakeRenderer();
         const chart = new Vela(
             {} as unknown as HTMLElement,
-            { bars, live: false, volume: false },
+            { bars, timeframe, live: false, volume: false },
             { renderer, engines: [], dataFeed: feed },
         );
         await chart.ready();
@@ -3070,6 +3070,17 @@ describe('on-demand history while zoomed out', () => {
         }
         expect(chart.market.bars).toBe(1000); // configured depth untouched
         chart.destroy();
+    });
+
+    it('does not dynamically load older chunks on non-1m timeframes and stays locked to configured bars', async () => {
+        for (const tf of ['5m', '15m', '60', '1D']) {
+            const { chart, renderer, feed } = await deepChart(30_000, 1000, new DeepHistoryFeed(30_000), tf);
+            showLast(renderer, 1000); // 100% visible
+            await flush();
+            expect(feed.rangeCalls).toHaveLength(0);
+            expect(renderer.bars).toHaveLength(1000);
+            chart.destroy();
+        }
     });
 
     it('stops at the 10,000-bar ceiling', async () => {

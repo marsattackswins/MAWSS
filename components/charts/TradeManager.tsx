@@ -31,6 +31,7 @@ import {
   dispatchProtect,
 } from "@/lib/trading/dispatch";
 import { CLOSE_FRACTIONS, validExitPrice } from "@/lib/trade-marks";
+import { protectButtonState, useCanTrade } from "@/lib/trading/can-trade";
 import type { ChartPaneState } from "@/types";
 
 type Leg = "tp" | "sl";
@@ -117,6 +118,10 @@ function PositionPill({
   const long = position.side === "long";
   const last = mawsFeed.getQuote(position.symbol).last;
   const pnl = openPnl(position, last);
+  const gate = useCanTrade();
+  const exitState = protectButtonState(gate);
+  const exitBlocked = exitState.disabled;
+  const exitBlockedReason = exitState.title ?? "TP/SL disabled";
 
   const closeMenus = useCallback(() => {
     setMenu(false);
@@ -266,9 +271,19 @@ function PositionPill({
   const exitColor = (leg: Leg) => (leg === "tp" ? "var(--tp, var(--app-up))" : "var(--sl, var(--app-down))");
   const exitHex = (leg: Leg) => (leg === "tp" ? "var(--app-up)" : "var(--app-down)");
   const handleProps = (leg: Leg) => ({
-    onPointerDown: beginExitDrag(leg),
-    title:
-      leg === "tp"
+    onPointerDown: (e: React.PointerEvent) => {
+      if (exitBlocked) {
+        e.preventDefault();
+        e.stopPropagation();
+        notify(exitBlockedReason);
+        return;
+      }
+      beginExitDrag(leg)(e);
+    },
+    "aria-disabled": exitBlocked || undefined,
+    title: exitBlocked
+      ? exitBlockedReason
+      : leg === "tp"
         ? `Take profit ${position.tp != null ? formatPrice(position.symbol, position.tp) : "not set"} — click and drag up/down to set or move`
         : `Stop loss ${position.sl != null ? formatPrice(position.symbol, position.sl) : "not set"} — click and drag up/down to set or move`,
   });
@@ -339,13 +354,13 @@ function PositionPill({
 
           <span
             {...handleProps("tp")}
-            className="flex cursor-ns-resize items-center border-l border-(--app-border) px-2 py-1 tabular-nums text-(--app-muted) hover:bg-(--app-hover) hover:text-(--app-text)"
+            className={`flex items-center border-l border-(--app-border) px-2 py-1 tabular-nums text-(--app-muted) hover:bg-(--app-hover) hover:text-(--app-text) ${exitBlocked ? "cursor-not-allowed opacity-40" : "cursor-ns-resize"}`}
           >
             {position.tp != null ? `TP ${formatPrice(position.symbol, position.tp)}` : "+TP"}
           </span>
           <span
             {...handleProps("sl")}
-            className="flex cursor-ns-resize items-center border-l border-(--app-border) px-2 py-1 tabular-nums text-(--app-muted) hover:bg-(--app-hover) hover:text-(--app-text)"
+            className={`flex items-center border-l border-(--app-border) px-2 py-1 tabular-nums text-(--app-muted) hover:bg-(--app-hover) hover:text-(--app-text) ${exitBlocked ? "cursor-not-allowed opacity-40" : "cursor-ns-resize"}`}
           >
             {position.sl != null ? `SL ${formatPrice(position.symbol, position.sl)}` : "+SL"}
           </span>

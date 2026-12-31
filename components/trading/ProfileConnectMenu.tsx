@@ -2,9 +2,16 @@
 
 import { ProfileAuthDialog } from "@/components/trading/ProfileAuthDialog";
 import { liveApi, LiveApiError, LiveAuthError, setCsrf } from "@/lib/live/api";
-import { profileErrorMessage, switchLiveProfile } from "@/lib/live/bridge";
+import {
+  disconnectLiveBroker,
+  profileErrorMessage,
+  redirectToLogin,
+  switchLiveProfile,
+} from "@/lib/live/bridge";
 import { useLiveStore } from "@/lib/live/store";
 import type { LiveProfileId } from "@/lib/live/types";
+import { useAppStore } from "@/lib/store";
+import { Check, LogOut, Unplug } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 
 function BinanceIcon() {
@@ -27,15 +34,58 @@ export function ProfileConnectMenu({
   menuClassName = "right-0 w-[240px]",
   menuStyle,
   closeWhen = false,
+  showSessionActions = false,
+  anchorFixed = false,
 }: {
   trigger: (state: ProfileConnectTriggerState) => ReactNode;
   menuClassName?: string;
   menuStyle?: CSSProperties;
   /** When true, an open menu closes (for example another menu took over). */
   closeWhen?: boolean;
+  /** Show Disconnect and Log out actions below the trading profiles. */
+  showSessionActions?: boolean;
+  /** Position the menu fixed to the viewport so overflow-auto parents never clip it. */
+  anchorFixed?: boolean;
 }) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [fixedStyle, setFixedStyle] = useState<CSSProperties | undefined>(undefined);
   const menuRef = useRef<HTMLDivElement>(null);
+  const connectedBroker = useAppStore((s) => s.connectedBroker);
+  const liveProfileId = useLiveStore((s) => s.profileId);
+  const liveAttached = useLiveStore((s) => s.attached);
+  const isConnected = connectedBroker === "binance" && liveAttached;
+
+  const toggleDropdown = () => {
+    setDropdownOpen((prev) => {
+      const next = !prev;
+      if (next && anchorFixed && menuRef.current) {
+        const rect = menuRef.current.getBoundingClientRect();
+        const width = 236;
+        const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const openUpward = spaceBelow < 220 && rect.top > spaceBelow;
+        setFixedStyle(
+          openUpward
+            ? {
+                position: "fixed",
+                left,
+                bottom: window.innerHeight - rect.top + 4,
+                top: "auto",
+                width,
+                zIndex: 120,
+              }
+            : {
+                position: "fixed",
+                left,
+                top: rect.bottom + 4,
+                width,
+                zIndex: 120,
+              },
+        );
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (closeWhen) setDropdownOpen(false);
@@ -139,14 +189,14 @@ export function ProfileConnectMenu({
 
   return (
     <div className="relative" ref={menuRef}>
-      {trigger({ open: dropdownOpen, toggle: () => setDropdownOpen((v) => !v) })}
+      {trigger({ open: dropdownOpen, toggle: toggleDropdown })}
 
       {dropdownOpen && (
         <div
           className={`menu ${menuClassName}`}
           data-dropdown-open
           role="menu"
-          style={menuStyle}
+          style={anchorFixed ? { ...fixedStyle, ...menuStyle } : menuStyle}
           onMouseDown={(e) => e.stopPropagation()}
         >
           <div className="menu-section-title">Trading Profiles</div>
@@ -160,9 +210,13 @@ export function ProfileConnectMenu({
               <span className="text-[length:var(--app-fs-12)] font-medium text-(--app-text)">Testnet</span>
               <span className="truncate text-[length:var(--app-fs-11)] text-(--app-muted)">USDT-M Futures (Testnet)</span>
             </div>
-            <span className="shrink-0 rounded bg-(--app-up)/15 px-2 py-1 text-[length:var(--app-fs-11)] font-semibold uppercase text-[var(--app-up)]">
-              Test
-            </span>
+            {isConnected && liveProfileId === "binance-testnet" ? (
+              <Check size={13} className="shrink-0 text-[var(--app-up)]" />
+            ) : (
+              <span className="shrink-0 rounded bg-(--app-up)/15 px-2 py-1 text-[length:var(--app-fs-11)] font-semibold uppercase text-[var(--app-up)]">
+                Test
+              </span>
+            )}
           </button>
 
           <button
@@ -175,10 +229,46 @@ export function ProfileConnectMenu({
               <span className="text-[length:var(--app-fs-12)] font-medium text-(--app-text)">Live</span>
               <span className="truncate text-[length:var(--app-fs-11)] text-(--app-muted)">USDT-M Futures (Live)</span>
             </div>
-            <span className="shrink-0 rounded bg-[#f0b90b]/15 px-2 py-1 text-[length:var(--app-fs-11)] font-semibold uppercase text-[#f0b90b]">
-              Live
-            </span>
+            {isConnected && liveProfileId === "binance-production" ? (
+              <Check size={13} className="shrink-0 text-[#f0b90b]" />
+            ) : (
+              <span className="shrink-0 rounded bg-[#f0b90b]/15 px-2 py-1 text-[length:var(--app-fs-11)] font-semibold uppercase text-[#f0b90b]">
+                Live
+              </span>
+            )}
           </button>
+
+          {showSessionActions ? (
+            <div className="mt-1 border-t pt-1" style={{ borderColor: "var(--app-border)" }}>
+              {isConnected ? (
+                <button
+                  type="button"
+                  className="menu-row flex w-full items-center gap-2 px-3 py-1.5 text-left text-[length:var(--app-fs-12)] text-(--app-muted) hover:text-(--app-text)"
+                  onClick={() => {
+                    setDropdownOpen(false);
+                    void disconnectLiveBroker();
+                  }}
+                >
+                  <Unplug size={13} className="shrink-0" />
+                  <span>Disconnect broker</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="menu-row flex w-full items-center gap-2 px-3 py-1.5 text-left text-[length:var(--app-fs-12)] text-(--app-down)"
+                onClick={() => {
+                  setDropdownOpen(false);
+                  void disconnectLiveBroker().finally(async () => {
+                    await liveApi.logout().catch(() => undefined);
+                    redirectToLogin();
+                  });
+                }}
+              >
+                <LogOut size={13} className="shrink-0" />
+                <span>Log out</span>
+              </button>
+            </div>
+          ) : null}
         </div>
       )}
 

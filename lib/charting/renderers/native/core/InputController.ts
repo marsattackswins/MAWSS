@@ -82,6 +82,8 @@ export interface InputControllerDeps {
     drawingsClearTransient?(): void;
 }
 
+const FLING_MIN_SPEED = 0.04; // px/ms below which a release is treated as a stop (no fling)
+const FLING_STALE_MS = 60; // if the last move is older than this at release, don't fling
 const DRAG_SLOP = 2; // px of motion before a press counts as a drag (vs a click)
 // ── touch gestures ──
 const LONG_PRESS_MS = 350; // touch hold before a data-area press becomes crosshair-inspect mode
@@ -190,9 +192,8 @@ export function pinchPinnedRightOffset(anchorLogical: number, barCount: number, 
  * the price window vertically; a press on the right price-axis strip rescales that
  * pane vertically (the wheel over that strip does the same, gently); a press on the
  * bottom time-axis strip zooms horizontally (`barSpacing`); the wheel zooms (eased +
- * anchored); a drag release stops the pan where the pointer leaves it; a double-click
- * resets. The renderer owns the animation loop + the scale math — this just classifies
- * the gesture and emits intents.
+ * anchored); a flick releases with inertia; a double-click resets. The renderer owns the
+ * animation loop + the scale math — this just classifies the gesture and emits intents.
  */
 export class InputController {
     /** When true (the default), wheel-zoom pins the right edge instead of the bar
@@ -213,6 +214,10 @@ export class InputController {
     private startY = 0;
     private startRightOffset = 0;
     private startBarSpacing = 0;
+    // velocity tracking (for the inertial flick)
+    private lastX = 0;
+    private lastT = 0;
+    private vx = 0; // smoothed pointer velocity, px/ms
     private middleDeleted = false; // the last middle press deleted a drawing (suppress autoscroll/paste)
     private rightCancelled = false; // the last right press cancelled a placement (suppress the context menu)
     // Last cursor position over the element (NaN once it leaves) — lets a modifier
@@ -435,6 +440,9 @@ export class InputController {
         if (e.pointerType === 'touch' && (this.region === 'data' || this.region === 'price' || this.region === 'time')) {
             this.startLongPress(x, y, this.region);
         }
+        this.lastX = x;
+        this.lastT = e.timeStamp;
+        this.vx = 0;
         this.capture(e.pointerId);
     };
 
@@ -476,6 +484,7 @@ export class InputController {
         this.region = 'pinch';
         this.dragging = true;
         this.moved = true; // a pinch is never a click
+        this.vx = 0;
         this.capture(e.pointerId);
     }
 
@@ -559,6 +568,14 @@ export class InputController {
                     if (Math.abs(y - this.startY) > slop) this.moved = true;
                     this.deps.pricePanBy(y - this.startY);
                 }
+                // Track a low-passed pointer velocity for the release flick.
+                const dt = e.timeStamp - this.lastT;
+                if (dt > 0) {
+                    const inst = (x - this.lastX) / dt;
+                    this.vx = this.vx * 0.6 + inst * 0.4;
+                    this.lastX = x;
+                    this.lastT = e.timeStamp;
+                }
             }
         } else if (this.el) {
             // Cursor affordance: a drawing under the cursor wins (pointer), else the
@@ -591,6 +608,9 @@ export class InputController {
                 this.startY = rest.y;
                 this.startRightOffset = vp.rightOffset;
                 this.startBarSpacing = vp.barSpacing;
+                this.lastX = rest.x;
+                this.lastT = e.timeStamp;
+                this.vx = 0;
                 return; // still dragging with the remaining finger
             }
             this.endGesture(e);
@@ -617,9 +637,13 @@ export class InputController {
             this.deps.drawingsPointerUp?.(x, y, this.snapMode(e));
         } else if (tapRelease && this.region === 'data') {
             this.deps.onClick(x, y);
+        } else if (this.dragging && this.region === 'data') {
+            const stale = e.timeStamp - this.lastT > FLING_STALE_MS;
+            if (!stale && Math.abs(this.vx) > FLING_MIN_SPEED) {
+                const pitch = this.deps.getCoords().pxPerBar();
+                this.deps.fling(-this.vx / pitch); // rightOffset velocity (logical/ms)
+            }
         }
-        // A pan stops where the pointer is released: the chart tracks the cursor 1:1
-        // while dragged and does not coast on after let go.
         // A clean touch release is a tap — feed the double-tap pairing (touch has no
         // native dblclick here). Checked before endGesture clears the flags.
         const wasTap = wasTouch && tapRelease;

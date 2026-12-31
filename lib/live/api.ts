@@ -9,6 +9,7 @@ import type {
   ProfileMetadataDto,
   ProfileRuntimeStatusDto,
   SessionInfo,
+  TradeStateDto,
 } from "./types";
 import type { FreezeClearResultDto, FreezeListDto } from "./types";
 
@@ -134,10 +135,22 @@ export const liveApi = {
   }): Promise<OrderActionResult & { resultingPosition?: { side: "long" | "short"; qty: string } | null }> {
     return call("/api/live/positions/reverse", { method: "POST", body: input });
   },
-  protect(input: { symbol: string; tpPrice?: string; slPrice?: string }): Promise<{ tp?: OrderActionResult; sl?: OrderActionResult }> {
+  protect(input: { symbol: string; tpPrice?: string; slPrice?: string }): Promise<{
+    ok?: boolean;
+    tp?: OrderActionResult;
+    sl?: OrderActionResult;
+    error?: string;
+    state?: LiveStateDto;
+    trade?: TradeStateDto;
+  }> {
     return call("/api/live/protect", { method: "POST", body: input });
   },
-  removeProtection(symbol: string): Promise<{ ok: boolean; error?: string }> {
+  removeProtection(symbol: string): Promise<{
+    ok: boolean;
+    error?: string;
+    state?: LiveStateDto;
+    trade?: TradeStateDto;
+  }> {
     return call("/api/live/protect/remove", { method: "POST", body: { symbol } });
   },
   setGates(input: { executionEnabled?: boolean; killSwitch?: boolean }): Promise<{ decision: unknown }> {
@@ -152,5 +165,17 @@ export const liveApi = {
   },
   reconcile(): Promise<{ result: string; diffs: string[] }> {
     return call("/api/live/reconcile", { method: "POST", body: {} });
+  },
+  resyncFast(): Promise<{ state: LiveStateDto; trade?: TradeStateDto }> {
+    return call("/api/live/fast/resync", { method: "POST", body: {} });
+  },
+  flattenAll(): Promise<{ canceledOrderIds: string[]; closedPositions: Array<{ symbol: string }>; failures: unknown[] }> {
+    return call("/api/live/emergency/flatten", { method: "POST", body: {} });
+  },
+  risk(): Promise<{ limits: import("./store").RiskCapsDto; fastExecution: boolean; envDefaultFastExecution?: boolean; connected?: boolean }> {
+    return call("/api/live/risk");
+  },
+  updateRisk(patch: Record<string, number | boolean>): Promise<{ limits: import("./store").RiskCapsDto; fastExecution: boolean }> {
+    return call("/api/live/risk", { method: "PATCH", body: patch });
   },
 };

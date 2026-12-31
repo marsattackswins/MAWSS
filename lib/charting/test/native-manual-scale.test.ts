@@ -118,4 +118,39 @@ describe('NativeRenderer new feature defaults', () => {
         r.applyFeature('candleVisible', true);
         expect(r.readFeature('candleVisible')).toBe(true);
     });
+
+    it('autoScale { pane: "price", value: false } before bars load freezes after first scale pass', () => {
+        const r = new NativeRenderer() as unknown as {
+            applyFeature(k: string, v: unknown): void;
+            readFeature(k: string): unknown;
+            animator: { active: boolean };
+            coords: CoordinateSystem;
+            bars: Array<{ time: number; open: number; high: number; low: number; close: number }>;
+            scene: {
+                ensurePane(id: string, kind: 'price' | 'study', order: number, weight: number): void;
+                panes: Map<string, { scale: { min: number; max: number }; manualScale: { min: number; max: number } | null; initialized: boolean }>;
+            };
+            computeScales(): void;
+        };
+        r.animator = { active: false };
+        r.applyFeature('autoScale', { pane: 'price', value: false });
+        expect(r.readFeature('autoScale')).toBe(false);
+
+        r.scene.ensurePane('price', 'price', 0, 3);
+        r.coords.setSize(800, 400, 1);
+        r.bars = [
+            { time: 1000, open: 100, high: 110, low: 90, close: 105 },
+            { time: 2000, open: 105, high: 120, low: 95, close: 115 },
+        ];
+        r.coords.setBars([1000, 2000]);
+        r.coords.setViewport({ barSpacing: 50, rightOffset: 1 });
+        r.computeScales();
+
+        const pricePane = r.scene.panes.get('price')!;
+        expect(pricePane.initialized).toBe(true);
+        expect(pricePane.manualScale).not.toBeNull();
+        expect(pricePane.manualScale!.min).toBeLessThan(90);
+        expect(pricePane.manualScale!.max).toBeGreaterThan(120);
+        expect(r.readFeature('autoScale')).toBe(false);
+    });
 });

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
     ZOOM_CANDLE_MIN_PITCH,
     zoomBucketMs,
+    zoomCandleMinPitch,
     zoomCandleRange,
     ZOOM_CANDLE_LADDER_MS,
     ZOOM_CANDLE_HYSTERESIS,
@@ -26,44 +27,55 @@ describe('zoomBucketMs', () => {
         expect(zoomBucketMs(MIN, ZOOM_CANDLE_MIN_PITCH)).toBe(MIN);
     });
 
-    it('steps a 1m chart to 5m, then 15m, then 30m as it zooms out', () => {
+    it('steps a 1m chart to 5m, then caps at 15m as it zooms out', () => {
         expect(zoomBucketMs(MIN, 4.4)).toBe(5 * MIN); // first step at 4.5 px base spacing
         expect(zoomBucketMs(MIN, 1.2)).toBe(5 * MIN); // 5m pitch 6
         expect(zoomBucketMs(MIN, 1.19)).toBe(15 * MIN); // 5m pitch 5.95 < 6 → 15m pitch 17.85
         expect(zoomBucketMs(MIN, 0.4)).toBe(15 * MIN); // 15m pitch 6
-        expect(zoomBucketMs(MIN, 0.39)).toBe(30 * MIN); // 15m pitch 5.85 < 6 → 30m pitch 11.7
-        expect(zoomBucketMs(MIN, 0.2)).toBe(30 * MIN); // 30m pitch 6
-        expect(zoomBucketMs(MIN, 0.19)).toBe(60 * MIN); // 30m pitch 5.7 < 6 → 1h pitch 11.4
-        expect(zoomBucketMs(MIN, 0.1)).toBe(60 * MIN); // 1h pitch 6
-        expect(zoomBucketMs(MIN, 0.09)).toBe(240 * MIN); // 1h pitch 5.4 < 6 → 4h (no 2h rung)
-        expect(zoomBucketMs(MIN, 0.025)).toBe(240 * MIN); // 4h pitch 6
-        expect(zoomBucketMs(MIN, 0.02)).toBe(1440 * MIN); // 4h pitch 4.8 < 6 → 1D (skips 6h/12h)
-        expect(zoomBucketMs(MIN, 0.004)).toBe(10_080 * MIN); // 1D pitch 5.76 < 6 → 1W
+        expect(zoomBucketMs(MIN, 0.39)).toBe(15 * MIN); // capped at 15m (no 30m+)
+        expect(zoomBucketMs(MIN, 0.3)).toBe(15 * MIN); // 15m pitch 4.5 (floor)
+        expect(zoomBucketMs(MIN, 0.004)).toBe(15 * MIN); // stays capped at 15m
     });
 
-    it('uses only the requested zoom-out ladder: 5m, 15m, 30m, 1h, 4h, 1D, 1W, 1M', () => {
+    it('uses only the capped 1m zoom-out ladder: 5m, 15m', () => {
         const coarser = ZOOM_CANDLE_LADDER_MS.filter((ms) => ms > MIN).map((ms) => ms / MIN);
-        expect(coarser).toEqual([5, 15, 30, 60, 240, 1440, 10_080, 43_200]);
+        expect(coarser).toEqual([5, 15]);
     });
 
-    it('only uses whole multiples of the base interval', () => {
-        expect(zoomBucketMs(3 * MIN, 1.9)).toBe(15 * MIN); // 5m / 3m is not whole; 15m / 3m = 5 → pitch 9.5
-        expect(zoomBucketMs(5 * MIN, 1.6)).toBe(30 * MIN); // 30m / 5m = 6 → pitch 9.6
+    it('only aggregates on 1m charts and leaves all other timeframes unchanged', () => {
+        expect(zoomBucketMs(5_000, 1)).toBe(5_000);
+        expect(zoomBucketMs(3 * MIN, 1.9)).toBe(3 * MIN);
+        expect(zoomBucketMs(5 * MIN, 1.6)).toBe(5 * MIN);
+        expect(zoomBucketMs(15 * MIN, 0.2)).toBe(15 * MIN);
+        expect(zoomBucketMs(60 * MIN, 0.1)).toBe(60 * MIN);
         expect(zoomBucketMs(0, 1)).toBe(0);
     });
 
-    it('holds a timeframe while zooming in until spacing clears the hysteresis band', () => {
+    it('returns the 15m zoom-out pitch floor only for 1m charts', () => {
+        expect(zoomCandleMinPitch(MIN)).toBeCloseTo(ZOOM_CANDLE_MIN_PITCH / 15);
+        expect(zoomCandleMinPitch(5 * MIN)).toBe(0);
+        expect(zoomCandleMinPitch(15 * MIN)).toBe(0);
+        expect(zoomCandleMinPitch(60 * MIN)).toBe(0);
+        expect(zoomCandleMinPitch(0)).toBe(0);
+    });
+
+    it('holds a timeframe across a symmetric hysteresis band without trapping 1-notch reverts', () => {
         const h = ZOOM_CANDLE_HYSTERESIS;
-        // Zooming IN from 15m: the stateless switch to 5m would fire at 1.2 px, but the
-        // held 15m stays until 1.2 × (1 + h).
-        expect(zoomBucketMs(MIN, 1.3, undefined, undefined, 15 * MIN, h)).toBe(15 * MIN);
-        expect(zoomBucketMs(MIN, 1.2 * (1 + h) + 0.01, undefined, undefined, 15 * MIN, h)).toBe(5 * MIN);
-        // Back to base: 5m held until 4.5 × (1 + h), not 4.5 px.
-        expect(zoomBucketMs(MIN, 4.7, undefined, undefined, 5 * MIN, h)).toBe(5 * MIN);
-        expect(zoomBucketMs(MIN, 4.5 * (1 + h) + 0.01, undefined, undefined, 5 * MIN, h)).toBe(MIN);
-        // Zooming OUT never waits: a finer held bucket hands over immediately.
-        expect(zoomBucketMs(MIN, 1.1, undefined, undefined, 5 * MIN, h)).toBe(15 * MIN);
-        expect(zoomBucketMs(MIN, 4.4, undefined, undefined, MIN, h)).toBe(5 * MIN);
+        // Zooming IN from 15m: held until 1.2 × (1 + h).
+        expect(zoomBucketMs(MIN, 1.21, undefined, undefined, 15 * MIN, h)).toBe(15 * MIN);
+        expect(zoomBucketMs(MIN, 1.2 * (1 + h) + 0.005, undefined, undefined, 15 * MIN, h)).toBe(5 * MIN);
+        // Back to base: 5m held until 4.5 × (1 + h).
+        expect(zoomBucketMs(MIN, 4.52, undefined, undefined, 5 * MIN, h)).toBe(5 * MIN);
+        expect(zoomBucketMs(MIN, 4.5 * (1 + h) + 0.005, undefined, undefined, 5 * MIN, h)).toBe(MIN);
+        // Zooming OUT: holds until 1 - h, then switches.
+        expect(zoomBucketMs(MIN, 4.45, undefined, undefined, MIN, h)).toBe(MIN);
+        expect(zoomBucketMs(MIN, 4.5 * (1 - h) - 0.005, undefined, undefined, MIN, h)).toBe(5 * MIN);
+        expect(zoomBucketMs(MIN, 1.19, undefined, undefined, 5 * MIN, h)).toBe(5 * MIN);
+        expect(zoomBucketMs(MIN, 1.2 * (1 - h) - 0.005, undefined, undefined, 5 * MIN, h)).toBe(15 * MIN);
+        // 1-notch out from 4.6 px (×0.8 → 3.68 px) and 1-notch back in (→ 4.6 px) reverts to 1m.
+        const out = zoomBucketMs(MIN, 3.68, undefined, undefined, MIN, h);
+        expect(out).toBe(5 * MIN);
+        expect(zoomBucketMs(MIN, 4.6, undefined, undefined, out, h)).toBe(MIN);
     });
 });
 

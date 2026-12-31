@@ -259,4 +259,25 @@ describe("live broker attachment", () => {
     }));
     expect(FakeEventSource.instances).toHaveLength(1);
   });
+
+  test("restores an active server profile even when transient health leaves ready=false", async () => {
+    mockLiveApi.session.mockResolvedValue({ authenticated: true, csrf: "csrf", env: "testnet" });
+    mockLiveApi.profile.mockResolvedValue({
+      ...READY_TESTNET,
+      ready: false,
+      reasonCode: "snapshot_stale",
+    });
+    mockLiveApi.state.mockResolvedValue(emptyState());
+
+    await restoreServerProfile();
+
+    expect(useAppStore.getState().connectedBroker).toBe("binance");
+    expect(useLiveStore.getState()).toEqual(expect.objectContaining({
+      attached: true,
+      profileId: "binance-testnet",
+      phase: "ready",
+      ready: false,
+    }));
+    expect(FakeEventSource.instances).toHaveLength(1);
+  });
 });

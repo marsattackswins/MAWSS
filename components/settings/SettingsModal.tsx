@@ -16,6 +16,7 @@
  */
 
 import { KeyboardShortcutsPanel } from "@/components/settings/KeyboardShortcutsPanel";
+import { RiskExecutionPanel } from "@/components/settings/RiskExecutionPanel";
 import { useAppStore } from "@/lib/store";
 import type { CommandId } from "@/lib/commands";
 import { useDialogDismiss } from "@/components/ui/dialog-frame";
@@ -59,6 +60,7 @@ export function SettingsModal({
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="flex min-h-0 flex-1 flex-col bg-(--app-panel)">
+          <RiskExecutionPanel />
           <KeyboardShortcutsPanel
             active
             onRunCommand={onRunCommand}

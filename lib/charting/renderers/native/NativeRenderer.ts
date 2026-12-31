@@ -55,7 +55,7 @@ import { Animator, EaseSetting, easeToward } from './core/Animator';
 import { InputController } from './core/InputController';
 import { KeyboardController } from './core/KeyboardController';
 import { SceneGraph, paneLogScale, paneScaleMode, paneInvert, type PaneNode, type HighlightArea, type SessionZones, type ScaleMode, type TimeLabelFormat } from './core/SceneGraph';
-import { zoomBucketMs, zoomCandleRange, buildZoomCandles, sliceZoomCandles, zoomCandleAt, zoomCandleLabel, latestZoomCandle, ZOOM_CANDLE_MIN_PITCH, ZOOM_CANDLE_TARGET_PITCH, ZOOM_CANDLE_HYSTERESIS, type ZoomCandle } from './core/zoom-candles';
+import { zoomBucketMs, zoomCandleMinPitch, zoomCandleRange, buildZoomCandles, sliceZoomCandles, zoomCandleAt, zoomCandleLabel, latestZoomCandle, ZOOM_CANDLE_MIN_PITCH, ZOOM_CANDLE_TARGET_PITCH, ZOOM_CANDLE_HYSTERESIS, type ZoomCandle } from './core/zoom-candles';
 import { clampBarSpacing, defaultViewport, MIN_BAR_SPACING, MAX_BAR_SPACING, type ViewportState } from './core/ViewportState';
 import { Canvas2dBackend } from './backend/Canvas2dBackend';
 import type { IRenderBackend } from './backend/IRenderBackend';
@@ -290,6 +290,8 @@ export class NativeRenderer implements IChartRenderer {
     private zoomAnchorX = 0; // pixel the anchor logical is pinned to
     private zoomAnchorMode: 'cursor' | 'right' = 'right'; // wheel-zoom anchor (right edge by default, the common idiom)
     private panVelocity = 0; // inertial rightOffset velocity (logical units / ms)
+    /** Panes requested to start in manual-scale mode before their first real bar range is computed. */
+    private readonly pendingManualPanes = new Set<string>();
 
     private bars: OHLCV[] = [];
     private didInitialFit = false;
@@ -352,10 +354,9 @@ export class NativeRenderer implements IChartRenderer {
     private zoomInfoCache: { bucketMs: number; bars: OHLCV[]; last: OHLCV | undefined; info: ZoomCandlesInfo } | null = null;
     /** Timeframe shown last frame (0 = base) — the held bucket for switch hysteresis. */
     private zoomHeldBucketMs = 0;
-    /** Cache of the full aggregated series over ALL base bars; each paint only slices the
-     *  visible range, so panning at far zoom-out does not re-bucket the whole history. */
+    /** Cache of aggregated series per bucketMs over ALL base bars; invalidated when bars/base/last bar changes,
+     *  never cleared merely by zooming back in to base, so switching timeframes is instant. */
     private zoomSeriesCache: {
-        bucketMs: number;
         base: number;
         bars: OHLCV[];
         len: number;
@@ -365,7 +366,7 @@ export class NativeRenderer implements IChartRenderer {
         lastLow: number;
         lastClose: number;
         lastVolume: number | undefined;
-        candles: ZoomCandle[];
+        byBucket: Map<number, ZoomCandle[]>;
     } | null = null;
 
     // ── settings dialog (rich, serializable config — item 15) ──
@@ -551,14 +552,40 @@ export class NativeRenderer implements IChartRenderer {
                 }
                 this.scene.invertScale = Boolean(value);
                 break;
-            case 'autoScale':
-                // Auto on ⇒ drop every pane's frozen window so autoscale resumes (same as
-                // double-clicking the price axis). Auto off ⇒ freeze each pane's current
-                // window into manual mode, unlocking vertical price pan/drag.
-                for (const pane of this.scene.panes.values()) {
-                    pane.manualScale = value ? null : { ...pane.scale };
+            case 'autoScale': {
+                // Auto on ⇒ drop the frozen window so autoscale resumes (same as
+                // double-clicking the price axis). Auto off ⇒ freeze the current
+                // window into manual mode (or defer until the first bar range is computed).
+                // `{ pane, value }` targets one pane; a bare boolean applies to all panes.
+                const isObj = value != null && typeof value === 'object';
+                const targetId = isObj ? ((value as { pane?: string }).pane ?? PRICE_PANE_ID) : null;
+                const on = isObj ? Boolean((value as { value?: unknown }).value) : Boolean(value);
+                if (targetId != null) {
+                    const pane = this.scene.panes.get(targetId);
+                    if (on) {
+                        this.pendingManualPanes.delete(targetId);
+                        if (pane) pane.manualScale = null;
+                    } else if (pane?.initialized) {
+                        this.pendingManualPanes.delete(targetId);
+                        pane.manualScale = { ...pane.scale };
+                    } else {
+                        this.pendingManualPanes.add(targetId);
+                    }
+                } else {
+                    for (const pane of this.scene.panes.values()) {
+                        if (on) {
+                            this.pendingManualPanes.delete(pane.id);
+                            pane.manualScale = null;
+                        } else if (pane.initialized) {
+                            this.pendingManualPanes.delete(pane.id);
+                            pane.manualScale = { ...pane.scale };
+                        } else {
+                            this.pendingManualPanes.add(pane.id);
+                        }
+                    }
                 }
                 break;
+            }
             case 'timezone':
                 this.scene.timezone = typeof value === 'string' && value ? value : 'UTC';
                 break;
@@ -678,9 +705,11 @@ export class NativeRenderer implements IChartRenderer {
             case 'invertScale': return this.scene.invertScale;
             case 'paneScales': return this.paneScaleInfos();
             case 'autoScale': {
-                // Auto when the price pane isn't holding a frozen (manual) window.
+                // Auto when the price pane isn't holding (or pending) a frozen manual window.
                 const price = this.scene.orderedPanes().find((p) => p.kind === 'price');
-                return price ? price.manualScale == null : true;
+                return price
+                    ? price.manualScale == null && !this.pendingManualPanes.has(price.id)
+                    : !this.pendingManualPanes.has(PRICE_PANE_ID);
             }
             case 'timezone': return this.scene.timezone;
             case 'timeLabelFormat': return { ...this.scene.timeLabelFormat };
@@ -2669,7 +2698,9 @@ export class NativeRenderer implements IChartRenderer {
         const scale = this.coords.spacingScale;
         // bar spacing: max keeps ≥ minVisible bars on screen; min keeps all bars + a margin within the width.
         const maxBs = Math.min(MAX_BAR_SPACING, W / (minVisible * scale));
-        const minBs = Math.max(MIN_BAR_SPACING, Math.min(maxBs, W / ((n + ZOOM_OUT_MARGIN_BARS) * scale)));
+        const zoomFloor = zoomCandleMinPitch(this.coords.barInterval) / scale;
+        const floorBs = Math.max(MIN_BAR_SPACING, zoomFloor);
+        const minBs = Math.max(MIN_BAR_SPACING, Math.min(maxBs, Math.max(floorBs, W / ((n + ZOOM_OUT_MARGIN_BARS) * scale))));
         const bs = Math.max(minBs, Math.min(maxBs, barSpacing));
         // right offset: the ONLY pan limit is keeping ≥ minVisible candles on screen. Panning left
         // can push the data far left (lots of right whitespace) until just minVisible remain; panning
@@ -3065,6 +3096,7 @@ export class NativeRenderer implements IChartRenderer {
     private resetPriceScale(x: number, y: number): void {
         const res = this.resolveScaleHolder(x, y);
         if (!res) return;
+        if ('id' in res.holder && typeof res.holder.id === 'string') this.pendingManualPanes.delete(res.holder.id);
         res.holder.manualScale = null;
         this.axisScaleButtons?.reposition(); // relight the A chip under a still cursor
         this.scheduler.invalidate(InvalidateLevel.Full);
@@ -3432,9 +3464,14 @@ export class NativeRenderer implements IChartRenderer {
             if (commit) this.zoomHeldBucketMs = 0;
             return 0;
         }
+        // Evaluate against the target spacing when a zoom ease is active so timeframe
+        // flips happen immediately on the scroll event without waiting for the ease glide.
+        const spacing = this.targetBarSpacing > 0
+            ? this.targetBarSpacing * this.coords.spacingScale
+            : this.coords.bodySpacing();
         const bucket = zoomBucketMs(
             base,
-            this.coords.bodySpacing(),
+            spacing,
             ZOOM_CANDLE_MIN_PITCH,
             ZOOM_CANDLE_TARGET_PITCH,
             this.zoomHeldBucketMs,
@@ -3444,40 +3481,41 @@ export class NativeRenderer implements IChartRenderer {
         return bucket > base ? bucket : 0;
     }
 
-    /** Full aggregated series for this bucket, cached until the bars or latest bar change. */
+    /** Full aggregated series for this bucket, cached per bucketMs until the bars or latest bar change. */
     private zoomCandlesFor(bucketMs: number, base: number): ZoomCandle[] {
         const n = this.bars.length;
         const last = this.bars[n - 1];
-        const cache = this.zoomSeriesCache;
-        if (
-            cache &&
-            cache.bucketMs === bucketMs &&
-            cache.base === base &&
-            cache.bars === this.bars &&
-            cache.len === n &&
-            cache.lastTime === last?.time &&
-            cache.lastOpen === last?.open &&
-            cache.lastHigh === last?.high &&
-            cache.lastLow === last?.low &&
-            cache.lastClose === last?.close &&
-            cache.lastVolume === last?.volume
-        ) {
-            return cache.candles;
+        let cache = this.zoomSeriesCache;
+        const valid = cache != null
+            && cache.base === base
+            && cache.bars === this.bars
+            && cache.len === n
+            && cache.lastTime === (last?.time ?? -1)
+            && cache.lastOpen === (last?.open ?? 0)
+            && cache.lastHigh === (last?.high ?? 0)
+            && cache.lastLow === (last?.low ?? 0)
+            && cache.lastClose === (last?.close ?? 0)
+            && cache.lastVolume === last?.volume;
+        if (!valid) {
+            cache = {
+                base,
+                bars: this.bars,
+                len: n,
+                lastTime: last?.time ?? -1,
+                lastOpen: last?.open ?? 0,
+                lastHigh: last?.high ?? 0,
+                lastLow: last?.low ?? 0,
+                lastClose: last?.close ?? 0,
+                lastVolume: last?.volume,
+                byBucket: new Map(),
+            };
+            this.zoomSeriesCache = cache;
         }
-        const candles = buildZoomCandles(this.bars, 0, n - 1, bucketMs, base);
-        this.zoomSeriesCache = {
-            bucketMs,
-            base,
-            bars: this.bars,
-            len: n,
-            lastTime: last?.time ?? -1,
-            lastOpen: last?.open ?? 0,
-            lastHigh: last?.high ?? 0,
-            lastLow: last?.low ?? 0,
-            lastClose: last?.close ?? 0,
-            lastVolume: last?.volume,
-            candles,
-        };
+        let candles = cache!.byBucket.get(bucketMs);
+        if (!candles) {
+            candles = buildZoomCandles(this.bars, 0, n - 1, bucketMs, base);
+            cache!.byBucket.set(bucketMs, candles);
+        }
         return candles;
     }
 
@@ -3487,7 +3525,6 @@ export class NativeRenderer implements IChartRenderer {
         const bucketMs = this.resolveZoomCandleInterval(true);
         if (!bucketMs || this.bars.length === 0) {
             this.scene.priceCandles = null;
-            if (!bucketMs) this.zoomSeriesCache = null; // zoomed back in — free the aggregated series
             return;
         }
         const vr = this.coords.visibleLogicalRange();
@@ -4009,6 +4046,9 @@ export class NativeRenderer implements IChartRenderer {
                 pane.scale = { ...pane.scaleTarget };
                 pane.initialized = true;
             }
+            if (this.pendingManualPanes.delete(pane.id)) {
+                pane.manualScale = { ...pane.scale };
+            }
             // Merged indicators: each gets its own window, rescaled with identical margins so
             // its visible extent lines up pixel-for-pixel with the pane's master extent.
             for (const model of this.scene.ownScaleIndicatorsForPane(pane.id)) {
@@ -4294,6 +4334,7 @@ export class NativeRenderer implements IChartRenderer {
     private togglePaneAuto(paneId: string): void {
         const pane = this.scene.panes.get(paneId);
         if (!pane) return;
+        this.pendingManualPanes.delete(paneId);
         pane.manualScale = pane.manualScale == null ? { ...pane.scale } : null;
         this.scheduler?.invalidate(InvalidateLevel.Full);
     }

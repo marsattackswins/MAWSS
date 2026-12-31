@@ -16,6 +16,7 @@ import { RightSidebar } from "@/components/shell/RightSidebar";
 import { TopBar } from "@/components/shell/TopBar";
 import { getChart, getLastCrosshair, getWorkspace } from "@/lib/chart-registry";
 import { restoreServerProfile } from "@/lib/live/bridge";
+import { liveApi } from "@/lib/live/api";
 import { useLiveStore } from "@/lib/live/store";
 import { mawsFeed } from "@/lib/maws/feed";
 import { loadUniverseFromBinance } from "@/lib/maws/universe";
@@ -31,6 +32,8 @@ import { getWorkspaceDocument, switchWorkspace } from "@/lib/workspaces";
 import { useActivePane, useAppStore } from "@/lib/store";
 import { timeframeSeconds } from "@/lib/timeframes";
 import { newClientOrderId, submitOrderFromUi } from "@/lib/trading/ui-orders";
+import { FastDebugOverlay } from "@/components/trading/FastDebugOverlay";
+import { StreamSafetyBanner } from "@/components/trading/StreamSafetyBanner";
 import {
   dispatchCancelOrder,
   dispatchClosePosition,
@@ -251,6 +254,19 @@ export function AppShell() {
       closePosition: (idOrSymbol) => {
         void dispatchClosePosition(idOrSymbol);
       },
+      flattenAll: async () => {
+        try {
+          const res = await liveApi.flattenAll();
+          const closed = res.closedPositions?.length ?? 0;
+          const failures = res.failures?.length ?? 0;
+          useLiveStore.getState().notify(
+            failures > 0 ? "error" : "success",
+            `Flatten all: closed ${closed} position(s), canceled ${res.canceledOrderIds?.length ?? 0} order(s)${failures > 0 ? `, ${failures} failure(s)` : ""}.`,
+          );
+        } catch (error) {
+          useLiveStore.getState().notify("error", error instanceof Error ? error.message : "Flatten all failed.");
+        }
+      },
     });
     commandRunnerRef.current = (id) => {
       if (id !== "settings.shortcuts") {
@@ -365,6 +381,8 @@ export function AppShell() {
       <ChartContextMenu />
       <BuySellContextMenu />
       <LiveNotices />
+      <StreamSafetyBanner />
+      <FastDebugOverlay />
       {DevPerfOverlay ? <DevPerfOverlay /> : null}
     </div>
   );

@@ -79,6 +79,7 @@ export const workspacePartialize = (state: Store) => ({
   rightPanelOpen: state.rightPanelOpen,
   bottomOpen: state.bottomOpen,
   bottomTab: state.bottomTab,
+  orderPanelSide: state.orderPanelSide,
   journalOverlayOpen: state.journalOverlayOpen,
   rightDock: state.rightDock,
   rightDockOrder: state.rightDockOrder,

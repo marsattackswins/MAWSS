@@ -163,7 +163,7 @@ describe("chart-slice actions (real root store)", () => {
     expect(useAppStore.getState().orientation).toBe("h");
   });
 
-  it("setSymbol updates the pane, forces autoscale, clears searchOpen", () => {
+  it("setSymbol updates the pane and clears searchOpen (does not touch autoScaleByPane)", () => {
     const s = useAppStore.getState();
     s.setSearchOpen(true);
     expect(useAppStore.getState().searchOpen).toBe(true);
@@ -171,7 +171,7 @@ describe("chart-slice actions (real root store)", () => {
     const now = useAppStore.getState();
     expect(now.panes[0]?.symbol).toBe("SOLUSDT");
     expect(now.panes[1]?.symbol).toBe(DEFAULT_SYMBOLS[1]);
-    expect(now.autoScaleByPane["pane-0"]).toBe(true);
+    expect(now.autoScaleByPane["pane-0"]).toBeUndefined();
     expect(now.searchOpen).toBe(false);
   });
 
@@ -184,17 +184,17 @@ describe("chart-slice actions (real root store)", () => {
     expect(now.panes[0]?.symbol).toBe("ETHUSDT");
     expect(now.panes[1]?.symbol).toBe("ETHUSDT");
     expect(now.panes[2]?.symbol).toBe(DEFAULT_SYMBOLS[2]);
-    expect(now.autoScaleByPane["pane-0"]).toBe(true);
-    expect(now.autoScaleByPane["pane-1"]).toBe(true);
+    expect(now.autoScaleByPane["pane-0"]).toBeUndefined();
+    expect(now.autoScaleByPane["pane-1"]).toBeUndefined();
   });
 
-  it("setTimeframe updates the pane and forces autoscale", () => {
+  it("setTimeframe updates the pane (does not touch autoScaleByPane)", () => {
     const s = useAppStore.getState();
     s.setTimeframe("4h", "pane-1");
     const now = useAppStore.getState();
     expect(now.panes[1]?.timeframe).toBe("4h");
     expect(now.panes[0]?.timeframe).toBe("1D");
-    expect(now.autoScaleByPane["pane-1"]).toBe(true);
+    expect(now.autoScaleByPane["pane-1"]).toBeUndefined();
   });
 
   it("setTimeframe syncs visible panes when layoutSync.interval is on", () => {
@@ -856,7 +856,7 @@ describe("chart-slice atomicity (counting set harness)", () => {
     return { calls, state, slice: createChartSlice(set, get) };
   }
 
-  it("setSymbol performs exactly one set(): panes + autoScaleByPane + searchOpen", () => {
+  it("setSymbol performs exactly one set(): panes + searchOpen", () => {
     const h = makeHarness({
       panes: twoPanes(),
       layoutCount: 1,
@@ -868,14 +868,14 @@ describe("chart-slice atomicity (counting set harness)", () => {
     h.slice.setSymbol("SOLUSDT");
     expect(h.calls).toHaveLength(1);
     expect(Object.keys(h.calls[0] ?? {}).sort()).toEqual(
-      ["autoScaleByPane", "panes", "searchOpen"].sort(),
+      ["panes", "searchOpen"].sort(),
     );
     expect(h.calls[0]?.searchOpen).toBe(false);
-    expect(h.state.autoScaleByPane["pane-0"]).toBe(true);
+    expect(h.state.autoScaleByPane["pane-0"]).toBeUndefined();
     expect(h.state.panes[0]?.symbol).toBe("SOLUSDT");
   });
 
-  it("setTimeframe performs exactly one set(): panes + autoScaleByPane", () => {
+  it("setTimeframe performs exactly one set(): panes only", () => {
     const h = makeHarness({
       panes: twoPanes(),
       layoutCount: 1,
@@ -886,7 +886,7 @@ describe("chart-slice atomicity (counting set harness)", () => {
     h.slice.setTimeframe("4h");
     expect(h.calls).toHaveLength(1);
     expect(Object.keys(h.calls[0] ?? {}).sort()).toEqual(
-      ["autoScaleByPane", "panes"].sort(),
+      ["panes"].sort(),
     );
   });
 

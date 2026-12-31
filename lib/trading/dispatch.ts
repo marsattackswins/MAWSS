@@ -8,6 +8,7 @@ import { resolveSymbolTrading } from "@/lib/trading/symbol-settings";
 import { getSymbol } from "@/lib/maws/universe";
 import type { UiOrderInput } from "./ui-orders";
 import type { Timeframe } from "@/types";
+import { perfNow, recordFastLatency } from "./fast-latency";
 
 /**
  * Broker dispatch boundary. All trading actions require an active, verified
@@ -49,6 +50,12 @@ function describe(err: unknown): string {
 export function tradingHaltReason(): string | null {
   const liveState = useLiveStore.getState();
   if (!isLiveBrokerConnected()) return "not_connected";
+  if (liveState.fastExecution) {
+    // Fast path uses the single canTrade signal; the stream and reconciliation
+    // are not required before sending an order.
+    if (!liveState.canTrade) return `Syncing... ${liveState.canTradeReason ?? "connecting"}`;
+    return null;
+  }
   if (liveState.phase === "switching") return "profile_switch_in_progress";
   if (liveState.phase === "degraded" || liveState.phase === "failed" || liveState.phase === "detached") {
     return liveState.reasonCode ?? "profile_runtime_unavailable";
@@ -85,6 +92,7 @@ function timeframeForFeed(
 }
 
 export async function dispatchSubmitOrder(input: UiOrderInput): Promise<{ ok: boolean; error?: string }> {
+  const clickPerf = perfNow();
   if (!isLiveBrokerConnected()) {
     notifyError("Connect to a Binance profile to submit orders");
     return { ok: false, error: "not_connected" };
@@ -103,9 +111,11 @@ export async function dispatchSubmitOrder(input: UiOrderInput): Promise<{ ok: bo
     return { ok: false, error: "trading_halted" };
   }
 
+  const fast = useLiveStore.getState().fastExecution;
   try {
     const type = input.type === "limit" ? "LIMIT" : input.type === "stop" ? "STOP_MARKET" : "MARKET";
     const orderPrice = roundPriceToSymbol(input.symbol, input.price);
+    const sentPerf = perfNow();
     const res = await liveApi.submitOrder({
       symbol: input.symbol,
       side: input.side === "buy" ? "BUY" : "SELL",
@@ -116,12 +126,37 @@ export async function dispatchSubmitOrder(input: UiOrderInput): Promise<{ ok: bo
       leverage: resolveSymbolTrading(input.symbol).leverage,
       clientOrderId: input.clientOrderId,
     });
+    const ackPerf = perfNow();
+    // Fast path: the response carries the new state keyed by clientOrderId /
+    // orderId; apply it directly so the UI updates in the same tick.
+    if (res.state) {
+      useLiveStore.getState().applyFastState({ state: res.state, trade: res.trade });
+      useLiveStore.getState().removePendingOrder(input.clientOrderId);
+    }
+    const uiPerf = perfNow();
+    if (fast) {
+      recordFastLatency({
+        clientOrderId: input.clientOrderId,
+        symbol: input.symbol,
+        side: input.side,
+        type: input.type,
+        ok: res.ok === true,
+        error: res.ok ? undefined : res.error,
+        clickToSentMs: Math.round((sentPerf - clickPerf) * 10) / 10,
+        sentToAckMs: Math.round((ackPerf - sentPerf) * 10) / 10,
+        ackToUiMs: Math.round((uiPerf - ackPerf) * 10) / 10,
+        clickToUiMs: Math.round((uiPerf - clickPerf) * 10) / 10,
+        at: Date.now(),
+      });
+    }
     if (!res.ok) {
+      if (fast) useLiveStore.getState().removePendingOrder(input.clientOrderId);
       notifyError(res.error ?? "Order rejected");
       return { ok: false, error: res.error };
     }
     return { ok: true };
   } catch (err) {
+    if (fast) useLiveStore.getState().removePendingOrder(input.clientOrderId);
     if (err instanceof LiveAuthError) {
       redirectToLogin();
       return { ok: false, error: "unauthenticated" };
@@ -145,6 +180,7 @@ export async function dispatchCancelOrder(id: string): Promise<{ ok: boolean; er
   if (!order) return { ok: false, error: "Order not found" };
   try {
     const res = await liveApi.cancelOrder(id, order.symbol);
+    if (res.state) useLiveStore.getState().applyFastState({ state: res.state, trade: res.trade });
     if (!res.ok) {
       notifyError(res.error ?? "Cancel rejected");
       return { ok: false, error: res.error };
@@ -163,6 +199,7 @@ export async function dispatchClosePosition(idOrSymbol: string): Promise<{ ok: b
   }
   try {
     const res = await liveApi.closePosition(idOrSymbol);
+    if (res.state) useLiveStore.getState().applyFastState({ state: res.state, trade: res.trade });
     if (!res.ok) {
       notifyError(res.error ?? "Close rejected");
       return { ok: false, error: res.error };
@@ -256,25 +293,35 @@ export async function dispatchProtect(
     store.setOptimisticExit(symbol, "sl", roundedSl);
     optimisticLegs.push("sl");
   }
-  const rollback = () => {
-    for (const leg of optimisticLegs) useLiveStore.getState().clearOptimisticExit(symbol, leg);
-  };
+  void optimisticLegs;
   try {
     const res = await liveApi.protect({
       symbol,
       tpPrice: roundedTp != null ? String(roundedTp) : undefined,
       slPrice: roundedSl != null ? String(roundedSl) : undefined,
     });
-    const failed = (res.tp && !res.tp.ok) || (res.sl && !res.sl.ok);
-    if (failed) {
-      rollback();
-      const msg = res.tp?.error ?? res.sl?.error ?? "Protective order rejected";
+    if (res.state) {
+      useLiveStore.getState().applyFastState({ state: res.state, trade: res.trade });
+    }
+    // Partial success: keep the working leg, roll back only the failed leg.
+    const tpFailed = roundedTp !== undefined && res.tp?.ok === false;
+    const slFailed = roundedSl !== undefined && res.sl?.ok === false;
+    if (tpFailed) useLiveStore.getState().clearOptimisticExit(symbol, "tp");
+    if (slFailed) useLiveStore.getState().clearOptimisticExit(symbol, "sl");
+    if (tpFailed || slFailed) {
+      const failedLegs = [tpFailed ? `TP: ${res.tp?.error ?? "rejected"}` : null, slFailed ? `SL: ${res.sl?.error ?? "rejected"}` : null]
+        .filter(Boolean)
+        .join("; ");
+      const kept = !tpFailed && roundedTp !== undefined ? " (TP is active)" : !slFailed && roundedSl !== undefined ? " (SL is active)" : "";
+      const msg = `Protective order failed${kept}: ${failedLegs}`;
       notifyError(msg);
       return { ok: false, error: msg };
     }
+    const warning = res.tp?.error ?? res.sl?.error ?? res.error;
+    if (warning) notifyError(warning);
     return { ok: true };
   } catch (err) {
-    rollback();
+    for (const leg of optimisticLegs) useLiveStore.getState().clearOptimisticExit(symbol, leg);
     notifyError(describe(err));
     return { ok: false, error: describe(err) };
   }
@@ -287,6 +334,7 @@ export async function dispatchRemoveProtection(symbol: string): Promise<{ ok: bo
   }
   try {
     const res = await liveApi.removeProtection(symbol);
+    if (res.state) useLiveStore.getState().applyFastState({ state: res.state, trade: res.trade });
     if (!res.ok) {
       notifyError(res.error ?? "Could not remove protective orders");
       return { ok: false, error: res.error };

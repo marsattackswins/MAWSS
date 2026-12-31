@@ -32,6 +32,8 @@ export interface SessionInfo {
   env: LiveProfileEnvironment | null;
   envLabel?: string;
   connectedBroker?: string;
+  /** Server fast-execution flag: show the syncing panel before the server confirms. */
+  fastExecution?: boolean;
   sessionExpiresAt?: number;
 }
 
@@ -76,6 +78,10 @@ export interface PositionDto {
   /** True when unrealized still holds the fill-time ACCOUNT_UPDATE snapshot. */
   markPriceStale?: boolean;
   protectionStatus?: "PROTECTED" | "UNPROTECTED";
+  /** False when the SL leg exists but its quantity differs from the position. */
+  slQtyMatch?: boolean;
+  /** Optimistic fill pending marker (not a confirmed quantity). */
+  pending?: boolean;
   openedAt: number;
   notional?: number;
   marginType?: string;
@@ -94,6 +100,8 @@ export interface OrderDto {
   reduceOnly: boolean;
   closePosition: boolean;
   time: number;
+  /** Local optimistic order shown before the server confirms it. */
+  pending?: boolean;
 }
 
 export interface FillDto {
@@ -135,12 +143,35 @@ export interface LiveHistoryDto {
   income: HistoryIncomeDto[];
 }
 
+export interface TradeStateDto {
+  fast: boolean;
+  canTrade: boolean;
+  syncing: boolean;
+  reason: string | null;
+}
+
+export interface PendingFillDto {
+  symbol: string;
+  side: "buy" | "sell";
+  qty: number;
+  at: number;
+}
+
 export interface LiveStateDto {
   account: AccountDto;
   accountMetrics: AccountMetricsDto;
   positions: PositionDto[];
+  /** Optimistic fill markers on symbols with no confirmed position yet. */
+  pendingFills?: PendingFillDto[];
+  /** Symbols where local state disagreed with the exchange for 3 s or more. */
+  syncWarning?: string[];
   orders: OrderDto[];
   fills: FillDto[];
+  /** Fast-path trade gate fields (present on state/SSE payloads). */
+  fast?: boolean;
+  canTrade?: boolean;
+  syncing?: boolean;
+  reason?: string | null;
 }
 
 export interface ExecutionDecisionDto {
@@ -234,4 +265,9 @@ export interface OrderActionResult {
   status?: string;
   error?: string;
   duplicate?: boolean;
+  exchangeOrderId?: number | null;
+  stopsCanceled?: number;
+  stopCancelErrors?: string[];
+  state?: LiveStateDto;
+  trade?: TradeStateDto;
 }

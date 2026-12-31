@@ -19,7 +19,7 @@ import { formatPrice } from "@/lib/maws/feed";
 import { useBrokerBook } from "@/lib/selectors/broker";
 import { useLiveStore } from "@/lib/live/store";
 import { useAppStore } from "@/lib/store";
-import { dispatchProtect, dispatchCancelOrder } from "@/lib/trading/dispatch";
+import { dispatchProtect, dispatchCancelOrder, tradingHaltReason } from "@/lib/trading/dispatch";
 import { findProtectiveOrderId, validExitPrice } from "@/lib/trade-marks";
 import type { TradeZonesData } from "@/lib/vela-layers";
 import type { DrawingStyle } from "@/lib/charting";
@@ -69,6 +69,16 @@ export function TradeMarks({ pane }: { pane: ChartPaneState }) {
   const sendProtect = useCallback(
     (symbol: string, tpPrice: number | undefined, slPrice: number | undefined) => {
       const run = () => {
+        const halt = tradingHaltReason();
+        if (halt) {
+          useLiveStore.getState().notify("error", `TP/SL disabled: ${halt}`);
+          setRevertTick((t) => t + 1);
+          busy.current = false;
+          const next = pendingProtect.current;
+          pendingProtect.current = null;
+          if (next) next();
+          return;
+        }
         busy.current = true;
         void dispatchProtect(symbol, tpPrice, slPrice)
           .then((result) => {
@@ -168,6 +178,11 @@ export function TradeMarks({ pane }: { pane: ChartPaneState }) {
               rejectExitDrag("Take profit must be on the profit side of the entry");
               return;
             }
+            const halt = tradingHaltReason();
+            if (halt) {
+              rejectExitDrag(`TP/SL disabled: ${halt}`);
+              return;
+            }
             if (live) sendProtect(p.symbol, price, undefined);
           },
           onRemove: () => {
@@ -194,6 +209,11 @@ export function TradeMarks({ pane }: { pane: ChartPaneState }) {
           onMove: (price) => {
             if (!validExitPrice(p.side, p.entry, "sl", price)) {
               rejectExitDrag("Stop loss must be on the loss side of the entry");
+              return;
+            }
+            const halt = tradingHaltReason();
+            if (halt) {
+              rejectExitDrag(`TP/SL disabled: ${halt}`);
               return;
             }
             if (live) sendProtect(p.symbol, undefined, price);

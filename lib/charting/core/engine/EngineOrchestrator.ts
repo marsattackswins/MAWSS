@@ -1032,8 +1032,15 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         return this.replayQueue !== null || this.replayLoading !== null || this.replayCarrying !== null;
     }
 
+    /** Dynamic zoom-out history loading only runs on 1m charts; other timeframes stay locked to `market.bars`. */
+    private isOnDemandHistoryTimeframe(): boolean {
+        const tf = this.config.market.timeframe;
+        return typeof tf === 'string' && timeframeToMs(tf) === 60_000;
+    }
+
     /** Load an older chunk when zooming out has made almost all loaded bars visible. */
     private maybeExtendHistoryOnZoomOut(range: VisibleRange): void {
+        if (!this.isOnDemandHistoryTimeframe()) return;
         if (Date.now() < this.depthRetryAt) return;
         if (!this.historyCompleted || this.historyState !== 'complete' || this.switchingMarket) return;
         if (this.depthExtendInFlight || this.depthExhausted || !this.canHeal() || this.replayActive()) return;

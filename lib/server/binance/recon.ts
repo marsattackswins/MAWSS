@@ -296,10 +296,13 @@ export class Reconciler {
         result = intentSync.result;
         await this.reconcileProtectionIntents(queuedRestores);
         for (const o of openOrders.values()) {
-          if (!intentSync.seenClientIds.has(o.clientOrderId)) {
-            result = "drift";
-            diffs.push(`open order ${o.clientOrderId} (${o.symbol} ${o.type}) exists on exchange without an intent`);
-          }
+          if (intentSync.seenClientIds.has(o.clientOrderId)) continue;
+          // Fast-path protective legs are reduce-only/close-position algo
+          // orders backed by an open position and live state; they have no
+          // intent row by design. The orphan sweeper removes them when flat.
+          if (o.kind === "algo" && (o.reduceOnly === true || o.closePosition === true)) continue;
+          result = "drift";
+          diffs.push(`open order ${o.clientOrderId} (${o.symbol} ${o.type}) exists on exchange without an intent`);
         }
         if (result === "drift") {
           this.deps.freeze(`reconciliation drift: ${diffs.join("; ").slice(0, 300)}`, "RECON_DRIFT");

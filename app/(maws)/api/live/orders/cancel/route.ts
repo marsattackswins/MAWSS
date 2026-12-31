@@ -6,7 +6,8 @@ import { runBrokerMutation } from "@/lib/server/response/broker-mutation";
 import { withMutationLog } from "@/lib/server/log/request-log";
 import { observeLiveMutationLatency, LIVE_MUTATION_OPERATIONS } from "@/lib/server/metrics/collector";
 import { checkRateLimit, recordRequest, rateLimitedResponse } from "@/lib/server/rate-limit";
-import { assertProfileMutationRequest, ProfileCoordinatorError, profileErrorStatus } from "@/lib/server/profile/coordinator";
+import { assertProfileMutationRequest, ProfileCoordinatorError, profileCoordinator, profileErrorStatus } from "@/lib/server/profile/coordinator";
+import { fastStatePayload, publishFastState } from "@/lib/server/binance/fast/state-push";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,17 @@ export async function POST(req: Request): Promise<Response> {
       return rateLimitedResponse(rate.retryAfterSec, rate.limit, rate.remaining, rate.resetAt);
     }
     const start = performance.now();
+    if (cfg.fastExecution) {
+      const manager = profileCoordinator().getActiveManager();
+      if (!manager) return jsonError(409, "not_connected", "Connect to a Binance profile to trade");
+      const outcome = await manager.fastCancelOrder(clientOrderId, symbol);
+      observeLiveMutationLatency(symbol, LIVE_MUTATION_OPERATIONS.CANCEL_ORDER, Math.round(performance.now() - start));
+      recordRequest(symbol, LIVE_MUTATION_OPERATIONS.CANCEL_ORDER);
+      publishFastState(manager);
+      const payload = fastStatePayload(manager);
+      audit("operator", outcome.ok ? "order.ui.cancelled" : "order.ui.cancel_rejected", { symbol, clientOrderId, error: outcome.error }, ctx.ip);
+      return jsonOk({ ...outcome, state: payload.state, trade: payload.trade }, { status: outcome.ok ? 200 : 422 });
+    }
     let result;
     try {
       result = await runBrokerMutation(

@@ -26,6 +26,10 @@ export interface PositionDto {
   /** True when unrealized still holds the fill-time ACCOUNT_UPDATE snapshot. Optional for builders; positionsDto always sets it. */
   markPriceStale?: boolean;
   protectionStatus?: "PROTECTED" | "UNPROTECTED";
+  /** False when the SL leg exists but its quantity differs from the position. */
+  slQtyMatch?: boolean;
+  /** Optimistic fill pending marker (never a confirmed quantity). */
+  pending?: boolean;
   openedAt: number;
   /** Exchange-reported position value; mirrors Binance's positionNotional. */
   notional: number;
@@ -115,13 +119,20 @@ export function positionsDto(): PositionDto[] {
   for (const p of state.positions.values()) {
     let tp: number | null = null;
     let sl: number | null = null;
+    let slQtyMatch = false;
+    const posQty = Number(p.qty);
     for (const o of state.openOrders.values()) {
-      if (o.symbol !== p.symbol || !o.closePosition) continue;
+      if (o.symbol !== p.symbol || !(o.closePosition || o.kind === "algo")) continue;
       const sp = Number(o.stopPrice);
       if (!Number.isFinite(sp) || sp <= 0) continue;
+      const legQtyOk = o.closePosition === true || Math.abs(Number(o.origQty) - posQty) <= Math.max(1e-9, posQty * 1e-9);
       if (o.type === "TAKE_PROFIT_MARKET") tp = sp;
-      if (o.type === "STOP_MARKET") sl = sp;
+      if (o.type === "STOP_MARKET") {
+        sl = sp;
+        if (legQtyOk) slQtyMatch = true;
+      }
     }
+    const pending = (state.pendingFills.get(p.symbol)?.length ?? 0) > 0;
     out.push({
       id: p.symbol,
       symbol: p.symbol,
@@ -137,12 +148,29 @@ export function positionsDto(): PositionDto[] {
       markAgeMs: Math.max(0, now - p.updatedAt),
       markPriceStale: p.markPriceSource === "fill-fallback",
       protectionStatus: getProtectionIntent(p.symbol, persistenceProfileFromConfig(activeProfileConfig()))?.protectionStatus,
+      slQtyMatch,
+      ...(pending ? { pending: true } : {}),
       openedAt: positionOpenedAt(p.symbol) ?? p.updatedAt,
       notional: Number(p.notional),
       marginType: p.marginType,
       isolatedMargin: p.isolatedMargin != null ? Number(p.isolatedMargin) : undefined,
       isolatedWallet: p.isolatedWallet != null ? Number(p.isolatedWallet) : undefined,
     });
+  }
+  return out;
+}
+
+/** Optimistic fill markers (pending) for symbols with no confirmed position yet. */
+export function pendingFillsDto(): Array<{ symbol: string; side: "buy" | "sell"; qty: number; at: number }> {
+  const state = liveState();
+  const out: Array<{ symbol: string; side: "buy" | "sell"; qty: number; at: number }> = [];
+  for (const [symbol, fills] of state.pendingFills) {
+    if (state.positions.has(symbol)) continue;
+    const last = fills[fills.length - 1];
+    if (!last) continue;
+    const signed = fills.reduce((sum, f) => sum + (f.side === "BUY" ? 1 : -1) * Number(f.qty), 0);
+    if (Math.abs(signed) < 1e-12) continue;
+    out.push({ symbol, side: signed > 0 ? "buy" : "sell", qty: Math.abs(signed), at: last.at });
   }
   return out;
 }

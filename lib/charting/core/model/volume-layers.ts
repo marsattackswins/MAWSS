@@ -12,6 +12,8 @@ export interface VolumeLayerData {
     downColor: string;
     /** Pane-height fraction (0..1) the tallest VISIBLE bar occupies (the layer's own scale). */
     heightFrac: number;
+    /** When true, draw a chip on the price scale showing the latest bar's volume. */
+    scaleLabels?: boolean;
 }
 
 /** `setNativeData('vpvr', …)`: right-anchored visible-range volume-by-price profile. */

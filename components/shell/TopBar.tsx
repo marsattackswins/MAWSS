@@ -13,6 +13,8 @@ import { useActivePane, useAppStore } from "@/lib/store";
 import { useLiveStore } from "@/lib/live/store";
 import { TIMEFRAMES } from "@/lib/timeframes";
 import { newClientOrderId, submitOrderFromUi } from "@/lib/trading/ui-orders";
+import { liveApi } from "@/lib/live/api";
+import { useCanTrade } from "@/lib/trading/can-trade";
 import {
   formatMarginLabel,
   bumpTopbarMargin,
@@ -224,6 +226,9 @@ function BuySellStrip({
   const liveProfileId = useLiveStore((s) => s.profileId);
   const liveReady = useLiveStore((s) => s.ready);
   const orderSubmitting = useLiveStore((s) => s.orderSubmitting);
+  const riskCaps = useLiveStore((s) => s.riskCaps);
+  const gate = useCanTrade();
+  const syncBlocked = gate.fast && !gate.canTrade;
   const timeframe = useAppStore((s) => {
     const pane = s.panes.find((p) => p.id === s.activePaneId);
     return pane?.timeframe ?? "1D";
@@ -255,20 +260,27 @@ function BuySellStrip({
   const bumpMargin = (dir: 1 | -1) =>
     setMargin(bumpTopbarMargin(symbol, marginValue, dir));
   const units = marginToQty(symbol, marginValue, bid || ask);
+  const plannedNotional = quote ? units * quote.last : 0;
+  const capBlocked = riskCaps != null && plannedNotional > riskCaps.maxOrderNotionalUsd;
+  const capTitle = capBlocked && riskCaps
+    ? `Order notional ${plannedNotional.toFixed(2)} USD exceeds max order notional ${riskCaps.maxOrderNotionalUsd} USD. Lower margin/leverage or edit risk caps in Settings.`
+    : undefined;
   const profileBlocked = livePhase === "switching" || livePhase === "degraded" || livePhase === "failed" || livePhase === "detached" || (connectedBroker === "binance" && liveProfileId !== null && (!liveReady || livePhase !== "ready"));
   // When not connected to any broker, treat as a halted state so the buttons
   // are visibly disabled and the title explains why.
   const disconnected = connectedBroker !== "binance";
-  const disabled = !quote || !feedLive || profileBlocked || disconnected || orderSubmitting;
-  const feedTitle = orderSubmitting
+  const disabled = !quote || !feedLive || profileBlocked || disconnected || orderSubmitting || syncBlocked || capBlocked;
+  const feedTitle = capTitle ?? (orderSubmitting
     ? "Order submission in progress"
     : disconnected
       ? "Connect a trading profile to trade"
-      : profileBlocked
-        ? "Trading halted: profile switch in progress"
-        : !feedLive
-          ? "Trading halted: market data not live"
-          : undefined;
+      : syncBlocked
+        ? `Syncing... ${gate.reason ?? "connecting"}`
+        : profileBlocked
+          ? "Trading halted: profile switch in progress"
+          : !feedLive
+            ? "Trading halted: market data not live"
+            : undefined);
   return (
     <div
       className="ml-1 flex shrink-0 items-center gap-1"
@@ -282,6 +294,27 @@ function BuySellStrip({
       {disconnected ? null : (
         <>
       {/* Connected status dot */}
+      <button
+        type="button"
+        data-testid="panic-flatten-button"
+        aria-label="Flatten all positions"
+        title="Panic: close ALL positions at market (reduce-only), then cancel all stops. Works even if the chart feed is down."
+        className="h-[26px] shrink-0 rounded-[4px] border border-[color-mix(in_srgb,var(--app-down)_60%,transparent)] bg-[color-mix(in_srgb,var(--app-down)_18%,transparent)] px-2 text-[length:var(--app-fs-10)] font-bold uppercase tracking-[0.05em] text-[var(--app-down)] hover:bg-[color-mix(in_srgb,var(--app-down)_30%,transparent)]"
+        onClick={() => {
+          void liveApi.flattenAll().then((res) => {
+            const closed = res.closedPositions?.length ?? 0;
+            const failures = res.failures?.length ?? 0;
+            useLiveStore.getState().notify(
+              failures > 0 ? "error" : "success",
+              `Flatten all: closed ${closed} position(s), canceled ${res.canceledOrderIds?.length ?? 0} order(s)${failures > 0 ? `, ${failures} failure(s)` : ""}.`,
+            );
+          }).catch((error) => {
+            useLiveStore.getState().notify("error", error instanceof Error ? error.message : "Flatten all failed.");
+          });
+        }}
+      >
+        Flatten all
+      </button>
       <span
         className="flex shrink-0 items-center gap-1 px-1 text-[length:var(--app-fs-11)] text-(--app-muted)"
         title={liveProfileId === "binance-production" ? "Connected to Binance Live" : "Connected to Binance Testnet"}
@@ -295,7 +328,7 @@ function BuySellStrip({
         disabled={disabled}
         title={feedTitle}
         aria-label="Sell at bid"
-        className="trade-block trade-block-sell flex h-[32px] shrink-0 items-center gap-2 px-2 text-[length:var(--app-fs-12)] tabular-nums disabled:[&>span]:text-(--app-disabled)"
+        className="trade-block trade-block-sell flex h-[26px] shrink-0 items-center gap-2 px-2 text-[length:var(--app-fs-12)] tabular-nums disabled:[&>span]:text-(--app-disabled)"
         onClick={() => {
           if (!quote || orderSubmitting) return;
           const qty = marginToQty(symbol, marginValue, bid);
@@ -303,13 +336,19 @@ function BuySellStrip({
         }}
       >
         <span className="size-1.5 shrink-0 rounded-full bg-[var(--app-down)]" />
-        <span className="shrink-0 text-[var(--app-down)]">Sell</span>
-        <span className="min-w-0 truncate text-(--app-text)">
-          {quote ? formatPrice(symbol, bid) : "—"}
-        </span>
+        {syncBlocked ? (
+          <span className="shrink-0 text-[var(--app-down)]">Syncing...</span>
+        ) : (
+          <>
+            <span className="shrink-0 text-[var(--app-down)]">Sell</span>
+            <span className="min-w-0 truncate text-(--app-text)">
+              {quote ? formatPrice(symbol, bid) : "—"}
+            </span>
+          </>
+        )}
       </button>
       <div
-        className="trade-hover flex h-[32px] shrink-0 items-center gap-0 px-0 rounded-[8px]"
+        className="trade-hover flex h-[26px] shrink-0 items-center gap-0 px-0 rounded-[8px]"
         title={`Margin × leverage → order size (min 10)`}
       >
         <button
@@ -356,18 +395,24 @@ function BuySellStrip({
         disabled={disabled}
         title={feedTitle}
         aria-label="Buy at ask"
-        className="trade-block trade-block-buy flex h-[32px] shrink-0 items-center gap-2 px-2 text-[length:var(--app-fs-12)] tabular-nums disabled:opacity-40"
+        className="trade-block trade-block-buy flex h-[26px] shrink-0 items-center gap-2 px-2 text-[length:var(--app-fs-12)] tabular-nums disabled:opacity-40"
         onClick={() => {
           if (!quote || orderSubmitting) return;
           const qty = marginToQty(symbol, marginValue, ask);
           if (qty > 0) onBuy(ask, qty);
         }}
       >
-        <span className="min-w-0 truncate text-(--app-text)">
-          {quote ? formatPrice(symbol, ask) : "—"}
-        </span>
-        <span className="shrink-0 text-[var(--app-up)]">Buy</span>
-        <span className="size-1.5 shrink-0 rounded-full bg-[var(--app-up)]" />
+        {syncBlocked ? (
+          <span className="shrink-0 text-[var(--app-up)]">Syncing...</span>
+        ) : (
+          <>
+            <span className="min-w-0 truncate text-(--app-text)">
+              {quote ? formatPrice(symbol, ask) : "—"}
+            </span>
+            <span className="shrink-0 text-[var(--app-up)]">Buy</span>
+            <span className="size-1.5 shrink-0 rounded-full bg-[var(--app-up)]" />
+          </>
+        )}
       </button>
         </>
       )}
@@ -694,7 +739,7 @@ export function TopBar() {
   ]);
 
   return (
-    <header className="relative z-40 flex min-h-[40px] shrink-0 flex-wrap items-center gap-1 overflow-visible bg-[var(--app-bg)] px-2 py-1 text-[var(--app-text)]">
+    <header className="relative z-40 flex min-h-[30px] shrink-0 flex-wrap items-center gap-1 overflow-visible border-b border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-[1px] text-[var(--app-text)]">
       <MawsProductMenu />
       <span className="relative z-[2] top-sep" />
       <WorkspaceSwitcher />

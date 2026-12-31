@@ -1,11 +1,11 @@
 /**
  * Zoomed-out candle aggregation (local change, see lib/charting/README.md).
  *
- * When the base-timeframe candles get too tight to show bodies on screen, the chart
- * draws coarser time-bucketed candles instead (a 1m chart at far zoom-out shows 5m
- * candles, then 15m, …) while the chart's own timeframe stays the base one. Buckets
- * are wall-clock aligned (floor(time / bucketMs)), combined as standard OHLCV candles,
- * and placed over the center of the base bars they cover.
+ * When the base-timeframe candles on a 1m chart get too tight to show bodies on screen,
+ * the chart draws coarser time-bucketed candles instead (5m → 15m) while the
+ * chart's own timeframe stays 1m. Buckets are wall-clock aligned (floor(time / bucketMs)),
+ * combined as standard OHLCV candles, and placed over the center of the base bars they
+ * cover. Other timeframes do not aggregate, and 1m zoom-out caps at 15m.
  */
 import type { OHLCV } from '../../../core/model/ohlcv';
 
@@ -36,25 +36,19 @@ export interface ZoomCandleSeries {
     candles: ZoomCandle[];
 }
 
+/** Only the 1m base timeframe aggregates into coarser candles when zoomed out. */
+export const ZOOM_CANDLE_BASE_INTERVAL_MS = 60_000;
+
+/** Highest aggregated candle interval (15m) for a zoomed-out 1m chart. */
+export const ZOOM_CANDLE_MAX_BUCKET_MS = 15 * 60_000;
+
 /**
- * Coarser display intervals, shortest first — the exact zoom-out ladder for candles:
- * 5m → 15m → 30m → 1h → 4h → 1D → 1W → 1M (1M = 30 days, matching the chart label).
- * The filter in `zoomBucketMs` keeps only whole multiples of the base timeframe.
+ * Coarser display intervals, shortest first — the zoom-out ladder for 1m candles:
+ * 5m → 15m.
  */
 export const ZOOM_CANDLE_LADDER_MS: readonly number[] = [
-    1_000,
-    5_000,
-    15_000,
-    30_000,
-    60_000,
     5 * 60_000,
     15 * 60_000,
-    30 * 60_000,
-    60 * 60_000,
-    4 * 3_600_000,
-    86_400_000,
-    7 * 86_400_000,
-    30 * 86_400_000,
 ];
 
 /**
@@ -75,23 +69,34 @@ export const ZOOM_CANDLE_MIN_PITCH = 4.5;
 export const ZOOM_CANDLE_TARGET_PITCH = 6;
 
 /**
- * Extra pitch (share of the switch threshold) a held timeframe keeps before handing back
- * to the finer timeframe as the user zooms IN. Zooming out still switches immediately.
- * Without this band a spacing hovering on a threshold (pinch wobble, trackpad inertia,
- * wheel reverse) flipped the candle series every frame.
+ * Symmetric hysteresis band (share of the switch threshold) around each timeframe
+ * boundary. Zooming out requires spacing to drop below `threshold * (1 - h)` and
+ * zooming back in requires clearing `threshold * (1 + h)`. Kept small (2%) so
+ * pinch/subpixel wobble never flickers, while a single scroll notch out and back in
+ * cleanly reverts to the finer timeframe without needing an extra scroll.
  */
-export const ZOOM_CANDLE_HYSTERESIS = 0.15;
+export const ZOOM_CANDLE_HYSTERESIS = 0.02;
 
 /**
- * The candle interval to DISPLAY at this bar spacing: the base interval while its candles
- * keep at least `minPitchPx` of pitch, else the first ladder interval that is a whole
- * multiple of the base interval and gives a displayed pitch of at least `targetPitchPx`
- * (factor × spacing). Falls back to the base interval.
+ * Minimum effective bar pitch (CSS px per base bar) allowed when zooming out on a 1m chart.
+ * Stops zoom-out once the 15m candles reach `ZOOM_CANDLE_MIN_PITCH` (4.5 px -> 0.3 px/bar).
+ * Returns 0 when no zoom-candle floor applies (non-1m charts).
+ */
+export function zoomCandleMinPitch(baseIntervalMs: number): number {
+    if (baseIntervalMs !== ZOOM_CANDLE_BASE_INTERVAL_MS) return 0;
+    return ZOOM_CANDLE_MIN_PITCH / (ZOOM_CANDLE_MAX_BUCKET_MS / ZOOM_CANDLE_BASE_INTERVAL_MS);
+}
+
+/**
+ * The candle interval to DISPLAY at this bar spacing: only active for 1m charts
+ * (`baseIntervalMs === ZOOM_CANDLE_BASE_INTERVAL_MS`); all other timeframes return
+ * `baseIntervalMs` unchanged. On a 1m chart, returns 1m while candles keep at least
+ * `minPitchPx` of pitch, else steps through 5m → 15m (capped at 15m).
  *
- * `currentBucketMs` (the timeframe shown last frame) makes the switch hysteresis-aware: a
- * coarser held timeframe only returns to a finer one once spacing clears the finer
- * threshold by `hysteresis` (share of the threshold). With the default 0 this is the
- * stateless lookup.
+ * `currentBucketMs` (the timeframe shown last frame) makes the switch hysteresis-aware:
+ * stepping out to a coarser timeframe waits until spacing drops below
+ * `threshold * (1 - hysteresis)`, and stepping back in waits until spacing clears
+ * `threshold * (1 + hysteresis)`. With the default 0 this is the stateless lookup.
  */
 export function zoomBucketMs(
     baseIntervalMs: number,
@@ -101,31 +106,41 @@ export function zoomBucketMs(
     currentBucketMs = 0,
     hysteresis = 0,
 ): number {
-    if (!(baseIntervalMs > 0) || !(barSpacingPx > 0)) return baseIntervalMs;
-    if (barSpacingPx >= minPitchPx) {
-        // Base candles readable again. A coarser held timeframe resists leaving until the
-        // spacing clears the base threshold by the hysteresis band.
-        if (currentBucketMs > baseIntervalMs && barSpacingPx < minPitchPx * (1 + hysteresis)) return currentBucketMs;
-        return baseIntervalMs;
-    }
+    if (baseIntervalMs !== ZOOM_CANDLE_BASE_INTERVAL_MS || !(barSpacingPx > 0)) return baseIntervalMs;
     let natural = baseIntervalMs;
-    for (const candidate of ZOOM_CANDLE_LADDER_MS) {
-        if (candidate <= baseIntervalMs) continue;
-        const factor = candidate / baseIntervalMs;
-        if (Math.abs(factor - Math.round(factor)) > 1e-6) continue;
-        if (factor * barSpacingPx >= targetPitchPx) {
-            natural = candidate;
-            break;
+    if (barSpacingPx < minPitchPx) {
+        let lastCandidate = baseIntervalMs;
+        for (const candidate of ZOOM_CANDLE_LADDER_MS) {
+            if (candidate <= baseIntervalMs || candidate > ZOOM_CANDLE_MAX_BUCKET_MS) continue;
+            const factor = candidate / baseIntervalMs;
+            if (Math.abs(factor - Math.round(factor)) > 1e-6) continue;
+            lastCandidate = candidate;
+            if (factor * barSpacingPx >= targetPitchPx) {
+                natural = candidate;
+                break;
+            }
+        }
+        if (natural === baseIntervalMs && lastCandidate > baseIntervalMs) {
+            natural = lastCandidate;
         }
     }
-    if (currentBucketMs > natural && hysteresis > 0) {
-        const currentFactor = currentBucketMs / baseIntervalMs;
-        const wholeCurrent = currentFactor > 1 && Math.abs(currentFactor - Math.round(currentFactor)) <= 1e-6;
-        if (wholeCurrent) {
-            const naturalFactor = natural / baseIntervalMs;
-            const finerThreshold = natural === baseIntervalMs ? minPitchPx : targetPitchPx / naturalFactor;
-            if (barSpacingPx < finerThreshold * (1 + hysteresis)) return currentBucketMs;
-        }
+    if (hysteresis <= 0 || currentBucketMs <= 0 || currentBucketMs === natural) return natural;
+
+    const currentEffective = currentBucketMs <= baseIntervalMs ? baseIntervalMs : currentBucketMs;
+    if (currentEffective === natural) return natural;
+    const currentFactor = currentEffective / baseIntervalMs;
+    const wholeCurrent = currentFactor === 1 || Math.abs(currentFactor - Math.round(currentFactor)) <= 1e-6;
+    if (!wholeCurrent) return natural;
+
+    if (natural > currentEffective) {
+        // Zooming OUT: hold current until spacing drops below its lower hysteresis bound.
+        const outThreshold = currentEffective === baseIntervalMs ? minPitchPx : targetPitchPx / currentFactor;
+        if (barSpacingPx >= outThreshold * (1 - hysteresis)) return currentEffective;
+    } else {
+        // Zooming IN: hold current until spacing clears the finer rung's upper hysteresis bound.
+        const naturalFactor = natural / baseIntervalMs;
+        const inThreshold = natural === baseIntervalMs ? minPitchPx : targetPitchPx / naturalFactor;
+        if (barSpacingPx < inThreshold * (1 + hysteresis)) return currentEffective;
     }
     return natural;
 }

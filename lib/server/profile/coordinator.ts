@@ -27,6 +27,8 @@ import {
   type ProfileMutationBlockReason,
 } from "./admission";
 import { persistenceProfileFromConfig } from "./context";
+import { FAST_RECV_WINDOW_MS } from "../binance/fast/clock";
+import { beginFastConnect, markFastConnect, setFastConnectGeneration } from "../binance/fast/timing";
 
 export { ProfileCoordinatorError };
 export type { ProfileErrorCode };
@@ -88,6 +90,8 @@ function profileConfig(base: EnvConfig, profileId: ProfileId): EnvConfig {
     activeProfileId: profileId,
     binanceApiKey: profile.apiKey,
     binanceApiSecret: profile.apiSecret,
+    // Fast path: generous recvWindow absorbs slow requests and one-sample clock reuse.
+    ...(base.fastExecution ? { recvWindowMs: Math.max(base.recvWindowMs, FAST_RECV_WINDOW_MS) } : {}),
   };
 }
 
@@ -115,8 +119,9 @@ async function withTimeout<T>(operation: Promise<T>, timeoutMs: number, message:
 
 async function waitForReady(config: EnvConfig, manager: BinanceLiveManager): Promise<void> {
   const deadline = Date.now() + 30_000;
+  const pollMs = config.fastExecution ? 25 : 100;
   while (manager.status === "ready" && reasonForHealth(config, manager) !== null && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
   if (manager.status !== "ready") throw new Error("manager startup failed");
   const reason = reasonForHealth(config, manager);
@@ -134,6 +139,18 @@ function safeStartupFailure(error: unknown): string {
 function reasonForHealth(config: EnvConfig, manager: BinanceLiveManager | null): string | null {
   if (!manager || manager.status !== "ready") return "manager_not_ready";
   const health = buildHealthStatus(config);
+  if (config.fastExecution) {
+    // Fast connect: readiness means the panel has exchange truth (snapshot +
+    // position mode). The user-data stream and reconciliation finish in the
+    // background; the execution gate still requires them, so submissions stay
+    // blocked until both are healthy.
+    const signals = health.signals;
+    if (config.env === "production" && !health.clockHealthy) return "clock_unhealthy";
+    if (!health.positionModeHealthy) return "position_mode_invalid";
+    if (!signals.snapshot || Date.now() - signals.snapshot.fetchedAt > config.gateSnapshotMaxAgeMs) return "snapshot_stale";
+    if (health.execution.frozen) return "execution_frozen";
+    return null;
+  }
   if (!health.streamHealthy) {
     const stream = health.signals.stream;
     if (!stream) return "stream_not_started";
@@ -307,6 +324,7 @@ export class ProfileCoordinator {
 
   private async performSwitch(target: ProfileId): Promise<ProfileRuntimeStatus> {
     const base = serverConfig();
+    if (base.fastExecution) beginFastConnect(target, Date.now());
     const targetConfig = profileConfig(base, target);
     const previousManager = this.manager;
     const previousConfig = this.runtimeConfig ?? (previousManager?.cfg ?? base);
@@ -317,6 +335,7 @@ export class ProfileCoordinator {
     this.failureReason = null;
     this.failureMessage = null;
     this.generation += 1;
+    if (base.fastExecution) setFastConnectGeneration(this.generation);
     blockNormalMutations("profile_switch_in_progress");
 
     try {
@@ -365,10 +384,12 @@ export class ProfileCoordinator {
       this.phase = "ready";
       this.failureReason = null;
       this.failureMessage = null;
+      if (targetConfig.fastExecution) markFastConnect("profileReady");
       this.enableExecutionForReadyProfile(targetConfig);
       allowNormalMutations();
       return this.getStatus();
     } catch (error) {
+      if (targetConfig.fastExecution) markFastConnect("failed");
       const readinessReason = targetManager ? reasonForHealth(targetConfig, targetManager) : null;
       const targetError = targetManager?.error;
       this.failureMessage = targetError
@@ -535,11 +556,15 @@ export class ProfileCoordinator {
   }
 }
 
-let coordinator: ProfileCoordinator | null = null;
+const globalForCoordinator = globalThis as typeof globalThis & {
+  __mawsProfileCoordinator?: ProfileCoordinator | null;
+};
 
 export function profileCoordinator(): ProfileCoordinator {
-  if (!coordinator) coordinator = new ProfileCoordinator();
-  return coordinator;
+  if (!globalForCoordinator.__mawsProfileCoordinator) {
+    globalForCoordinator.__mawsProfileCoordinator = new ProfileCoordinator();
+  }
+  return globalForCoordinator.__mawsProfileCoordinator;
 }
 
 export function activeProfileConfig(): EnvConfig {
@@ -559,8 +584,8 @@ export function profileMetadata(): SafeProfileMetadata[] {
 }
 
 export function resetProfileCoordinatorForTests(): void {
-  coordinator?.resetForTests();
-  coordinator = null;
+  globalForCoordinator.__mawsProfileCoordinator?.resetForTests();
+  globalForCoordinator.__mawsProfileCoordinator = null;
 }
 
 export type { ProfileMutationBlockReason };

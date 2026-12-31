@@ -38,7 +38,7 @@ const PROFILE_ERROR_TEXT: Record<string, string> = {
 export type LiveConnectOutcome = "connected" | "unauthenticated" | "error";
 export type ProfileSwitchOutcome = "ready" | "unauthenticated" | "error";
 
-function hasRuntime(status: ProfileRuntimeStatusDto): boolean {
+function hasRuntime(status: Pick<ProfileRuntimeStatusDto, "profileId" | "environment" | "phase">): boolean {
   return status.profileId !== null && status.environment !== null && (status.phase === "ready" || status.phase === "degraded");
 }
 
@@ -87,7 +87,7 @@ function detachClient(clearRuntime = true): void {
 
 function isCurrentAttachment(status: ProfileRuntimeStatusDto, epoch: number): boolean {
   const live = useLiveStore.getState();
-  return epoch === attachmentEpoch && live.ready && statusMatches(live, status);
+  return epoch === attachmentEpoch && hasRuntime(live) && statusMatches(live, status);
 }
 
 function isCurrentSubscription(status: ProfileRuntimeStatusDto, epoch: number): boolean {
@@ -150,6 +150,25 @@ function onSseEvent(name: string, raw: string, expected: { status: ProfileRuntim
       case "state":
         store.applyState(data as unknown as LiveStateDto);
         break;
+      case "trade-state": {
+        const t = data as { canTrade?: boolean; syncing?: boolean; reason?: string | null };
+        store.setTradeState({ canTrade: t.canTrade === true, syncing: t.syncing === true, reason: typeof t.reason === "string" ? t.reason : null });
+        break;
+      }
+      case "fast-state": {
+        // Fast path: apply the server state immediately — no 250 ms coalesce
+        // and no extra REST snapshot.
+        const p = data as { state?: LiveStateDto; trade?: { canTrade?: boolean; syncing?: boolean; reason?: string | null } };
+        if (p.state) {
+          store.applyFastState({
+            state: p.state,
+            trade: p.trade
+              ? { canTrade: p.trade.canTrade === true, syncing: p.trade.syncing === true, reason: p.trade.reason ?? null }
+              : undefined,
+          });
+        }
+        break;
+      }
       case "health":
         store.setHealth(data as unknown as HealthDto);
         break;
@@ -176,7 +195,8 @@ function onSseEvent(name: string, raw: string, expected: { status: ProfileRuntim
       case "account-update":
       case "snapshot":
       case "uncertainty-cleared":
-        scheduleRefresh(expected);
+        // Fast path receives immediate fast-state pushes; no REST snapshot.
+        if (!store.fastExecution) scheduleRefresh(expected);
         break;
       case "fills": {
         const fills = data as unknown as FillDto[];
@@ -184,7 +204,7 @@ function onSseEvent(name: string, raw: string, expected: { status: ProfileRuntim
           const total = fills.reduce((sum, fill) => sum + (fill.realizedPnl || 0), 0);
           store.notify("info", `Fill: ${fills[0].symbol} ${fills[0].side} ${fills[0].qty} @ ${fills[0].price}${total !== 0 ? ` (P&L ${total >= 0 ? "+" : ""}${total.toFixed(2)})` : ""}`);
         }
-        scheduleRefresh(expected);
+        if (!store.fastExecution) scheduleRefresh(expected);
         break;
       }
       default:
@@ -208,6 +228,8 @@ function startSse(status: ProfileRuntimeStatusDto, epoch: number): void {
     "fills",
     "uncertainty-cleared",
     "mark-price",
+    "trade-state",
+    "fast-state",
     "session-expired",
     "stream-closed",
   ];
@@ -226,7 +248,7 @@ function stopSse(): void {
 }
 
 async function attachConfirmedProfile(status: ProfileRuntimeStatusDto, verifyAfterState: boolean): Promise<boolean> {
-  if (!isReady(status)) return false;
+  if (!hasRuntime(status)) return false;
   applyProfileStatus(status);
   const epoch = attachmentEpoch;
   const loaded = await refreshState({ status, epoch });
@@ -234,10 +256,17 @@ async function attachConfirmedProfile(status: ProfileRuntimeStatusDto, verifyAft
   let confirmed = status;
   if (verifyAfterState) {
     confirmed = await liveApi.profile();
-    if (!isReady(confirmed) || !statusMatches(confirmed, status) || epoch !== attachmentEpoch) return false;
+    if (!hasRuntime(confirmed) || !statusMatches(confirmed, status) || epoch !== attachmentEpoch) return false;
     applyProfileStatus(confirmed);
   }
   useLiveStore.getState().setAttached(true);
+  if (typeof liveApi.risk === "function") {
+    void liveApi.risk().then((r) => {
+      if (epoch !== attachmentEpoch) return;
+      useLiveStore.getState().setRiskCaps(r.limits);
+      useLiveStore.getState().setFastExecution(r.fastExecution === true);
+    }).catch(() => undefined);
+  }
   useAppStore.getState().setConnectedBroker("binance");
   useAppStore.getState().setBottomOpen(false);
   // Attachment never enables submissions: the operator enables execution
@@ -270,6 +299,7 @@ export async function restoreServerProfile(): Promise<void> {
       return;
     }
     setCsrf(session.csrf ?? null);
+    useLiveStore.getState().setFastExecution(session.fastExecution === true);
     const status = await liveApi.profile();
     detachClient(false);
     applyProfileStatus(status);
@@ -301,6 +331,32 @@ export async function switchLiveProfile(target: LiveProfileId, confirmProduction
       return "unauthenticated";
     }
     setCsrf(session.csrf ?? null);
+    if (previous.profileId === target && hasRuntime(previous)) {
+      stopSse();
+      const previousStatus: ProfileRuntimeStatusDto = {
+        profileId: previous.profileId,
+        environment: previous.environment,
+        phase: previous.phase,
+        ready: previous.ready,
+        managerStatus: previous.managerStatus,
+        managerError: previous.managerError,
+        streamHealthy: previous.stream?.connected ?? null,
+        executionAllowed: previous.executionAllowed,
+        generation: previous.generation,
+        reasonCode: previous.reasonCode,
+      };
+      if (await attachConfirmedProfile(previousStatus, false)) {
+        useLiveStore.getState().notify("success", `${PROFILE_LABELS[target]} is ready.`);
+        return "ready";
+      }
+    }
+    useLiveStore.getState().setFastExecution(session.fastExecution === true);
+    // Fast path: open the trading panel in syncing state before the server
+    // confirms, so the operator sees it within one frame of the click.
+    if (session.fastExecution === true) {
+      useLiveStore.getState().beginSyncingPanel();
+      useAppStore.getState().setConnectedBroker("binance");
+    }
     stopSse();
     useLiveStore.getState().beginProfileSwitch();
     const response = await liveApi.switchProfile({ profileId: target, confirmProduction, requestId: requestId() });
@@ -332,9 +388,13 @@ export async function switchLiveProfile(target: LiveProfileId, confirmProduction
         }
       }
       applyProfileStatus(observed);
-      if (isReady(observed)) {
+      if (hasRuntime(observed)) {
         stopSse();
         if (await attachConfirmedProfile(observed, false)) {
+          if (observed.profileId === target) {
+            useLiveStore.getState().notify("success", `${PROFILE_LABELS[target]} is ready.`);
+            return "ready";
+          }
           useLiveStore.getState().notify("error", `${safeErrorText(error)} Previous profile restored.`);
           return "error";
         }
@@ -373,12 +433,7 @@ export async function disconnectLiveBroker(): Promise<void> {
  */
 export async function restoreLiveSessionIfAttached(attachedBroker: string | null): Promise<void> {
   if (started || attachedBroker !== "binance") return;
-  started = true;
-  try {
-    await restoreServerProfile();
-  } finally {
-    started = false;
-  }
+  await restoreServerProfile();
 }
 
 export function stopLiveBridgeForTests(): void {

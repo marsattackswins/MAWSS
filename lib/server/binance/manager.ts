@@ -14,6 +14,45 @@ import {
 import { healthSignals, setHealthSignal } from "../health/state";
 import { log } from "../log/logger";
 import { syncClock, type ClockState } from "./clock";
+import { FAST_CLOCK_REFRESH_MS, syncFastClock } from "./fast/clock";
+import { FastOrderChannel } from "./fast/order-channel";
+import { fastTradeGate } from "./fast/can-trade";
+import { FastOrderService, type FastOrderInput, type FastOrderOutcome, type FastOrderTransport } from "./fast/order-service";
+import { FastProtectionService, type FastAlgoTransport, type FastProtectResult, type FastRemoveResult } from "./fast/protection-service";
+import { getRuntime, setRuntime } from "../runtime/flags";
+import { publishFastState } from "./fast/state-push";
+import { STATE_SYNC_WARN_MS } from "../../trading/fast-safety";
+import { bumpMutationEpoch } from "./mutation-queue";
+import { getMutationEpoch } from "./mutation-queue";
+
+function applyRuntimeRiskOverrides(cfg: EnvConfig, profile: PersistenceProfile): void {
+  const read = (key: string): number | null => {
+    try {
+      const raw = getRuntime(key, "", profile);
+      const n = Number(raw);
+      return raw !== "" && Number.isFinite(n) && n > 0 ? n : null;
+    } catch {
+      return null;
+    }
+  };
+  const order = read("risk_max_order_notional");
+  if (order != null) cfg.risk.maxOrderNotionalUsd = order;
+  const gross = read("risk_max_gross_exposure");
+  if (gross != null) cfg.risk.maxGrossExposureUsd = gross;
+  const positions = read("risk_max_open_positions");
+  if (positions != null) cfg.risk.maxOpenPositions = Math.floor(positions);
+  const loss = read("risk_daily_loss_pct");
+  if (loss != null) cfg.risk.dailyLossPct = loss;
+  try {
+    const fast = getRuntime("fast_execution", "", profile);
+    if (fast === "1") cfg.fastExecution = true;
+    else if (fast === "0") cfg.fastExecution = false;
+  } catch {
+    // Keep the config default when runtime storage is unavailable.
+  }
+}
+import { readWithRetry } from "./fast/retry";
+import { markFastConnect } from "./fast/timing";
 import { MetadataCache } from "./metadata";
 import { StreamOwnerLease } from "./lease";
 import { findActiveIntents, findByClientOrderId, intentsInUncertainStates, updateIntent } from "./intents";
@@ -39,10 +78,16 @@ import {
   applyAccountEvent,
   applyAccountSnapshot,
   applyAlgoOrderEvent,
+  applyAuthoritativeAlgoOrders,
+  applyAuthoritativeOpenOrders,
   applyMarkPrice,
   applyOpenOrdersSnapshot,
   applySymbolOpenOrdersSnapshot,
   applyOrderEvent,
+  beginAuthoritativeRead,
+  clearStateMismatch,
+  noteStateMismatch,
+  stateMismatchEntries,
   fillExecutionKey,
   fillExists,
   persistFill,
@@ -114,6 +159,8 @@ const MARK_PRICE_REFRESH_MS_FALLBACK = 15_000;
  */
 const CLOCK_REFRESH_MS = 60 * 1000;
 const ACCOUNT_UPDATE_SNAPSHOT_DEBOUNCE_MS = 50;
+/** Small coalescing delay before the authoritative read after a fast ack. */
+const FAST_REFRESH_DELAY_MS = 25;
 const ACCOUNT_UPDATE_SNAPSHOT_RETRY_MS = 2_000;
 
 /** First retention pass after attach (let startup settle), then daily. */
@@ -196,13 +243,45 @@ export class BinanceLiveManager {
   /** Generation the in-flight startPromise belongs to. */
   private startPromiseGeneration = 0;
   private priceCache = new Map<string, { price: string; ts: number }>();
+  /** Fast path only: kept-alive REST order channel, opened during connect. */
+  fastOrderChannel: FastOrderChannel | null = null;
+  /** Fast path only: thin order entry over the kept-alive channel. */
+  fastOrders: FastOrderService | null = null;
+  fastProtection: FastProtectionService | null = null;
+  private fastOrphanTimer: ReturnType<typeof setInterval> | null = null;
+  private fastOrphanTick = 0;
+  /** Publishes the single canTrade signal while the fast path is active. */
+  private fastTradeTimer: ReturnType<typeof setInterval> | null = null;
+  private fastTradeKey = "";
+  /** Serializes fast snapshots so a later snapshot never overwrites newer state. */
+  private fastSnapshotTail: Promise<void> = Promise.resolve();
+  /** Coalesced authoritative REST refresh after fast acks. */
+  private fastRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private fastRefreshRunning = false;
+  private fastRefreshPending = false;
+  private readonly fastRefreshSymbols = new Set<string>();
+  /** Symbols for which the >3 s mismatch warning already forced a refresh. */
+  private readonly mismatchRefreshDone = new Set<string>();
 
   constructor(cfg?: EnvConfig) {
     this.cfg = cfg ?? serverConfig();
     this.persistenceProfile = persistenceProfileFromConfig(this.cfg);
+    applyRuntimeRiskOverrides(this.cfg, this.persistenceProfile);
     this.limiter = new RateLimiter(this.cfg.rateInternalPerMin);
     this.rest = new BinanceRestClient(this.cfg, this.limiter, async () => {
       const generation = this.lifecycleGeneration;
+      if (this.cfg.fastExecution) {
+        await syncClock(
+          async () => (await readWithRetry("time", () => this.rest.getTime())).serverTime,
+          3,
+          () => this.isGenerationCurrent(generation),
+          this.persistenceProfile,
+        );
+        // The kept-alive fast order channel signs with its own copy of the
+        // offset; keep it on the same clock after every resync.
+        this.fastOrderChannel?.syncClockOffset();
+        return;
+      }
       await syncClock(
         async () => (await this.rest.getTime()).serverTime,
         3,
@@ -238,6 +317,380 @@ export class BinanceLiveManager {
       emit: (event, data) => publishLive(event, data),
     });
     this.recon = this.createReconciler(0);
+    if (this.cfg.fastExecution) this.initFastServices();
+  }
+
+  /** Creates the kept-alive order channel and fast services (idempotent). */
+  private initFastServices(): void {
+    if (!this.fastOrderChannel) this.fastOrderChannel = new FastOrderChannel(this.cfg);
+    if (!this.fastOrders && this.fastOrderChannel) {
+      this.fastOrders = new FastOrderService({
+        cfg: this.cfg,
+        profile: this.persistenceProfile,
+        transport: this.fastOrderChannel.client as unknown as FastOrderTransport,
+        getConstraints: (symbol) => this.metadata.getConstraints(symbol),
+        getCachedPrice: (symbol) => this.cachedPriceOnly(symbol),
+        onPositionChanged: (symbol) => {
+          void this.fastProtection?.resizePosition(symbol).catch(() => undefined);
+        },
+        onAck: (symbol) => this.scheduleFastRefresh(symbol ? [symbol] : []),
+        onClockSkew: () => this.onFastClockSkew(),
+      });
+    }
+    if (!this.fastProtection && this.fastOrderChannel) {
+      this.fastProtection = new FastProtectionService({
+        cfg: this.cfg,
+        profile: this.persistenceProfile,
+        transport: this.fastOrderChannel.client as unknown as FastAlgoTransport,
+        getConstraints: (symbol) => this.metadata.getConstraints(symbol),
+        onAck: (symbol) => this.scheduleFastRefresh(symbol ? [symbol] : []),
+        onClockSkew: () => this.onFastClockSkew(),
+      });
+    }
+  }
+
+  /**
+   * Recovery for a -1021 rejected by the fast channel: resync the exchange
+   * clock with 3 samples (lowest RTT kept) and apply it to the fast channel
+   * so the caller can retry once.
+   */
+  private async onFastClockSkew(): Promise<void> {
+    const generation = this.lifecycleGeneration;
+    if (!this.isGenerationCurrent(generation)) return;
+    log.warn("fast channel -1021; resyncing clock", { generation });
+    try {
+      await this.syncClockForGeneration(generation);
+    } catch (err) {
+      log.warn("fast channel clock resync failed", { error: String(err) });
+    }
+  }
+
+  /**
+   * Schedules ONE coalesced authoritative REST read (positions, regular open
+   * orders, per-symbol open algo orders) after a fast ack or a forced sync.
+   */
+  scheduleFastRefresh(symbols: string[] = []): void {
+    if (!this.cfg.fastExecution) return;
+    for (const s of symbols) if (s) this.fastRefreshSymbols.add(s);
+    if (this.fastRefreshRunning) {
+      this.fastRefreshPending = true;
+      return;
+    }
+    if (this.fastRefreshTimer) return;
+    const generation = this.lifecycleGeneration;
+    this.fastRefreshTimer = setTimeout(() => {
+      this.fastRefreshTimer = null;
+      void this.runFastRefresh(generation).catch((err: unknown) => {
+        if (this.isGenerationCurrent(generation)) log.warn("fast authoritative refresh failed", { error: String(err) });
+      });
+    }, FAST_REFRESH_DELAY_MS);
+  }
+
+  private async runFastRefresh(generation: number): Promise<void> {
+    if (!this.isGenerationCurrent(generation)) return;
+    if (this.fastRefreshRunning) {
+      this.fastRefreshPending = true;
+      return;
+    }
+    this.fastRefreshRunning = true;
+    try {
+      do {
+        this.fastRefreshPending = false;
+        const readSeq = beginAuthoritativeRead();
+        const wanted = new Set(this.fastRefreshSymbols);
+        this.fastRefreshSymbols.clear();
+        const positionsBefore = new Map(
+          [...liveState().positions.entries()].map(([s, p]) => [s, `${p.side}:${p.qty}`] as const),
+        );
+        const [posRes, ordersRes] = await Promise.allSettled([
+          this.rest.getPositionRisk(),
+          this.rest.getOpenOrders(),
+        ]);
+        if (!this.isGenerationCurrent(generation)) return;
+        if (posRes.status === "fulfilled") {
+          applyPositionSnapshot(posRes.value, Date.now(), readSeq);
+          for (const row of posRes.value) {
+            if (Number(row.positionAmt) !== 0) wanted.add(row.symbol);
+          }
+          for (const symbol of liveState().positions.keys()) wanted.add(symbol);
+          for (const symbol of positionsBefore.keys()) wanted.add(symbol);
+          this.syncMarkPriceSubscriptions();
+        } else {
+          log.debug("fast refresh: positions read failed", { error: String(posRes.reason) });
+        }
+        if (ordersRes.status === "fulfilled") {
+          applyAuthoritativeOpenOrders(ordersRes.value, readSeq);
+          for (const o of ordersRes.value) wanted.add(o.symbol);
+          for (const o of liveState().openOrders.values()) wanted.add(o.symbol);
+        } else {
+          log.debug("fast refresh: open orders read failed", { error: String(ordersRes.reason) });
+        }
+        for (const intent of findActiveIntents(this.persistenceProfile)) wanted.add(intent.symbol);
+        for (const intent of listProtectionIntents(this.persistenceProfile)) wanted.add(intent.symbol);
+        await Promise.all([...wanted].filter(Boolean).map(async (symbol) => {
+          try {
+            const algoRows = await this.rest.getOpenAlgoOrders(symbol);
+            if (!this.isGenerationCurrent(generation)) return;
+            const legsBefore = [...liveState().openOrders.values()].filter(
+              (o) => o.symbol === symbol && o.kind === "algo",
+            ).length;
+            applyAuthoritativeAlgoOrders(symbol, algoRows, readSeq);
+            const legsAfter = [...liveState().openOrders.values()].filter(
+              (o) => o.symbol === symbol && o.kind === "algo",
+            ).length;
+            if (legsBefore > 0 && legsAfter === 0 && liveState().positions.has(symbol)) {
+              log.warn("fast refresh: algo read reported no legs for an open position", {
+                symbol,
+                readReturned: Array.isArray(algoRows) ? algoRows.length : "non-array",
+                legsBefore,
+              });
+            }
+            markAlgoStateFresh(symbol);
+          } catch (err) {
+            if (this.isGenerationCurrent(generation)) markAlgoStateStale(symbol);
+            log.debug("fast refresh: algo read failed", { symbol, error: String(err) });
+          }
+        }));
+        if (!this.isGenerationCurrent(generation)) return;
+        // Stops follow the authoritative size; local-only no-op when they match.
+        for (const [symbol, pos] of liveState().positions) {
+          if (positionsBefore.get(symbol) !== `${pos.side}:${pos.qty}`) {
+            void this.fastProtection?.resizePosition(symbol).catch(() => undefined);
+          }
+        }
+        for (const symbol of positionsBefore.keys()) {
+          if (!liveState().positions.has(symbol)) {
+            void this.fastProtection?.resizePosition(symbol).catch(() => undefined);
+          }
+        }
+        updateTradingGauges();
+        setHealthSignal({ snapshot: { fetchedAt: Date.now() } });
+        publishFastState(this);
+        publishLive("snapshot", { at: Date.now() });
+        publishLive("account-update", { at: Date.now() });
+      } while (this.fastRefreshPending && this.isGenerationCurrent(generation));
+    } finally {
+      this.fastRefreshRunning = false;
+    }
+  }
+
+  /**
+   * Local vs exchange consistency check (fast path, every 3 s tick). A
+   * disagreement that lasts more than 3 s shows the visible sync warning and
+   * forces one authoritative refresh per mismatch episode.
+   */
+  private async checkFastStateConsistency(generation: number, checkOrders: boolean): Promise<void> {
+    const client = this.fastOrderChannel?.client as unknown as {
+      getPositionsV3?: () => Promise<Array<{ symbol: string; positionAmt: string }>>;
+      getAllOpenOrders?: () => Promise<Array<{ clientOrderId?: string; symbol?: string }>>;
+    } | null;
+    if (!client?.getPositionsV3) return;
+    let rows: Array<{ symbol: string; positionAmt: string }>;
+    try {
+      rows = await client.getPositionsV3();
+    } catch {
+      return;
+    }
+    if (!this.isGenerationCurrent(generation) || !Array.isArray(rows)) return;
+    const now = Date.now();
+    const exchange = new Map(
+      rows.filter((r) => Number(r.positionAmt) !== 0).map((r) => [r.symbol, Number(r.positionAmt)] as const),
+    );
+    const symbols = new Set([...liveState().positions.keys(), ...exchange.keys()]);
+    for (const symbol of symbols) {
+      const p = liveState().positions.get(symbol);
+      const local = p ? (p.side === "long" ? 1 : -1) * Number(p.qty) : 0;
+      if (Math.abs(local - (exchange.get(symbol) ?? 0)) > 1e-12) {
+        noteStateMismatch(symbol, now);
+      } else {
+        clearStateMismatch(symbol);
+        this.mismatchRefreshDone.delete(symbol);
+      }
+    }
+    if (checkOrders && client.getAllOpenOrders) {
+      try {
+        const exchangeOrders = await client.getAllOpenOrders();
+        if (!this.isGenerationCurrent(generation)) return;
+        if (Array.isArray(exchangeOrders)) {
+          const exBySymbol = new Map<string, Set<string>>();
+          for (const o of exchangeOrders) {
+            const sym = o.symbol ?? "";
+            const id = o.clientOrderId ?? "";
+            if (!sym || !id) continue;
+            const set = exBySymbol.get(sym) ?? new Set<string>();
+            set.add(id);
+            exBySymbol.set(sym, set);
+          }
+          const localBySymbol = new Map<string, Set<string>>();
+          for (const o of liveState().openOrders.values()) {
+            if (o.kind !== "order") continue;
+            const set = localBySymbol.get(o.symbol) ?? new Set<string>();
+            set.add(o.clientOrderId);
+            localBySymbol.set(o.symbol, set);
+          }
+          const orderSymbols = new Set([...exBySymbol.keys(), ...localBySymbol.keys()]);
+          for (const sym of orderSymbols) {
+            const ex = exBySymbol.get(sym) ?? new Set<string>();
+            const lo = localBySymbol.get(sym) ?? new Set<string>();
+            const equal = ex.size === lo.size && [...ex].every((id) => lo.has(id));
+            if (equal) {
+              clearStateMismatch(sym);
+              this.mismatchRefreshDone.delete(sym);
+            } else {
+              noteStateMismatch(sym, now);
+            }
+          }
+        }
+      } catch {
+        // Best effort; the next tick retries.
+      }
+    }
+    const overdue = stateMismatchEntries().filter((e) => now - e.since >= STATE_SYNC_WARN_MS);
+    const need = overdue.map((e) => e.symbol).filter((s) => !this.mismatchRefreshDone.has(s));
+    if (need.length > 0) {
+      for (const s of need) this.mismatchRefreshDone.add(s);
+      this.scheduleFastRefresh(need);
+      // Shows the visible SYNC WARNING through the fast-state payload.
+      publishFastState(this);
+    }
+  }
+
+  /** Active risk caps (runtime overrides applied on top of env defaults). */
+  riskLimits() {
+    return { ...this.cfg.risk };
+  }
+
+  /** Saves risk cap overrides per profile and applies them to this manager. */
+  updateRiskLimits(patch: Partial<Pick<import("../env/config").EnvConfig["risk"], "maxOrderNotionalUsd" | "maxGrossExposureUsd" | "maxOpenPositions" | "dailyLossPct">>): ReturnType<BinanceLiveManager["riskLimits"]> {
+    const map: Array<[keyof typeof patch, string]> = [
+      ["maxOrderNotionalUsd", "risk_max_order_notional"],
+      ["maxGrossExposureUsd", "risk_max_gross_exposure"],
+      ["maxOpenPositions", "risk_max_open_positions"],
+      ["dailyLossPct", "risk_daily_loss_pct"],
+    ];
+    for (const [field, key] of map) {
+      const value = patch[field];
+      if (value == null) continue;
+      if (!Number.isFinite(value) || value <= 0) throw new Error(`${key} must be a positive number`);
+      setRuntime(key, String(value), Date.now(), this.persistenceProfile);
+      (this.cfg.risk as Record<string, unknown>)[field] = field === "maxOpenPositions" ? Math.floor(value) : value;
+    }
+    return this.riskLimits();
+  }
+
+  /** Switches fastExecution for this profile; refused while orders or positions are open. */
+  async setFastExecution(enabled: boolean): Promise<{ ok: boolean; fastExecution: boolean; error?: string }> {
+    const state = liveState();
+    if (state.positions.size > 0 || state.openOrders.size > 0) {
+      return { ok: false, fastExecution: this.cfg.fastExecution === true, error: "Cannot switch execution mode while a position or open order exists" };
+    }
+    if (enabled) {
+      this.initFastServices();
+      if (!this.fastOrderChannel) return { ok: false, fastExecution: false, error: "Fast order channel unavailable" };
+      const status = await this.fastOrderChannel.start();
+      if (!status.ready) return { ok: false, fastExecution: this.cfg.fastExecution === true, error: `Fast order channel not ready: ${status.error ?? "unknown"}` };
+    }
+    this.cfg.fastExecution = enabled;
+    setRuntime("fast_execution", enabled ? "1" : "0", Date.now(), this.persistenceProfile);
+    if (enabled) {
+      this.startFastTradePublisher(this.lifecycleGeneration);
+      void this.fastProtection?.sweepOrphans();
+    }
+    return { ok: true, fastExecution: enabled };
+  }
+
+  /** Test harness only: drops the user-data stream socket (forces reconnect). */
+  dropStreamForTest(): boolean {
+    const stream = this.stream as unknown as { forceDropForTest?: () => void } | null;
+    if (!stream?.forceDropForTest) return false;
+    stream.forceDropForTest();
+    return true;
+  }
+
+  /** Cached-only reference price: never fetches on the hot path. */
+  cachedPriceOnly(symbol: string): string | null {
+    const pos = liveState().positions.get(symbol);
+    if (pos && Number(pos.markPrice) > 0) return pos.markPrice;
+    if (pos && Number(pos.entryPrice) > 0) return pos.entryPrice;
+    const cached = this.priceCache.get(symbol);
+    if (cached && Date.now() - cached.ts < PRICE_CACHE_MS) return cached.price;
+    return null;
+  }
+
+  /** Single trading signal for UI and order routes (fast and old paths). */
+  tradeGate() {
+    return fastTradeGate(this.cfg, this);
+  }
+
+  /** Starts pushing canTrade changes (250 ms change detection, in memory only). */
+  private startFastTradePublisher(generation: number): void {
+    if (!this.cfg.fastExecution) return;
+    if (this.fastTradeTimer) clearInterval(this.fastTradeTimer);
+    const publish = () => {
+      if (!this.isGenerationCurrent(generation)) return;
+      const gate = fastTradeGate(this.cfg, this);
+      const key = `${gate.canTrade}|${gate.syncing}|${gate.reason ?? ""}`;
+      if (key === this.fastTradeKey) return;
+      this.fastTradeKey = key;
+      publishLive("trade-state", { fast: true, canTrade: gate.canTrade, syncing: gate.syncing, reason: gate.reason });
+    };
+    publish();
+    this.fastTradeTimer = setInterval(publish, 250);
+  }
+
+  async fastPlaceOrder(input: FastOrderInput): Promise<FastOrderOutcome> {
+    bumpMutationEpoch();
+    const reject = (error: string): FastOrderOutcome => ({ ok: false, clientOrderId: input.clientOrderId, error });
+    if (!this.fastOrders) return reject("Fast order channel is not available");
+    const gate = this.tradeGate();
+    if (!gate.canTrade) return reject(`Trading blocked: ${gate.reason ?? "syncing"}`);
+    // Risk limits need a reference price for MARKET/STOP orders. Warm it once
+    // before the hot path; the order service fails closed if it is still missing.
+    if (input.type !== "LIMIT" && !input.reduceOnly && !this.cachedPriceOnly(input.symbol)) {
+      try {
+        await this.getReferencePrice(input.symbol);
+      } catch {
+        // Fall through: the order service rejects with RISK_REFERENCE_PRICE_UNAVAILABLE.
+      }
+    }
+    return this.fastOrders.place(input);
+  }
+
+  async fastCancelOrder(clientOrderId: string, symbol: string): Promise<FastOrderOutcome> {
+    bumpMutationEpoch();
+    if (!this.fastOrders) return { ok: false, clientOrderId, error: "Fast order channel is not available" };
+    const gate = this.tradeGate();
+    if (!gate.canTrade) return { ok: false, clientOrderId, error: `Trading blocked: ${gate.reason ?? "syncing"}` };
+    return this.fastOrders.cancel(clientOrderId, symbol);
+  }
+
+  async fastProtect(symbol: string, tpPrice?: string, slPrice?: string): Promise<FastProtectResult> {
+    bumpMutationEpoch();
+    if (!this.fastProtection) return { ok: false, error: "Fast protection is not available" };
+    const gate = this.tradeGate();
+    if (!gate.canTrade) {
+      const error = `Trading blocked: ${gate.reason ?? "syncing"}`;
+      return { ok: false, error };
+    }
+    return this.fastProtection.protect(symbol, { tpPrice, slPrice });
+  }
+
+  async fastRemoveProtection(symbol: string): Promise<FastRemoveResult> {
+    bumpMutationEpoch();
+    if (!this.fastProtection) return { ok: false, error: "Fast protection is not available" };
+    const gate = this.tradeGate();
+    if (!gate.canTrade) return { ok: false, error: `Trading blocked: ${gate.reason ?? "syncing"}` };
+    return this.fastProtection.remove(symbol);
+  }
+
+  async fastClosePosition(symbol: string): Promise<FastOrderOutcome> {
+    bumpMutationEpoch();
+    if (!this.fastOrders) return { ok: false, clientOrderId: "", error: "Fast order channel is not available" };
+    const channel = this.fastOrderChannel?.status();
+    if (!channel?.ready) return { ok: false, clientOrderId: "", error: `Close blocked: order channel ${channel?.error ?? "not ready"}` };
+    const outcome = await this.fastOrders.close(symbol);
+    if (outcome.ok) void this.fastProtection?.sweepOrphans([symbol]);
+    return outcome;
   }
 
   private isGenerationCurrent(generation: number): boolean {
@@ -273,6 +726,18 @@ export class BinanceLiveManager {
     if (this.clockTimer) {
       clearInterval(this.clockTimer);
       this.clockTimer = null;
+    }
+    if (this.fastTradeTimer) {
+      clearInterval(this.fastTradeTimer);
+      this.fastTradeTimer = null;
+    }
+    if (this.fastOrphanTimer) {
+      clearInterval(this.fastOrphanTimer);
+      this.fastOrphanTimer = null;
+    }
+    if (this.fastRefreshTimer) {
+      clearTimeout(this.fastRefreshTimer);
+      this.fastRefreshTimer = null;
     }
     if (this.markPriceTimer) {
       clearTimeout(this.markPriceTimer);
@@ -311,12 +776,39 @@ export class BinanceLiveManager {
   }
 
   private syncClockForGeneration(generation: number): Promise<ClockState> {
+    if (this.cfg.fastExecution) {
+      // 3 samples, lowest-RTT kept: a single sample on a slow demo response
+      // (+2.6 s ping) gave a ~+900 ms offset that signed fast orders ahead
+      // of server time and produced -1021 rejections for minutes.
+      return syncClock(
+        async () => (await readWithRetry("time", () => this.rest.getTime())).serverTime,
+        3,
+        () => this.isGenerationCurrent(generation),
+        this.persistenceProfile,
+      ).then((clock) => {
+        this.fastOrderChannel?.syncClockOffset();
+        return clock;
+      });
+    }
     return syncClock(
       async () => (await this.rest.getTime()).serverTime,
       3,
       () => this.isGenerationCurrent(generation),
       this.persistenceProfile,
     );
+  }
+
+  /** Fast startup: reuse a stored offset for up to 5 minutes, else one sample. */
+  private startupClockForGeneration(generation: number): Promise<ClockState> {
+    if (!this.cfg.fastExecution) return this.syncClockForGeneration(generation);
+    return syncFastClock(
+      this.rest,
+      () => this.isGenerationCurrent(generation),
+      this.persistenceProfile,
+    ).then((clock) => {
+      this.fastOrderChannel?.syncClockOffset();
+      return clock;
+    });
   }
 
   /**
@@ -355,6 +847,7 @@ export class BinanceLiveManager {
 
   private async start(generation: number): Promise<void> {
     if (this.status === "ready") return;
+    if (this.cfg.fastExecution) return this.startFast(generation);
     this.status = "starting";
     // A superseded in-flight start may have armed timers for a dead
     // generation; drop them before arming this generation's set.
@@ -428,6 +921,7 @@ export class BinanceLiveManager {
             circuitState: s.circuitState ?? stream?.circuitState ?? "unknown",
           } });
           publishLive("stream-status", { connected: s.connected, phase: s.phase, reconnects: s.reconnects, generation: s.generation, bufferOverflow: s.bufferOverflow });
+          if (s.connected) void this.fastProtection?.sweepOrphans();
           if (!s.connected) alert("stream_down", { reconnects: s.reconnects });
         },
       });
@@ -515,6 +1009,243 @@ export class BinanceLiveManager {
   }
 
   /**
+   * Fast connect path (flag-gated). The panel gets exchange truth as soon as
+   * the snapshot lands; the user-data stream, reconciliation, history, income
+   * and metadata refresh continue in the background. The execution gate still
+   * requires the stream, reconciliation and snapshot, so submissions stay
+   * blocked until those safety signals are healthy.
+   */
+  private async startFast(generation: number): Promise<void> {
+    if (this.status === "ready") return;
+    this.status = "starting";
+    this.clearTimers();
+    this.error = null;
+    this.recon = this.createReconciler(generation);
+    setHealthSignal({ managerRunning: true, brokerStatus: "starting", brokerError: null });
+    markFastConnect("managerStart");
+    let startupStream: UserDataStream | null = null;
+    try {
+      // Order channel opens now, in parallel, and must settle before the panel
+      // leaves its syncing state. A channel failure is reported, not fatal.
+      const channelStart = this.fastOrderChannel
+        ? this.fastOrderChannel.start().catch(() => undefined)
+        : Promise.resolve();
+
+      startupStream = new UserDataStream({
+        cfgEnv: this.cfg.env,
+        rest: this.rest,
+        lease: this.lease,
+        takeSnapshot: () => this.snapshot(generation),
+        processEvent: (ev) => this.processEvent(ev, generation),
+        reconcile: () => this.reconcileRun("stream-buffer-overflow", generation),
+        freeze: (reason, code) => {
+          if (this.isGenerationCurrent(generation)) this.freeze(reason, code);
+        },
+        alert: (key, data) => alert(key, data),
+        leaseWaitTimeoutMs: Math.max(5_000, this.cfg.leaseTtlMs + 5_000),
+        onStatus: (s) => {
+          if (!this.isGenerationCurrent(generation)) return;
+          if (s.connected) markFastConnect("streamConnected");
+          const stream = this.stream?.status();
+          setHealthSignal({ stream: {
+            connected: s.connected,
+            leaseOwned: s.leaseOwned === true,
+            phase: s.phase,
+            startedAt: s.startedAt ?? stream?.startedAt ?? null,
+            lastEventAt: s.lastEventAt ?? stream?.lastEventAt ?? null,
+            lastApplicationEventAt: s.lastApplicationEventAt ?? stream?.lastApplicationEventAt ?? null,
+            reconnects: s.reconnects,
+            listenKeyRenewedAt: null,
+            generation: s.generation ?? stream?.generation ?? 0,
+            bufferOverflow: s.bufferOverflow ?? stream?.bufferOverflow ?? false,
+            circuitState: s.circuitState ?? stream?.circuitState ?? "unknown",
+          } });
+          publishLive("stream-status", { connected: s.connected, phase: s.phase, reconnects: s.reconnects, generation: s.generation, bufferOverflow: s.bufferOverflow });
+          if (s.connected) void this.fastProtection?.sweepOrphans();
+          if (!s.connected) alert("stream_down", { reconnects: s.reconnects });
+        },
+      });
+      this.stream = startupStream;
+
+      const streamStart = startupStream.start().then(() => {
+        if (this.isGenerationCurrent(generation)) markFastConnect("streamListenKey");
+      });
+      const clockReady = this.startupClockForGeneration(generation).then(() => {
+        if (this.isGenerationCurrent(generation)) markFastConnect("clockReady");
+      });
+      const metadataReady = readWithRetry("exchangeInfo", () => this.metadata.ensureLoaded(false)).then(() => {
+        if (!this.isGenerationCurrent(generation)) return;
+        this.applyExchangeRateLimits();
+        markFastConnect("metadataReady");
+      });
+      const positionModeReady = readWithRetry("position mode", () => this.rest.getPositionMode()).then((mode) => {
+        if (!this.isGenerationCurrent(generation)) return;
+        const hedge = mode.dualSidePosition === true;
+        setHealthSignal({
+          positionMode: {
+            mode: hedge ? "hedge" : "one-way",
+            checkedAt: Date.now(),
+            error: hedge ? "Hedge position mode is enabled; expected one-way mode" : null,
+          },
+        });
+        if (hedge) {
+          log.error("unexpected Binance position mode; live submissions disabled", { expected: "one-way", actual: "hedge" });
+        }
+        markFastConnect("positionModeReady");
+      }).catch((err) => {
+        if (!this.isGenerationCurrent(generation)) return;
+        setHealthSignal({ positionMode: { mode: "unknown", checkedAt: Date.now(), error: String(err) } });
+        log.error("could not verify Binance position mode; live submissions disabled", { error: String(err) });
+      });
+      const snapshotReady = this.snapshotFast(generation).then(() => {
+        if (this.isGenerationCurrent(generation)) markFastConnect("dataLoaded");
+      });
+
+      await Promise.all([streamStart, clockReady, metadataReady, positionModeReady, snapshotReady, channelStart]);
+      this.assertGeneration(generation);
+
+      // Background work: metadata refresh, leverage brackets, recon, history, income.
+      this.metadata.refreshLeverageBrackets().catch((err) => {
+        if (this.isGenerationCurrent(generation)) log.warn("leverage brackets unavailable", { error: String(err) });
+      });
+      void this.metadata.ensureLoaded(true).catch((err) => {
+        if (this.isGenerationCurrent(generation)) log.warn("exchange metadata refresh failed", { error: String(err) });
+      });
+      void (async () => {
+        try {
+          await this.recon.run("startup");
+          if (this.isGenerationCurrent(generation)) markFastConnect("reconReady");
+        } catch (err) {
+          if (this.isGenerationCurrent(generation)) log.error("startup reconciliation failed", { error: String(err) });
+        }
+      })();
+      this.reconTimer = setInterval(() => {
+        if (!this.isGenerationCurrent(generation)) return;
+        void this.recon.run("interval").catch((err) => {
+          if (this.isGenerationCurrent(generation)) log.error("reconciliation crash", { error: String(err) });
+        });
+      }, this.cfg.reconIntervalMs);
+      void (async () => {
+        try {
+          hydrateFillsFromLog(this.persistenceProfile);
+          const symbols = historySymbols(this.persistenceProfile, liveState().positions.keys());
+          await backfillHistoricalOrders(this.rest, symbols, this.persistenceProfile);
+          if (!this.isGenerationCurrent(generation)) return;
+          hydrateHistoricalOrders(this.persistenceProfile);
+          markFastConnect("historyReady");
+        } catch (err) {
+          log.warn("history hydration failed", { error: String(err) });
+        }
+      })();
+      void this.syncIncome("startup", generation).then(() => {
+        if (this.isGenerationCurrent(generation)) markFastConnect("incomeReady");
+      });
+      publishLive("account-update", { at: Date.now() });
+      this.markPriceStream.syncSymbols([...liveState().positions.keys()]);
+      setHealthSignal({ markPrice: this.markPriceSignal() });
+      this.markPriceTimer = setTimeout(
+        () => this.markPriceLoop(),
+        this.cfg.markPriceIntervalMs ?? MARK_PRICE_REFRESH_MS_FALLBACK,
+      );
+      this.status = "ready";
+      markFastConnect("ready");
+      this.startFastTradePublisher(generation);
+      void this.fastProtection?.sweepOrphans();
+      if (this.fastOrphanTimer) clearInterval(this.fastOrphanTimer);
+      this.fastOrphanTick = 0;
+      this.fastOrphanTimer = setInterval(() => {
+        if (!this.isGenerationCurrent(generation)) return;
+        // Safety net: retry stop resizes that failed on a slow/error response.
+        // resizePosition is local-only when the cached legs already match.
+        for (const symbol of liveState().positions.keys()) {
+          void this.fastProtection?.resizePosition(symbol).catch(() => undefined);
+        }
+        // Local vs exchange check every tick; regular-order check and orphan
+        // sweep every 3rd tick (9 s) to keep the REST budget free.
+        void this.checkFastStateConsistency(generation, this.fastOrphanTick === 0).catch(() => undefined);
+        this.fastOrphanTick = (this.fastOrphanTick + 1) % 3;
+        if (this.fastOrphanTick === 0) {
+          void this.fastProtection?.sweepOrphans().catch(() => undefined);
+        }
+      }, 3000);
+      this.scheduleRetention(RETENTION_INITIAL_DELAY_MS);
+      this.heartbeatMonitor?.stop();
+      this.heartbeatMonitor = createHeartbeatMonitor({
+        url: this.cfg.heartbeatUrl,
+        isActive: () => this.status === "ready" && this.isGenerationCurrent(generation),
+      });
+      this.startClockRefresh(generation);
+      updateTradingGauges();
+      trackSystemStart(this.cfg.env);
+      setHealthSignal({ brokerStatus: "ready", brokerError: null });
+      audit("system", "live.manager.started", { env: this.cfg.env, fastExecution: true }, undefined, this.persistenceProfile);
+      log.info("live manager ready (fast path)", { env: this.cfg.env });
+    } catch (err) {
+      if (this.isGenerationCurrent(generation)) {
+        await this.cleanupRuntimeAndWait();
+      } else {
+        await startupStream?.stopAndWait();
+      }
+      if (!this.isGenerationCurrent(generation)) return;
+      this.status = "error";
+      this.error = err instanceof BinanceApiError
+        ? err.exchangeMsg
+        : err instanceof TransportTimeoutError
+          ? "Binance request timed out"
+          : err instanceof StreamLeaseUnavailableError
+            ? err.message
+            : err instanceof CircuitBreakerOpenError
+              ? `Circuit ${err.circuitName} is open; wait for it to reset and retry`
+              : err instanceof Error && err.message
+                ? err.message
+                : "Binance connection failed";
+      setHealthSignal({ managerRunning: false, brokerStatus: "error", brokerError: this.error });
+      audit("system", "live.manager.error", { error: this.error }, undefined, this.persistenceProfile);
+      alert("manager_error", { error: this.error });
+      log.error("live manager failed to start (fast path)", { error: this.error, raw: String(err) });
+      throw err;
+    }
+  }
+
+  /** Same state application as snapshot(), with retried reads and serialized calls. */
+  private snapshotFast(generation: number): Promise<void> {
+    const run = this.fastSnapshotTail.catch(() => undefined).then(() => this.runSnapshotFast(generation));
+    this.fastSnapshotTail = run.catch(() => undefined);
+    return run;
+  }
+
+  private async runSnapshotFast(generation: number): Promise<void> {
+    const readSeq = beginAuthoritativeRead();
+    const [account, positions, openOrders] = await Promise.all([
+      readWithRetry("account", () => this.rest.getAccount()),
+      readWithRetry("positions", () => this.rest.getPositionRisk()),
+      readWithRetry("open orders", () => this.rest.getOpenOrders()),
+    ]);
+    const symbols = new Set(openOrders.map((order) => order.symbol));
+    for (const position of positions) {
+      if (Number(position.positionAmt) !== 0) symbols.add(position.symbol);
+    }
+    for (const intent of findActiveIntents(this.persistenceProfile)) {
+      if (intent.kind === "algo") symbols.add(intent.symbol);
+    }
+    for (const intent of listProtectionIntents(this.persistenceProfile)) symbols.add(intent.symbol);
+    const perSymbol = await Promise.all([...symbols].map((symbol) =>
+      readWithRetry("open algo orders", () => this.rest.getOpenAlgoOrders(symbol)).then((orders) => {
+        markAlgoStateFresh(symbol);
+        return orders;
+      }),
+    ));
+    if (!this.isGenerationCurrent(generation)) return;
+    applyAccountSnapshot(account);
+    applyPositionSnapshot(positions, Date.now(), readSeq);
+    this.syncMarkPriceSubscriptions();
+    applyOpenOrdersSnapshot(openOrders, perSymbol.flat(), Date.now(), readSeq);
+    updateTradingGauges();
+    setHealthSignal({ snapshot: { fetchedAt: Date.now() } });
+    publishLive("snapshot", { at: Date.now() });
+  }
+
+  /**
    * Periodic clock resync.
    *
    * Runs at half the staleness threshold so the signal can never go stale
@@ -524,6 +1255,7 @@ export class BinanceLiveManager {
    */
   private startClockRefresh(generation: number): void {
     if (this.clockTimer) clearInterval(this.clockTimer);
+    const refreshMs = this.cfg.fastExecution ? FAST_CLOCK_REFRESH_MS : CLOCK_REFRESH_MS;
     this.clockTimer = setInterval(() => {
       if (!this.isGenerationCurrent(generation)) return;
       void (async () => {
@@ -535,7 +1267,7 @@ export class BinanceLiveManager {
           }
         }
       })();
-    }, CLOCK_REFRESH_MS);
+    }, refreshMs);
   }
 
   stop(): void {
@@ -666,6 +1398,8 @@ export class BinanceLiveManager {
 
   /** Exchange truth into memory; the authoritative snapshot path. */
   async snapshot(generation = this.lifecycleGeneration): Promise<void> {
+    if (this.cfg.fastExecution) return this.snapshotFast(generation);
+    const readSeq = beginAuthoritativeRead();
     const [account, positions, openOrders] = await Promise.all([
       this.rest.getAccount(),
       this.rest.getPositionRisk(),
@@ -686,9 +1420,9 @@ export class BinanceLiveManager {
     }
     if (!this.isGenerationCurrent(generation)) return;
     applyAccountSnapshot(account);
-    applyPositionSnapshot(positions);
+    applyPositionSnapshot(positions, Date.now(), readSeq);
     this.syncMarkPriceSubscriptions();
-    applyOpenOrdersSnapshot(openOrders, algoOrders);
+    applyOpenOrdersSnapshot(openOrders, algoOrders, Date.now(), readSeq);
     updateTradingGauges();
     setHealthSignal({ snapshot: { fetchedAt: Date.now() } });
     publishLive("snapshot", { at: Date.now() });
@@ -759,12 +1493,13 @@ export class BinanceLiveManager {
   }
 
   private async refreshAlgoOrdersOnce(symbol: string, generation: number): Promise<void> {
+    const readSeq = beginAuthoritativeRead();
     const [openOrders, algoOrders] = await Promise.all([
       this.rest.getOpenOrders(symbol),
       this.rest.getOpenAlgoOrders(symbol),
     ]);
     if (!this.isGenerationCurrent(generation)) return;
-    applySymbolOpenOrdersSnapshot(symbol, openOrders, algoOrders);
+    applySymbolOpenOrdersSnapshot(symbol, openOrders, algoOrders, Date.now(), readSeq);
     markAlgoStateFresh(symbol);
     updateTradingGauges();
     publishLive("snapshot", { at: Date.now(), symbol });
@@ -828,17 +1563,23 @@ export class BinanceLiveManager {
       do {
         this.accountUpdateSnapshotPending = false;
         const revision = this.accountUpdateSnapshotRevision;
+        const readEpoch = getMutationEpoch();
+        const readSeq = beginAuthoritativeRead();
         const [account, positions] = await Promise.all([
           this.rest.getAccount(),
           this.rest.getPositionRisk(),
         ]);
         if (!this.isGenerationCurrent(generation)) return;
+        if (getMutationEpoch() !== readEpoch) {
+          this.accountUpdateSnapshotPending = true;
+          continue;
+        }
         if (revision !== this.accountUpdateSnapshotRevision) {
           this.accountUpdateSnapshotPending = true;
           continue;
         }
         applyAccountSnapshot(account);
-        applyPositionSnapshot(positions);
+        applyPositionSnapshot(positions, Date.now(), readSeq);
         this.syncMarkPriceSubscriptions();
         updateTradingGauges();
         publishLive("snapshot", { at: Date.now() });
@@ -863,15 +1604,32 @@ export class BinanceLiveManager {
     // closePosition legs are cancelled right after the state lock is released,
     // as part of this event instead of waiting for a later reconciliation.
     const orphanSymbols: string[] = [];
-    const finish = () => this.cleanupOrphanedConditionalOrders(orphanSymbols, generation, "closing-fill");
+    const resizedSymbols: string[] = [];
+    const finish = () => {
+      const old = this.cleanupOrphanedConditionalOrders(orphanSymbols, generation, "closing-fill");
+      if (this.fastProtection) {
+        if (orphanSymbols.length > 0) void this.fastProtection.sweepOrphans();
+        for (const s of new Set(resizedSymbols)) {
+          if (!orphanSymbols.includes(s)) void this.fastProtection.resizePosition(s).catch(() => undefined);
+        }
+      }
+      if (this.cfg.fastExecution) {
+        try {
+          publishFastState(this);
+        } catch {
+          // State push is best effort; the next event or poll heals it.
+        }
+      }
+      return old;
+    };
     const result = withRiskMutationSync(() => {
       if (!this.isGenerationCurrent(generation)) return;
-      this.processEventUnlocked(ev, orphanSymbols);
+      this.processEventUnlocked(ev, orphanSymbols, resizedSymbols);
     });
     return result instanceof Promise ? result.then(finish) : finish();
   }
 
-  private processEventUnlocked(ev: UserStreamEvent, orphanSymbols: string[] = []): void {
+  private processEventUnlocked(ev: UserStreamEvent, orphanSymbols: string[] = [], resizedSymbols: string[] = []): void {
     assertPersistenceProfile(this.persistenceProfile);
     const db = getDb();
     const dedupeKey = streamEventDedupeKey(ev);
@@ -984,7 +1742,10 @@ export class BinanceLiveManager {
           symbol: orderEv.o.s,
           fills: persistedFills,
         });
-        if (persistedFills.length > 0) publishLive("fills", persistedFills);
+        if (persistedFills.length > 0) {
+          publishLive("fills", persistedFills);
+          resizedSymbols.push(o.s);
+        }
       } else if (ev.e === "ALGO_UPDATE") {
         const triggeredCloseSymbol = this.processAlgoUpdate(ev as AlgoUpdateEvent);
         if (triggeredCloseSymbol) orphanSymbols.push(triggeredCloseSymbol);
@@ -993,9 +1754,13 @@ export class BinanceLiveManager {
         if (ev.e === "ACCOUNT_UPDATE") {
           const accountEv = ev as AccountUpdateEvent;
           const positionAmountChanged = applyAccountEvent(accountEv);
+          if (positionAmountChanged) resizedSymbols.push(...accountEv.a.P.map((p) => p.s));
           updateTradingGauges();
           publishLive("account-update", { at: Date.now() });
-          if (positionAmountChanged) this.scheduleAccountUpdateSnapshot();
+          // Fast path: no extra REST snapshot fetch on account updates; the
+          // next reconciliation refreshes margin and the order responses
+          // already carry the new state.
+          if (positionAmountChanged && !this.cfg.fastExecution) this.scheduleAccountUpdateSnapshot();
           // Going flat abandons the untriggered closePosition leg: clean it up
           // after the state lock is released (never inside the event lock).
           const flatSymbols = accountEv.a.P.filter((p) => Number(p.pa) === 0).map((p) => p.s);
@@ -1398,6 +2163,38 @@ export class BinanceLiveManager {
       uncertainIntents,
       commissionAssetsUnpriced: daily.commissionPricesMissing,
     };
+  }
+
+  /**
+   * Fast-path panic flatten: reduce-only market closes via the fast order
+   * channel for cached positions, then the exchange-authoritative emergency
+   * flatten for anything still open and all remaining stops. Uses REST only,
+   * so it works when the user-data/chart stream is down.
+   */
+  async fastFlattenAll(triggeredBy: string): Promise<EmergencyFlattenSummary> {
+    const cached = [...liveState().positions.keys()];
+    const fastClosed: EmergencyFlattenSummary["closedPositions"] = [];
+    for (const symbol of cached) {
+      try {
+        const res = await this.fastOrders?.close(symbol);
+        if (res?.ok) {
+          fastClosed.push({
+            symbol,
+            result: { ok: true, clientOrderId: res.clientOrderId, status: res.status, exchangeOrderId: res.exchangeOrderId },
+          });
+        }
+      } catch {
+        // Fall through to the emergency path below.
+      }
+    }
+    const summary = await this.emergencyFlatten(triggeredBy);
+    summary.closedPositions = [...fastClosed, ...summary.closedPositions];
+    try {
+      await this.fastProtection?.sweepOrphans();
+    } catch {
+      // Emergency flatten already reported its own failures.
+    }
+    return summary;
   }
 
   async emergencyFlatten(triggeredBy: string): Promise<EmergencyFlattenSummary> {

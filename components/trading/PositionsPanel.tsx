@@ -12,6 +12,7 @@ import {
   dispatchClosePosition,
   dispatchRemoveProtection,
 } from "@/lib/trading/dispatch";
+import { useCanTrade } from "@/lib/trading/can-trade";
 import { formatNum, formatSignedNum, formatSignedUsd } from "@/lib/trading/format";
 import { PerformancePanel } from "@/components/trading/PerformancePanel";
 import { timezoneIana } from "@/lib/timezone";
@@ -413,6 +414,8 @@ export type PosRow = {
   markAgeMs?: number;
   markPriceStale?: boolean;
   protectionStatus?: "PROTECTED" | "UNPROTECTED";
+  /** Optimistic fill marker: quantity is not confirmed by the exchange yet. */
+  pending?: boolean;
 };
 
 export function computePosRows(
@@ -478,10 +481,12 @@ function PositionsTable({
   rows,
   live,
   mutationBlocked,
+  mutationReason = "Switching profile…",
 }: {
   rows: PosRow[];
   live: boolean;
   mutationBlocked: boolean;
+  mutationReason?: string;
 }) {
   return (
     <table className={`${TABLE} min-w-[940px]`}>
@@ -516,6 +521,11 @@ function PositionsTable({
                 <span className="flex items-center gap-1.5">
                   <span className="font-semibold">{formatTicker(p.symbol)}</span>
                   <SideBadge side={p.side} />
+                  {p.pending && (
+                    <Pill color="var(--app-warn)" title="Order acknowledged; waiting for the exchange position">
+                      pending
+                    </Pill>
+                  )}
                   {p.protectionStatus === "UNPROTECTED" && (
                     <Pill color="var(--app-down)" title="The recorded TP/SL protection is missing or could not be confirmed">
                       Unprotected
@@ -544,7 +554,7 @@ function PositionsTable({
                     <ActionButton
                       tone="warn"
                       disabled={mutationBlocked}
-                      title={mutationBlocked ? "Switching profile…" : "Cancel all TP/SL orders for this position"}
+                      title={mutationBlocked ? mutationReason : "Cancel all TP/SL orders for this position"}
                       onClick={() => {
                         if (window.confirm(`Remove all TP/SL protection for ${formatTicker(p.symbol)}?`)) {
                           void dispatchRemoveProtection(p.symbol);
@@ -556,8 +566,8 @@ function PositionsTable({
                   )}
                   <ActionButton
                     tone="danger"
-                    disabled={mutationBlocked}
-                    title={mutationBlocked ? "Switching profile…" : "Close this position at market"}
+                    disabled={mutationBlocked || p.pending === true}
+                    title={mutationBlocked ? mutationReason : "Close this position at market"}
                     onClick={() => {
                       void dispatchClosePosition(p.id);
                     }}
@@ -579,9 +589,11 @@ function PositionsTable({
 function OrdersTable({
   rows,
   mutationBlocked,
+  mutationReason = "Switching profile…",
 }: {
-  rows: Array<{ id: string; symbol: string; side: "buy" | "sell"; type: string; qty: number; price: number }>;
+  rows: Array<{ id: string; symbol: string; side: "buy" | "sell"; type: string; qty: number; price: number; pending?: boolean }>;
   mutationBlocked: boolean;
+  mutationReason?: string;
 }) {
   return (
     <table className={`${TABLE} min-w-[540px]`}>
@@ -602,20 +614,22 @@ function OrdersTable({
               <span className="font-semibold">{formatTicker(o.symbol)}</span>
             </td>
             <td className={TD}><SideBadge side={o.side} /></td>
-            <td className={`${TD} capitalize`}>{o.type}</td>
+            <td className={`${TD} capitalize`}>{o.type}{o.pending ? " · pending" : ""}</td>
             <td className={`${TD} text-right`}>{formatNum(o.qty)}</td>
             <td className={`${TD} text-right`}>{formatPrice(o.symbol, o.price)}</td>
             <td className={`${TD} text-right`}>
-              <ActionButton
-                tone="danger"
-                disabled={mutationBlocked}
-                title={mutationBlocked ? "Switching profile…" : "Cancel this order"}
-                onClick={() => {
-                  void dispatchCancelOrder(o.id);
-                }}
-              >
-                Cancel
-              </ActionButton>
+              {o.pending ? null : (
+                <ActionButton
+                  tone="danger"
+                  disabled={mutationBlocked}
+                  title={mutationBlocked ? mutationReason : "Cancel this order"}
+                  onClick={() => {
+                    void dispatchCancelOrder(o.id);
+                  }}
+                >
+                  Cancel
+                </ActionButton>
+              )}
             </td>
           </tr>
         ))}
@@ -885,6 +899,9 @@ export function PositionsPanel() {
   const liveProfileId = useLiveStore((s) => s.profileId);
   const livePhase = useLiveStore((s) => s.phase);
   const liveReady = useLiveStore((s) => s.ready);
+  const pendingOrders = useLiveStore((s) => s.pendingOrders);
+  const pendingFills = useLiveStore((s) => s.pendingFills);
+  const gate = useCanTrade();
   const { live, liveAcc, liveFills, orders, positions, lastOf } = useTradingMetrics();
   const [orderFilter, setOrderFilter] = useState<OrderFilter>("all");
 
@@ -923,19 +940,58 @@ export function PositionsPanel() {
     setHistory(null);
   }, [liveProfileId]);
 
-  const mutationBlocked = livePhase === "switching";
+  const mutationBlocked = livePhase === "switching" || (gate.fast && !gate.canTrade);
+  const mutationReason = gate.fast && !gate.canTrade
+    ? `Syncing... ${gate.reason ?? "connecting"}`
+    : "Switching profile…";
   /** No account snapshot yet — ghost rows, never an empty table. */
   const waiting = live && !liveReady && liveAcc.fetchedAt == null;
 
   const posRows = computePosRows(positions, live, lastOf);
-  const ordRows = orders.map((o) => ({
-    id: o.id,
-    symbol: o.symbol,
-    side: o.side as "buy" | "sell",
-    type: o.type as string,
-    qty: o.qty,
-    price: o.price,
-  }));
+  // Optimistic fill markers for symbols with no confirmed position yet.
+  const pendingPosRows: PosRow[] = pendingFills
+    .filter((p) => !positions.some((q) => q.symbol === p.symbol))
+    .map((p) => {
+      const last = lastOf(p.symbol);
+      const qty = Math.abs(p.qty);
+      return {
+        id: `pending-${p.symbol}`,
+        symbol: p.symbol,
+        side: p.side === "buy" ? "long" : "short",
+        entry: last,
+        qty,
+        tp: null,
+        sl: null,
+        liq: null,
+        leverage: 1,
+        last,
+        pnl: 0,
+        notional: qty * last,
+        margin: 0,
+        pending: true,
+      };
+    });
+  const allPosRows = [...posRows, ...pendingPosRows];
+  const ordRows = [
+    ...pendingOrders.map((p) => ({
+      id: p.clientOrderId,
+      symbol: p.symbol,
+      side: p.side,
+      type: p.type as string,
+      qty: p.qty,
+      price: p.price,
+      pending: true,
+    })),
+    ...orders.map((o) => ({
+      id: o.id,
+      symbol: o.symbol,
+      side: o.side as "buy" | "sell",
+      type: o.type as string,
+      qty: o.qty,
+      price: o.price,
+      pending: false,
+    })),
+  ];
 
   // Performance stays on the confirmed fill feed (FIFO round-trips).
   const perfRows: OrderHistoryEntry[] = live
@@ -960,7 +1016,7 @@ export function PositionsPanel() {
   const tabTitle = PANEL_TAB_TITLE[tab as keyof typeof PANEL_TAB_TITLE] ?? "Positions";
   const tabCount =
     tab === "positions"
-      ? `${posRows.length} open`
+      ? `${allPosRows.length} open`
       : tab === "orders"
         ? `${ordRows.length} working`
         : tab === "orderHistory"
@@ -1019,13 +1075,13 @@ export function PositionsPanel() {
         {tab === "positions" ? (
           waiting ? (
             <PanelWaiting label="Loading your account" rows={6} className="px-3 py-2" />
-          ) : posRows.length === 0 ? (
+          ) : allPosRows.length === 0 ? (
             <PanelEmpty
               text="No open positions right now."
               hint="Open a trade and it will show up here."
             />
           ) : (
-            <PositionsTable rows={posRows} live={live} mutationBlocked={mutationBlocked} />
+            <PositionsTable rows={allPosRows} live={live} mutationBlocked={mutationBlocked} mutationReason={mutationReason} />
           )
         ) : null}
 
@@ -1038,7 +1094,7 @@ export function PositionsPanel() {
               hint="Limit and stop orders stay here until they fill."
             />
           ) : (
-            <OrdersTable rows={ordRows} mutationBlocked={mutationBlocked} />
+            <OrdersTable rows={ordRows} mutationBlocked={mutationBlocked} mutationReason={mutationReason} />
           )
         ) : null}
 

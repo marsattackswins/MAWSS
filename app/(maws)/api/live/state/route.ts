@@ -2,6 +2,7 @@ import { accountDto, accountMetricsDto, fillsDto, ordersDto, positionsDto } from
 import { serverConfig } from "@/lib/server/env/config";
 import { authenticate, isAuthFailure, jsonError, jsonOk } from "@/lib/server/http/guards";
 import { localDevEnabled } from "@/lib/server/auth/local-dev";
+import { currentTradeGate, tradeStatePayload } from "@/lib/server/binance/fast/state-push";
 
 export const dynamic = "force-dynamic";
 
@@ -28,5 +29,6 @@ export async function GET(req: Request): Promise<Response> {
     positions: positionsDto(),
     orders: ordersDto(),
     fills: fillsDto(50),
+    ...tradeStatePayload(currentTradeGate()),
   });
 }

@@ -115,13 +115,20 @@ export class BinanceRestClient {
     query: string,
     headers: Record<string, string>,
     bypassBreaker = false,
+    signed?: { params: Record<string, string | number>; recvWindow: number },
   ): Promise<unknown> {
     const operation = async () => {
       if (this.ipBanNeedsOperatorReset || Date.now() < this.ipBanUntil) {
         throw new BinanceApiError(418, "Local Binance IP-ban pause is active; confirm the ban has expired before restarting MAWS", 418, path);
       }
       await this.limiter.acquire();
-      const url = `${this.host()}${path}${query ? `?${query}` : ""}`;
+      // Sign AFTER the limiter wait: a request that queued for a rate-limit
+      // slot must not carry a timestamp that is already older than recvWindow
+      // when it is finally sent (that caused spurious -1021 rejections).
+      const finalQuery = signed
+        ? signedQuery(signed.params, this.cfg.binanceApiSecret ?? "", getTimestamp(), signed.recvWindow)
+        : query;
+      const url = `${this.host()}${path}${finalQuery ? `?${finalQuery}` : ""}`;
       let res;
       try {
         res = await this.http.request({ method, url, headers, timeoutMs: this.timeoutMs });
@@ -157,13 +164,16 @@ export class BinanceRestClient {
     params: Record<string, string | number> = {},
     retriedAfterResync = false,
     bypassBreaker = false,
+    recvWindowOverride?: number,
   ): Promise<T> {
     if (!this.cfg.binanceApiKey || !this.cfg.binanceApiSecret) {
       throw new Error("Binance credentials are not configured");
     }
-    const query = signedQuery(params, this.cfg.binanceApiSecret, getTimestamp(), this.cfg.recvWindowMs);
     try {
-      return (await this.raw(method, path, query, { "X-MBX-APIKEY": this.cfg.binanceApiKey }, bypassBreaker)) as T;
+      return (await this.raw(method, path, "", { "X-MBX-APIKEY": this.cfg.binanceApiKey }, bypassBreaker, {
+        params,
+        recvWindow: recvWindowOverride ?? this.cfg.recvWindowMs,
+      })) as T;
     } catch (err) {
       if (err instanceof BinanceApiError && err.httpStatus === 418) {
         log.error("Binance HTTP 418 received; submissions paused until Retry-After expires", {
@@ -190,7 +200,10 @@ export class BinanceRestClient {
       if (err instanceof BinanceApiError && err.code === ERR_TIMESTAMP && !retriedAfterResync) {
         log.warn("timestamp rejected (-1021); resyncing clock and retrying once", { path });
         await this.resyncClock();
-        return this.signedRequest<T>(method, path, params, true, bypassBreaker);
+        // A slow network can deliver a valid request after the normal
+        // recvWindow; retry once with a wider window (Binance allows up to 60s).
+        const wideWindow = Math.max(this.cfg.recvWindowMs, 30_000);
+        return this.signedRequest<T>(method, path, params, true, bypassBreaker, wideWindow);
       }
       throw err;
     }

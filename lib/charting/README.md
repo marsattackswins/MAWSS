@@ -11,17 +11,21 @@ Layout is upstream's `src/` flattened into this folder (`Vela.ts`, `core/`,
 
 Local changes on top of upstream v0.8.1:
 
+- **Volume indicator: "Show settings in legend", "Show values in legend", "Labels on price scale" settings.** The volume indicator already had the first two output-value toggles; this adds the third (`scaleLabelsInput()`, key `labelsOnPriceScale`, off by default). Because volume columns draw via a bespoke renderer canvas layer (not a model series), the standard `seriesShownOn(s, 'priceScale')` chip loop in `ChromeRenderer.drawIndicatorValueChips` cannot reach them. The fix adds a dedicated block after that loop: when `scene.volumeLayer.scaleLabels` is true it reads the latest bar's volume, mirrors the `VolumeRenderer`'s own visible-range max-volume scale to compute the chip's Y position, formats the value with `formatCompactValue` (K/M/B), and draws a filled chip in the last bar's up/down color using the same chip geometry as indicator series chips. `VolumeLayerData` gains an optional `scaleLabels` field; `volumeLayerData()` reads the input; `ChromeRenderer` imports `formatCompactValue` from `ticks.ts`. `core/model/volume-layers.ts`, `core/native-indicators/volume/VolumeIndicator.ts`, `renderers/native/chrome/ChromeRenderer.ts`.
+
 - **Countdown-to-bar-close chip uses an outlined style.** Instead of a solid
   colored fill, the countdown chip under the last-price label (and when shown
   alone) paints the live axis background with a 1 px border in the price
   element's color and contrast-picked text (`renderers/native/chrome/ChromeRenderer.ts`
   `drawPriceLineAndCountdown`). Covered by `test/chrome-countdown-outline.test.ts`.
 
-- **Zoomed-out candles aggregate to a coarser timeframe.** When the base candles get too
-  tight to show bodies on screen (`bodySpacing` below the candle body threshold), the price
-  series draws wall-clock bucket candles from a standard coarser ladder (1m → 5m → 15m →
-  30m → 1h → 4h → 1d, …), centered over the base bars they cover and styled by the same
-  candle cosmetics; the chart timeframe stays the base one. Hovering reads the aggregated
+- **Zoomed-out candles aggregate to a coarser timeframe (1m charts only, capped at 15m).** When
+  the base candles on a 1m chart get too tight to show bodies on screen (`bodySpacing` below
+  the candle body threshold), the price series draws wall-clock bucket candles from a capped
+  coarser ladder (1m → 5m → 15m), centered over the base bars they cover and styled by
+  the same candle cosmetics; the chart timeframe stays 1m, and zoom-out stops once 15m candles
+  reach `ZOOM_CANDLE_MIN_PITCH` (`0.3` px/base-bar). Non-1m timeframes do not aggregate.
+  Hovering reads the aggregated
   candle, the crosshair snaps to the bucket's center, and the status line appends
   `· zoomed out: 15m candles` to its venue/timeframe meta and shows the aggregated candle's
   OHLC/change (hover and resting). Pure logic in `renderers/native/core/zoom-candles.ts`;
@@ -49,8 +53,8 @@ Local changes on top of upstream v0.8.1:
   the price axis still fits whatever indicators are shown (`renderers/native/NativeRenderer.ts`
   `computeScales`).
 
-- **Deep history loads on demand while zooming out and trims while zooming in.** The configured
-  `bars` depth stays the baseline. When zooming out makes at least 75% of the loaded bars visible,
+- **Deep history loads on demand while zooming out (1m charts only) and trims while zooming in.** The configured
+  `bars` depth stays the baseline (and all non-1m timeframes remain locked to `bars`). On 1m charts, when zooming out makes at least 75% of the loaded bars visible,
   the engine fetches ONE older chunk (2,000 bars) in the background, preserves the viewport, and
   prepends it — up to a 10,000-bar ceiling (never below the configured depth). Zooming back in
   trims oldest bars beyond the viewport plus a 500-bar indicator warmup (debounced, keeping at

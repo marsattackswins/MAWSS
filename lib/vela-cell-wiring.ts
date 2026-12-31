@@ -154,10 +154,10 @@ function wireCrosshairAndViewport(chart: Vela, paneId: string): () => void {
  * native RendererControl proxy, which forwards to the real renderer; a surface the
  * renderer doesn't expose is a no-op, not an error.
  */
-function wireChartSettings(renderer: NativeRenderer): () => void {
+function wireChartSettings(renderer: NativeRenderer, chart: Vela): () => void {
   try {
     renderer.applyConfig(mawsToVelaConfig(useAppStore.getState().chartSettings));
-    renderer.applyFeature(
+    chart.renderer.set(
       "indicatorHighlight",
       indicatorHighlightFeature(useAppStore.getState().chartSettings),
     );
@@ -281,7 +281,15 @@ export function wireCell(ws: VelaWorkspace, cellId: string): () => void {
   );
 
   // Chart settings host sections + store echo.
-  offs.push(wireChartSettings(renderer));
+  offs.push(wireChartSettings(renderer, chart));
+
+  // Main chart starts with price-axis auto-fit disabled by default (free vertical pan
+  // once the initial bar range is framed; study panes keep their own autoscale).
+  try {
+    chart.renderer.set("autoScale", { pane: "price", value: false });
+  } catch {
+    /* renderer without the autoScale seam */
+  }
 
   // Replay events → store (the workspace replay drives all cells; the store
   // mirrors the ACTIVE cell's cursor so overlays + the bar UI follow).

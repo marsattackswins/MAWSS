@@ -28,6 +28,11 @@ function bumpEpoch(): void {
   mutationEpoch += 1;
 }
 
+/** Marks a fast-path mutation so in-flight reconciliation/snapshot reads are stale. */
+export function bumpMutationEpoch(): void {
+  bumpEpoch();
+}
+
 function acquire(priority: "normal" | "high"): Promise<void> {
   if (!active) {
     active = true;

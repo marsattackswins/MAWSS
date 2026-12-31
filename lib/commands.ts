@@ -149,6 +149,8 @@ export type CommandContext = {
   cancelOrder: (id: string) => void;
   /** Guarded broker dispatch: close one symbol's position at market. */
   closePosition: (idOrSymbol: string) => void;
+  /** Panic flatten: close every position at market, then cancel all stops. */
+  flattenAll: () => Promise<void>;
 };
 
 export type CommandDef = {
@@ -320,7 +322,7 @@ function flattenAllPositions(ctx: CommandContext): void {
     `Flatten ${open.length} open position${open.length === 1 ? "" : "s"} (${symbols.join(", ")}) at market?`,
   );
   if (!ok) return;
-  for (const symbol of symbols) ctx.closePosition(symbol);
+  void ctx.flattenAll();
 }
 
 function switchRelative(ctx: CommandContext, delta: 1 | -1): void {
@@ -738,9 +740,9 @@ export const COMMANDS: readonly CommandDef[] = [
   },
   {
     id: "trade.flatten",
-    label: "Flatten all positions",
+    label: "Flatten all positions (panic)",
     category: "Trading",
-    defaultShortcut: null,
+    defaultShortcut: { key: "f", ctrl: true, alt: true, shift: true },
     run: flattenAllPositions,
   },
 ];

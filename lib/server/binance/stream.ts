@@ -351,6 +351,12 @@ export class UserDataStream {
     this.pingTimer = this.timers.setTimeout(check, SERVER_PING_INTERVAL_MS);
   }
 
+  /** Test harness only: drop the live socket and hold reconnect back ~30 s. */
+  forceDropForTest(): void {
+    this.reconnectAttempt = 5;
+    this.dropSocketAndReconnect();
+  }
+
   /** Abandons the current socket and reconnects with the same listen key. */
   private dropSocketAndReconnect(): void {
     const ws = this.ws;

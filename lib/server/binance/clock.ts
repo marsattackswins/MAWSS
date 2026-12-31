@@ -79,6 +79,16 @@ export async function syncClock(
     if (best === null || rtt < best.rtt) best = { offset: serverTime - (t0 + t1) / 2, rtt };
   }
   if (isCurrent && !isCurrent()) throw new Error("clock sync cancelled");
+  // A very slow sample (demo/testnet latency spikes) has a huge ±RTT/2 error
+  // and can corrupt a good offset by many seconds. Keep the existing offset
+  // when the best sample RTT is untrustworthy.
+  const MAX_TRUSTED_RTT_MS = 3000;
+  if (best!.rtt > MAX_TRUSTED_RTT_MS && state) {
+    log.warn("clock sync sample too slow; keeping existing offset", { rttMs: best!.rtt, offsetMs: state.offsetMs });
+    state = { ...state, updatedAt: Date.now() };
+    setHealthSignal({ clock: state });
+    return state;
+  }
   const offsetMs = Math.round(best!.offset);
   state = {
     offsetMs,

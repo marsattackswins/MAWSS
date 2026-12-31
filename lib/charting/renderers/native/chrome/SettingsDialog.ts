@@ -229,7 +229,7 @@ ${overlayScrollbarCss('.vela-sd-rail', 6)}
 .vela-sd-hide{display:none !important;}
 /* Two-pane settings: each section group lives intact on one page; groups split
    across the left and right pages like an open book. */
-.vela-sd-pages{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:32px;align-items:start;}
+.vela-sd-pages{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:20px;align-items:start;}
 .vela-sd-page{display:flex;flex-direction:column;gap:16px;min-width:0;}
 /* Each settings group is a bordered block so its bounds are clear. */
 .vela-settings-block{border:1px solid var(--vela-border);border-radius:10px;padding:14px 16px;background:color-mix(in srgb,var(--vela-fg) 2.5%,transparent);}
@@ -562,19 +562,21 @@ export class SettingsDialog {
                 (el) => getComputedStyle(el).display !== 'none',
             ) as HTMLElement[];
             if (tabs.length === 0) return;
-            // Measure the laid-out span from the first pill's left edge to the last pill's
-            // right edge (works even when the row is currently clipped), then add the
-            // rail's real padding and the panel border. This is exact for any font or gap.
+            // Measure the tabs' natural summed width + gaps + rail padding + panel border
+            // (not first.left..last.right, because justify-content:space-between stretches
+            // the tabs across whatever width the panel currently has). Keep at least 680px
+            // so the two-column pages have comfortable breathing room.
             const railStyle = getComputedStyle(rail);
             const panelStyle = getComputedStyle(ui.panel);
-            const railLeft = rail.getBoundingClientRect().left;
-            const first = tabs[0]!.getBoundingClientRect();
-            const last = tabs[tabs.length - 1]!.getBoundingClientRect();
+            const padLeft = parseFloat(railStyle.paddingLeft) || 0;
             const padRight = parseFloat(railStyle.paddingRight) || 0;
+            const gap = parseFloat(railStyle.columnGap || railStyle.gap) || 0;
             const borderX =
                 (parseFloat(panelStyle.borderLeftWidth) || 0) +
                 (parseFloat(panelStyle.borderRightWidth) || 0);
-            let needed = Math.ceil((first.left - railLeft) + (last.right - first.left) + padRight + borderX);
+            const tabsWidth = tabs.reduce((sum, el) => sum + el.getBoundingClientRect().width, 0)
+                + gap * Math.max(0, tabs.length - 1);
+            let needed = Math.max(680, Math.ceil(tabsWidth + padLeft + padRight + borderX));
             const hostW = Math.floor(this.container.clientWidth || 0);
             const maxW = hostW > 0 ? Math.max(280, hostW - 16) : 0;
             if (maxW > 0) {
@@ -584,6 +586,7 @@ export class SettingsDialog {
             }
             ui.panel.style.width = `${needed}px`;
             // If the browser was still holding a narrower clamp, grow by the exact overflow.
+            const last = tabs[tabs.length - 1]!.getBoundingClientRect();
             const over = last.right - (rail.getBoundingClientRect().right - padRight);
             if (over > 0.5) {
                 needed += Math.ceil(over) + 1;

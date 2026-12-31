@@ -1,5 +1,6 @@
 "use client";
 
+import { OrderPanel } from "@/components/trading/OrderPanel";
 import { PositionsPanel, TradingMetrics } from "@/components/trading/PositionsPanel";
 import { liveApi } from "@/lib/live/api";
 import { disconnectLiveBroker, profileLabel, profilePhaseLabel } from "@/lib/live/bridge";
@@ -125,7 +126,7 @@ export function hasConfirmedBroker(
   live: LiveAttachmentSnapshot,
 ): boolean {
   if (connected !== "binance" || !live.attached) return false;
-  return (live.phase === "ready" && live.ready) || live.phase === "switching";
+  return live.phase === "ready" || live.phase === "degraded" || live.phase === "switching";
 }
 
 type StatusTone = "blue" | "green" | "yellow" | "red";
@@ -1164,6 +1165,7 @@ export function BottomPanel() {
   const setBottomHeight = useAppStore((s) => s.setBottomHeight);
   const tab = useAppStore((s) => s.bottomTab);
   const toggleBottomTab = useAppStore((s) => s.toggleBottomTab);
+  const orderPanelSide = useAppStore((s) => s.orderPanelSide);
   const fallbackHeightLimit =
     typeof window === "undefined" ? 160 : Math.round(window.innerHeight / 2);
   const [heightLimit, setHeightLimit] = useState(fallbackHeightLimit);
@@ -1224,8 +1226,12 @@ export function BottomPanel() {
               window.addEventListener("mouseup", up);
             }}
           />
-          <div className="min-h-0 flex-1 pb-[32px]">
-            <PositionsPanel />
+          <div className="flex min-h-0 flex-1 pb-[32px]">
+            {orderPanelSide === "left" ? <OrderPanel /> : null}
+            <div className="min-h-0 min-w-0 flex-1">
+              <PositionsPanel />
+            </div>
+            {orderPanelSide === "right" ? <OrderPanel /> : null}
           </div>
         </>
       ) : null}

@@ -324,16 +324,10 @@ export function createChartSlice(set: RootSet, get: RootGet): ChartSlice {
       const visible = new Set(
         state.panes.slice(0, state.layoutCount).map((p) => p.id),
       );
-      const touched = state.panes
-        .filter((p) => (syncAll && visible.has(p.id)) || p.id === id)
-        .map((p) => p.id);
-      const autoScaleByPane = { ...state.autoScaleByPane };
-      for (const pid of touched) autoScaleByPane[pid] = true;
       set({
         panes: state.panes.map((p) =>
           (syncAll && visible.has(p.id)) || p.id === id ? { ...p, symbol } : p,
         ),
-        autoScaleByPane,
         searchOpen: false,
       });
     },
@@ -344,16 +338,10 @@ export function createChartSlice(set: RootSet, get: RootGet): ChartSlice {
       const visible = new Set(
         state.panes.slice(0, state.layoutCount).map((p) => p.id),
       );
-      const touched = state.panes
-        .filter((p) => (syncAll && visible.has(p.id)) || p.id === id)
-        .map((p) => p.id);
-      const autoScaleByPane = { ...state.autoScaleByPane };
-      for (const pid of touched) autoScaleByPane[pid] = true;
       set({
         panes: state.panes.map((p) =>
           (syncAll && visible.has(p.id)) || p.id === id ? { ...p, timeframe } : p,
         ),
-        autoScaleByPane,
       });
     },
     addIndicator: (type, paneId) => {

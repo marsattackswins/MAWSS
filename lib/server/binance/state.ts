@@ -56,6 +56,10 @@ export interface LivePosition {
   /** Last authoritative position-risk snapshot (includes liquidation price). */
   riskSnapshotFetchedAt?: number;
   updatedAt: number;
+  /** Exchange update time of the newest optimistic fast fill (order response). */
+  fastFillUpdateTime?: number;
+  /** Exchange order id of that fast fill, for ordering diagnostics/tests. */
+  fastFillOrderId?: number;
 }
 
 export interface LiveOrder {
@@ -96,12 +100,24 @@ export interface LiveFill {
   source: "stream" | "rest";
 }
 
+export interface PendingFill {
+  orderId: number | null;
+  side: "BUY" | "SELL";
+  qty: string;
+  price: string;
+  at: number;
+  /** Local arrival sequence of this marker. */
+  seq: number;
+}
+
 export interface LiveState {
   account: LiveAccount | null;
   positions: Map<string, LivePosition>;
   openOrders: Map<string, LiveOrder>;
   orders: Map<string, LiveOrder>;
   fills: LiveFill[];
+  /** Optimistic fill markers. They never write a confirmed position quantity. */
+  pendingFills: Map<string, PendingFill[]>;
   lastEventTime: number | null;
   snapshotAt: number | null;
   /** Last leverage seen per symbol via ACCOUNT_CONFIG_UPDATE (fill events
@@ -134,6 +150,7 @@ function createEmpty(): LiveState {
     openOrders: new Map(),
     orders: new Map(),
     fills: [],
+    pendingFills: new Map(),
     lastEventTime: null,
     snapshotAt: null,
     symbolLeverage: new Map(),
@@ -146,11 +163,91 @@ export function liveState(): LiveState {
   return state;
 }
 
+/**
+ * Local monotonic sequence for ordering state sources. Exchange timestamps are
+ * never used for ordering (demo rounds `updateTime` up to the end of a second).
+ *
+ * Rules:
+ *  - An authoritative REST read gets `readSeq = beginAuthoritativeRead()` at
+ *    the moment the read is started.
+ *  - A stream event gets `arrivalSeq = nextStateSeq()` when it is processed.
+ *  - A stream event applies only if `arrivalSeq > read watermark` (the last
+ *    authoritative read that already covers it). Otherwise the REST read wins.
+ *  - A read applies to a symbol only if no stream event with `arrivalSeq >
+ *    readSeq` already changed that symbol: the read does not cover it.
+ */
+let stateSeq = 0;
+export function nextStateSeq(): number {
+  return ++stateSeq;
+}
+export function beginAuthoritativeRead(): number {
+  return ++stateSeq;
+}
+export function resetStateSeqForTests(): void {
+  stateSeq = 0;
+}
+
+let positionsAuthSeq = 0;
+const symbolPositionsAuthSeq = new Map<string, number>();
+const positionStreamSeq = new Map<string, number>();
+let openOrdersAuthSeq = 0;
+const symbolOrdersAuthSeq = new Map<string, number>();
+const regularStreamSeq = new Map<string, number>();
+const algoStreamSeq = new Map<string, number>();
+/** Arrival sequence of the last local ack that changed openOrders per symbol.
+ *  A read that started before the ack does not cover it and must not apply. */
+const regularLocalSeq = new Map<string, number>();
+const algoLocalSeq = new Map<string, number>();
+/** First time (ms) a symbol was seen disagreeing with the exchange. */
+const stateMismatchSince = new Map<string, number>();
+
+function posWatermarkFor(symbol: string): number {
+  return Math.max(positionsAuthSeq, symbolPositionsAuthSeq.get(symbol) ?? 0);
+}
+function regularWatermarkFor(symbol: string): number {
+  return Math.max(openOrdersAuthSeq, symbolOrdersAuthSeq.get(symbol) ?? 0);
+}
+function algoWatermarkFor(symbol: string): number {
+  return symbolOrdersAuthSeq.get(symbol) ?? 0;
+}
+export function isTerminalOrderStatus(status: string): boolean {
+  return status === "FILLED" || status === "CANCELED" || status === "EXPIRED" || status === "EXPIRED_IN_MATCH" || status === "REJECTED";
+}
+
+function clearPendingFillsCovered(symbol: string, seq: number): void {
+  const list = state.pendingFills.get(symbol);
+  if (!list) return;
+  const kept = list.filter((f) => f.seq > seq);
+  if (kept.length === 0) state.pendingFills.delete(symbol);
+  else state.pendingFills.set(symbol, kept);
+}
+
+/** Local vs exchange disagreement tracking (safety warning after 3 s). */
+export function noteStateMismatch(symbol: string, at = Date.now()): void {
+  if (!stateMismatchSince.has(symbol)) stateMismatchSince.set(symbol, at);
+}
+export function clearStateMismatch(symbol: string): void {
+  stateMismatchSince.delete(symbol);
+}
+export function stateMismatchEntries(): Array<{ symbol: string; since: number }> {
+  return [...stateMismatchSince.entries()].map(([symbol, since]) => ({ symbol, since }));
+}
+
 export function clearLiveState(): void {
   state = createEmpty();
   algoStateStale.clear();
   orphanAlgoOrderIds.clear();
   orphanAlgoCleanupPending.clear();
+  positionsAuthSeq = 0;
+  symbolPositionsAuthSeq.clear();
+  positionStreamSeq.clear();
+  openOrdersAuthSeq = 0;
+  symbolOrdersAuthSeq.clear();
+  regularStreamSeq.clear();
+  algoStreamSeq.clear();
+  regularLocalSeq.clear();
+  algoLocalSeq.clear();
+  stateMismatchSince.clear();
 }
 
 export function resetLiveStateForTests(): void {
@@ -208,6 +305,15 @@ export function markOrderCanceledLocally(clientOrderId: string): void {
   if (!order) return;
   state.orders.set(clientOrderId, { ...order, status: "CANCELED", updateTime: Date.now() });
   state.openOrders.delete(clientOrderId);
+  const seq = nextStateSeq();
+  if (order.kind === "algo") algoLocalSeq.set(order.symbol, seq);
+  else regularLocalSeq.set(order.symbol, seq);
+}
+
+function localOrderSeq(order: { symbol: string; kind: string }): number {
+  return order.kind === "algo"
+    ? (algoLocalSeq.get(order.symbol) ?? 0)
+    : (regularLocalSeq.get(order.symbol) ?? 0);
 }
 
 export function grossExposureUsd(): number {
@@ -250,20 +356,60 @@ export function applyAccountSnapshot(account: AccountResponse, now = Date.now())
   };
 }
 
-export function applyPositionSnapshot(rows: PositionRiskRow[], now = Date.now()): void {
-  state.positions.clear();
+function toLivePosition(
+  symbol: string,
+  amt: Dec,
+  now: number,
+  prev: LivePosition | undefined,
+  fields: {
+    entryPrice: string;
+    markPrice: string;
+    unrealizedProfit: string;
+    leverage: string;
+    liquidationPrice: string;
+    notional: string;
+    marginType?: string;
+    isolatedMargin?: string;
+    isolatedWallet?: string;
+    riskSnapshotFetchedAt?: number;
+  },
+): LivePosition {
+  const absQty = isNegative(amt) ? toStr({ units: -amt.units, scale: amt.scale }) : toStr(amt);
+  return {
+    symbol,
+    side: isNegative(amt) ? "short" : "long",
+    qty: absQty,
+    entryPrice: fields.entryPrice,
+    markPrice: fields.markPrice,
+    unrealizedProfit: fields.unrealizedProfit,
+    markPriceSource: "exchange",
+    leverage: fields.leverage,
+    liquidationPrice: fields.liquidationPrice,
+    notional: fields.notional,
+    marginType: fields.marginType,
+    isolatedMargin: fields.isolatedMargin,
+    isolatedWallet: fields.isolatedWallet,
+    riskSnapshotFetchedAt: fields.riskSnapshotFetchedAt ?? now,
+    updatedAt: now,
+  };
+}
+
+export function applyPositionSnapshot(rows: PositionRiskRow[], now = Date.now(), readSeq = nextStateSeq()): void {
+  if (readSeq < positionsAuthSeq) return;
+  positionsAuthSeq = Math.max(positionsAuthSeq, readSeq);
+  const seen = new Set<string>();
   for (const r of rows) {
     const amt = num(r.positionAmt);
     if (isZero(amt)) continue;
-    const absQty = isNegative(amt) ? toStr({ units: -amt.units, scale: amt.scale }) : toStr(amt);
-    state.positions.set(r.symbol, {
-      symbol: r.symbol,
-      side: isNegative(amt) ? "short" : "long",
-      qty: absQty,
+    seen.add(r.symbol);
+    // A stream update that arrived after this read started already applied:
+    // the read does not cover it, so the stream value stays.
+    if ((positionStreamSeq.get(r.symbol) ?? 0) > readSeq) continue;
+    const prev = state.positions.get(r.symbol);
+    state.positions.set(r.symbol, toLivePosition(r.symbol, amt, now, prev, {
       entryPrice: r.entryPrice,
       markPrice: r.markPrice,
       unrealizedProfit: r.unRealizedProfit,
-      markPriceSource: "exchange",
       leverage: r.leverage,
       liquidationPrice: r.liquidationPrice,
       notional: r.notional ?? "",
@@ -271,9 +417,63 @@ export function applyPositionSnapshot(rows: PositionRiskRow[], now = Date.now())
       isolatedMargin: r.isolatedMargin,
       isolatedWallet: r.isolatedWallet,
       riskSnapshotFetchedAt: now,
-      updatedAt: now,
-    });
+    }));
   }
+  for (const symbol of [...state.positions.keys()]) {
+    if (seen.has(symbol)) continue;
+    if ((positionStreamSeq.get(symbol) ?? 0) > readSeq) continue;
+    state.positions.delete(symbol);
+  }
+  for (const symbol of [...state.pendingFills.keys()]) clearPendingFillsCovered(symbol, readSeq);
+}
+
+/**
+ * Single-symbol authoritative position read (fast path, fresh read before
+ * protect/resize/close). Applies with the read's start sequence; a stream
+ * event that arrived later already applied and is kept.
+ */
+export function applyAuthoritativePosition(
+  symbol: string,
+  positionAmt: string | number,
+  readSeq: number,
+  now = Date.now(),
+  extra: Partial<{
+    entryPrice: string;
+    markPrice: string;
+    unrealizedProfit: string;
+    leverage: string;
+    liquidationPrice: string;
+    notional: string;
+    marginType: string;
+    isolatedMargin: string;
+    isolatedWallet: string;
+  }> = {},
+): boolean {
+  if (readSeq < posWatermarkFor(symbol)) return false;
+  symbolPositionsAuthSeq.set(symbol, Math.max(symbolPositionsAuthSeq.get(symbol) ?? 0, readSeq));
+  if ((positionStreamSeq.get(symbol) ?? 0) > readSeq) return false;
+  const raw = typeof positionAmt === "number" ? String(positionAmt) : positionAmt;
+  const amt = num(raw);
+  if (isZero(amt)) {
+    if (state.positions.delete(symbol)) deleteProtectionIntent(symbol);
+  } else {
+    const prev = state.positions.get(symbol);
+    const entry = extra.entryPrice ?? prev?.entryPrice ?? "";
+    state.positions.set(symbol, toLivePosition(symbol, amt, now, prev, {
+      entryPrice: entry,
+      markPrice: extra.markPrice ?? prev?.markPrice ?? entry,
+      unrealizedProfit: extra.unrealizedProfit ?? prev?.unrealizedProfit ?? "0",
+      leverage: extra.leverage ?? state.symbolLeverage.get(symbol) ?? prev?.leverage ?? "1",
+      liquidationPrice: extra.liquidationPrice ?? prev?.liquidationPrice ?? "0",
+      notional: extra.notional ?? prev?.notional ?? "",
+      marginType: extra.marginType ?? prev?.marginType,
+      isolatedMargin: extra.isolatedMargin ?? prev?.isolatedMargin,
+      isolatedWallet: extra.isolatedWallet ?? prev?.isolatedWallet,
+      riskSnapshotFetchedAt: prev?.riskSnapshotFetchedAt ?? 0,
+    }));
+  }
+  clearPendingFillsCovered(symbol, readSeq);
+  return true;
 }
 
 /**
@@ -282,6 +482,35 @@ export function applyPositionSnapshot(rows: PositionRiskRow[], now = Date.now())
  * snapshot so a lightweight poll never erases richer exchange fields.
  */
 /** Returns true when the position's displayed values changed. */
+/**
+ * Fast-path fill acknowledgement: records a visible pending marker ONLY.
+ * The exchange is the single authority for position quantity; a scheduled
+ * authoritative position read (after the ack) writes the confirmed position.
+ */
+export function applyFastFill(
+  symbol: string,
+  side: "BUY" | "SELL",
+  qty: string,
+  price: string,
+  now = Date.now(),
+  _exchangeUpdateTime?: number,
+  exchangeOrderId?: number,
+): void {
+  const fillQty = Number(qty);
+  if (!Number.isFinite(fillQty) || fillQty <= 0) return;
+  const seq = nextStateSeq();
+  const list = state.pendingFills.get(symbol) ?? [];
+  list.push({
+    orderId: exchangeOrderId ?? null,
+    side,
+    qty: String(Number(fillQty.toFixed(10))),
+    price: String(price ?? ""),
+    at: now,
+    seq,
+  });
+  state.pendingFills.set(symbol, list.slice(-20));
+}
+
 export function applyMarkPrice(symbol: string, markPrice: string, now = Date.now()): boolean {
   const pos = state.positions.get(symbol);
   if (!pos || !Number.isFinite(Number(markPrice)) || Number(markPrice) <= 0) return false;
@@ -351,9 +580,93 @@ export function applyOpenOrdersSnapshot(
   rows: BinanceOrder[],
   algoRows: BinanceAlgoOrder[] = [],
   now = Date.now(),
+  readSeq = nextStateSeq(),
 ): void {
+  if (readSeq < openOrdersAuthSeq) return;
+  openOrdersAuthSeq = Math.max(openOrdersAuthSeq, readSeq);
+  // Local acks newer than this read are not covered by it: keep them.
+  const localNewer = [...state.orders.values()].filter(
+    (o) => WORKING_STATUSES.has(o.status) && localOrderSeq(o) > readSeq,
+  );
   state.openOrders.clear();
-  applyOrderRows(rows, algoRows);
+  for (const o of rows) {
+    const live = normalizeBinanceOrder(o);
+    if ((regularStreamSeq.get(live.symbol) ?? 0) > readSeq || (regularLocalSeq.get(live.symbol) ?? 0) > readSeq) continue;
+    state.orders.set(live.clientOrderId, live);
+    if (WORKING_STATUSES.has(live.status)) state.openOrders.set(live.clientOrderId, live);
+  }
+  const algoBySymbol = new Map<string, BinanceAlgoOrder[]>();
+  for (const o of algoRows) {
+    const list = algoBySymbol.get(o.symbol) ?? [];
+    list.push(o);
+    algoBySymbol.set(o.symbol, list);
+  }
+  for (const [symbol, list] of algoBySymbol) {
+    symbolOrdersAuthSeq.set(symbol, Math.max(symbolOrdersAuthSeq.get(symbol) ?? 0, readSeq));
+    if ((algoStreamSeq.get(symbol) ?? 0) > readSeq || (algoLocalSeq.get(symbol) ?? 0) > readSeq) continue;
+    for (const o of list) {
+      const live = normalizeBinanceAlgoOrder(o);
+      state.orders.set(live.clientOrderId, live);
+      if (WORKING_STATUSES.has(live.status)) state.openOrders.set(live.clientOrderId, live);
+    }
+  }
+  for (const o of localNewer) state.openOrders.set(o.clientOrderId, o);
+  state.snapshotAt = now;
+}
+
+/** Authoritative regular open-orders read (all symbols). */
+export function applyAuthoritativeOpenOrders(
+  rows: BinanceOrder[],
+  readSeq: number,
+  now = Date.now(),
+): void {
+  if (readSeq < openOrdersAuthSeq) return;
+  openOrdersAuthSeq = Math.max(openOrdersAuthSeq, readSeq);
+  for (const [id, o] of [...state.openOrders]) {
+    if (o.kind !== "order") continue;
+    if ((regularStreamSeq.get(o.symbol) ?? 0) > readSeq) continue;
+    if ((regularLocalSeq.get(o.symbol) ?? 0) > readSeq) continue;
+    state.openOrders.delete(id);
+    const known = state.orders.get(id);
+    if (known && WORKING_STATUSES.has(known.status)) {
+      state.orders.set(id, { ...known, status: "CANCELED", updateTime: now });
+    }
+  }
+  for (const o of rows) {
+    const live = normalizeBinanceOrder(o);
+    // A symbol changed by a newer stream event or local ack keeps its state.
+    if ((regularStreamSeq.get(live.symbol) ?? 0) > readSeq || (regularLocalSeq.get(live.symbol) ?? 0) > readSeq) continue;
+    state.orders.set(live.clientOrderId, live);
+    if (WORKING_STATUSES.has(live.status)) state.openOrders.set(live.clientOrderId, live);
+  }
+  state.snapshotAt = now;
+}
+
+/** Authoritative per-symbol open algo orders read. */
+export function applyAuthoritativeAlgoOrders(
+  symbol: string,
+  algoRows: BinanceAlgoOrder[],
+  readSeq: number,
+  now = Date.now(),
+): void {
+  if (readSeq < (symbolOrdersAuthSeq.get(symbol) ?? 0)) return;
+  symbolOrdersAuthSeq.set(symbol, Math.max(symbolOrdersAuthSeq.get(symbol) ?? 0, readSeq));
+  if ((algoStreamSeq.get(symbol) ?? 0) > readSeq) return;
+  // A local place/cancel ack newer than this read is not covered: keep it.
+  if ((algoLocalSeq.get(symbol) ?? 0) > readSeq) return;
+  for (const [id, o] of [...state.openOrders]) {
+    if (o.symbol !== symbol || o.kind !== "algo") continue;
+    state.openOrders.delete(id);
+    const known = state.orders.get(id);
+    if (known && WORKING_STATUSES.has(known.status)) {
+      state.orders.set(id, { ...known, status: "CANCELED", updateTime: now });
+    }
+  }
+  for (const o of algoRows) {
+    const live = normalizeBinanceAlgoOrder(o);
+    state.orders.set(live.clientOrderId, live);
+    if (WORKING_STATUSES.has(live.status)) state.openOrders.set(live.clientOrderId, live);
+  }
   state.snapshotAt = now;
 }
 
@@ -362,25 +675,38 @@ export function applySymbolOpenOrdersSnapshot(
   rows: BinanceOrder[],
   algoRows: BinanceAlgoOrder[],
   now = Date.now(),
+  readSeq = nextStateSeq(),
 ): void {
-  for (const [clientOrderId, order] of state.openOrders) {
-    if (order.symbol === symbol) state.openOrders.delete(clientOrderId);
+  const regularOk =
+    readSeq >= regularWatermarkFor(symbol) &&
+    (regularStreamSeq.get(symbol) ?? 0) <= readSeq &&
+    (regularLocalSeq.get(symbol) ?? 0) <= readSeq;
+  const algoOk =
+    readSeq >= algoWatermarkFor(symbol) &&
+    (algoStreamSeq.get(symbol) ?? 0) <= readSeq &&
+    (algoLocalSeq.get(symbol) ?? 0) <= readSeq;
+  if (regularOk || algoOk) {
+    for (const [id, order] of state.openOrders) {
+      if (order.symbol !== symbol) continue;
+      if (order.kind === "algo" ? algoOk : regularOk) state.openOrders.delete(id);
+    }
   }
-  applyOrderRows(rows.filter((order) => order.symbol === symbol), algoRows);
+  if (regularOk) {
+    for (const o of rows) {
+      const live = normalizeBinanceOrder(o);
+      state.orders.set(live.clientOrderId, live);
+      if (WORKING_STATUSES.has(live.status)) state.openOrders.set(live.clientOrderId, live);
+    }
+  }
+  if (algoOk) {
+    for (const o of algoRows) {
+      const live = normalizeBinanceAlgoOrder(o);
+      state.orders.set(live.clientOrderId, live);
+      if (WORKING_STATUSES.has(live.status)) state.openOrders.set(live.clientOrderId, live);
+    }
+  }
+  symbolOrdersAuthSeq.set(symbol, Math.max(symbolOrdersAuthSeq.get(symbol) ?? 0, readSeq));
   state.snapshotAt = now;
-}
-
-function applyOrderRows(rows: BinanceOrder[], algoRows: BinanceAlgoOrder[]): void {
-  for (const o of rows) {
-    const live = normalizeBinanceOrder(o);
-    if (WORKING_STATUSES.has(live.status)) state.openOrders.set(live.clientOrderId, live);
-    state.orders.set(live.clientOrderId, live);
-  }
-  for (const o of algoRows) {
-    const live = normalizeBinanceAlgoOrder(o);
-    if (WORKING_STATUSES.has(live.status)) state.openOrders.set(live.clientOrderId, live);
-    state.orders.set(live.clientOrderId, live);
-  }
 }
 
 export function rememberOrder(o: BinanceOrder): void {
@@ -388,6 +714,7 @@ export function rememberOrder(o: BinanceOrder): void {
   state.orders.set(live.clientOrderId, live);
   if (WORKING_STATUSES.has(live.status)) state.openOrders.set(live.clientOrderId, live);
   else state.openOrders.delete(live.clientOrderId);
+  regularLocalSeq.set(live.symbol, nextStateSeq());
 }
 
 export function rememberAlgoOrder(o: BinanceAlgoOrder): void {
@@ -395,6 +722,7 @@ export function rememberAlgoOrder(o: BinanceAlgoOrder): void {
   state.orders.set(live.clientOrderId, live);
   if (WORKING_STATUSES.has(live.status)) state.openOrders.set(live.clientOrderId, live);
   else state.openOrders.delete(live.clientOrderId);
+  algoLocalSeq.set(live.symbol, nextStateSeq());
 }
 
 /**
@@ -565,22 +893,46 @@ export function rememberFill(fill: LiveFill): void {
   if (state.fills.length > 500) state.fills.splice(0, state.fills.length - 500);
 }
 
-export function applyOrderEvent(ev: OrderTradeUpdateEvent, skipTradeIds: ReadonlySet<string> = new Set()): LiveFill[] {
+export function applyOrderEvent(
+  ev: OrderTradeUpdateEvent,
+  skipTradeIds: ReadonlySet<string> = new Set(),
+  arrivalSeq = nextStateSeq(),
+): LiveFill[] {
   const o = ev.o;
   const prev = state.orders.get(o.c);
+  // Stream merge dedupe: a REST order response can be newer than a delayed
+  // stream event for the same order. Never roll the order back by orderId +
+  // update time.
+  if (prev && prev.kind === "order" && prev.exchangeOrderId === o.i && prev.updateTime > o.T) {
+    return [];
+  }
+  // Source rule: the REST ack/authoritative read wins over an older stream
+  // event; a terminal local order (cancel/fill ack) can never be reopened by
+  // a working stream status. Any fill in the event is still returned.
+  if (arrivalSeq <= regularWatermarkFor(o.s)) {
+    return extractFill(o, skipTradeIds);
+  }
+  if (prev && isTerminalOrderStatus(prev.status) && WORKING_STATUSES.has(o.X)) {
+    return extractFill(o, skipTradeIds);
+  }
   const order = buildOrderFromEvent(o, prev);
   state.orders.set(o.c, order);
   if (WORKING_STATUSES.has(o.X)) state.openOrders.set(o.c, order);
   else state.openOrders.delete(o.c);
+  regularStreamSeq.set(o.s, Math.max(regularStreamSeq.get(o.s) ?? 0, arrivalSeq));
   state.lastEventTime = Math.max(state.lastEventTime ?? 0, ev.E);
 
   return extractFill(o, skipTradeIds);
 }
 
-export function applyAlgoOrderEvent(ev: AlgoUpdateEvent): LiveOrder | null {
+export function applyAlgoOrderEvent(ev: AlgoUpdateEvent, arrivalSeq = nextStateSeq()): LiveOrder | null {
   const o = ev.o;
   if (!o.caid || !o.s || !o.S || !o.X) return null;
   const previous = state.orders.get(o.caid);
+  if (arrivalSeq <= algoWatermarkFor(o.s)) return previous ?? null;
+  if (previous && isTerminalOrderStatus(previous.status) && WORKING_STATUSES.has(o.X)) {
+    return previous;
+  }
   const rawActualOrderId = o.ai;
   const actualOrderId =
     rawActualOrderId != null && rawActualOrderId !== "" && Number.isFinite(Number(rawActualOrderId))
@@ -614,6 +966,7 @@ export function applyAlgoOrderEvent(ev: AlgoUpdateEvent): LiveOrder | null {
   if (order.status !== "NEW" && order.status !== "PARTIALLY_FILLED") {
     state.openOrders.delete(order.clientOrderId);
   }
+  algoStreamSeq.set(o.s, Math.max(algoStreamSeq.get(o.s) ?? 0, arrivalSeq));
   state.lastEventTime = Math.max(state.lastEventTime ?? 0, ev.E ?? order.updateTime);
   return order;
 }
@@ -667,7 +1020,7 @@ function extractFill(o: OrderTradeUpdateEvent["o"], skipTradeIds: ReadonlySet<st
   return skipTradeIds.has(fill.tradeId) ? [] : [fill];
 }
 
-export function applyAccountEvent(ev: AccountUpdateEvent): boolean {
+export function applyAccountEvent(ev: AccountUpdateEvent, arrivalSeq = nextStateSeq()): boolean {
   let positionAmountChanged = false;
   const usdt = ev.a.B.find((b) => b.a === "USDT");
   if (usdt && state.account) {
@@ -696,6 +1049,12 @@ export function applyAccountEvent(ev: AccountUpdateEvent): boolean {
   for (const p of ev.a.P) {
     const amt = num(p.pa);
     const prev = state.positions.get(p.s);
+    // Source rule: this event applies only when it arrived after the last
+    // authoritative position read that already covers it. Otherwise the REST
+    // read wins. Exchange timestamps are not used (demo rounds updateTime).
+    if (arrivalSeq <= posWatermarkFor(p.s)) continue;
+    positionStreamSeq.set(p.s, Math.max(positionStreamSeq.get(p.s) ?? 0, arrivalSeq));
+    clearPendingFillsCovered(p.s, arrivalSeq);
     if (isZero(amt)) {
       if (prev) positionAmountChanged = true;
       state.positions.delete(p.s);

@@ -76,6 +76,7 @@ function setup(options: { state?: Loose; ctx?: Loose } = {}) {
     submitOrder: jest.fn(),
     cancelOrder: jest.fn(),
     closePosition: jest.fn(),
+    flattenAll: jest.fn(async () => undefined),
   };
   const ctx = {
     get: () => state as unknown as Store,
@@ -551,8 +552,8 @@ describe("stage 2 commands", () => {
     });
     run("trade.flatten", flatten.ctx);
     expect(flatten.mocks.confirm).toHaveBeenCalledTimes(1);
-    expect(flatten.mocks.closePosition).toHaveBeenNthCalledWith(1, "BTCUSDT");
-    expect(flatten.mocks.closePosition).toHaveBeenNthCalledWith(2, "ETHUSDT");
+    expect(flatten.mocks.flattenAll).toHaveBeenCalledTimes(1);
+    expect(flatten.mocks.closePosition).not.toHaveBeenCalled();
 
     const none = setup();
     run("trade.closePosition", none.ctx);
@@ -574,7 +575,6 @@ describe("stage 2 commands", () => {
       "trade.sellMarket",
       "trade.cancelOrders",
       "trade.closePosition",
-      "trade.flatten",
       "timeframe.1m",
       "chart.toggleLog",
       "draw.delete",
@@ -583,6 +583,8 @@ describe("stage 2 commands", () => {
     for (const id of unbound) {
       expect(commandById(id).defaultShortcut).toBeNull();
     }
+    // Panic flatten has a default shortcut (Ctrl+Alt+Shift+F).
+    expect(commandById("trade.flatten").defaultShortcut).toEqual({ key: "f", ctrl: true, alt: true, shift: true });
   });
 });
 

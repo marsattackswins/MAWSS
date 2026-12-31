@@ -107,6 +107,7 @@ export type UiSliceState = {
   rightPanelOpen: boolean;
   bottomOpen: boolean;
   bottomTab: BottomTab;
+  orderPanelSide: "left" | "right";
   rightDock: DockId;
   /** Drag-rearranged order of the right rail (persisted). */
   rightDockOrder: DockId[];
@@ -150,6 +151,8 @@ export type UiSliceActions = {
   setBottomTab: (tab: BottomTab) => void;
   setBottomTabCollapsed: (tab: BottomTab) => void;
   toggleBottomTab: (tab: BottomTab) => void;
+  setOrderPanelSide: (side: "left" | "right") => void;
+  toggleOrderPanelSide: () => void;
   setRightDock: (dock: DockId) => void;
   setRightDockOrder: (order: DockId[]) => void;
   setRightWidth: (width: number) => void;
@@ -201,6 +204,7 @@ export function createUiSlice(set: RootSet, get: RootGet): UiSlice {
     rightPanelOpen: true,
     bottomOpen: false,
     bottomTab: "positions",
+    orderPanelSide: "left",
     rightDock: "strategy",
     rightDockOrder: [...RIGHT_DOCK_IDS],
     rightWidth: RIGHT_PANEL_DEFAULT_WIDTH,
@@ -240,6 +244,9 @@ export function createUiSlice(set: RootSet, get: RootGet): UiSlice {
       if (s.bottomOpen && s.bottomTab === tab) set({ bottomOpen: false });
       else set({ bottomTab: tab, bottomOpen: true });
     },
+    setOrderPanelSide: (side) => set({ orderPanelSide: side }),
+    toggleOrderPanelSide: () =>
+      set((s) => ({ orderPanelSide: s.orderPanelSide === "left" ? "right" : "left" })),
     setRightDock: (dock) =>
       set({
         rightDock: dock,
@@ -424,5 +431,8 @@ export function normalizeUiRehydrate(state: Store): void {
     state.bottomTab !== "performance"
   ) {
     state.bottomTab = "positions";
+  }
+  if (state.orderPanelSide !== "left" && state.orderPanelSide !== "right") {
+    state.orderPanelSide = "left";
   }
 }

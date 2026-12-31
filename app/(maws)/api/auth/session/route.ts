@@ -24,6 +24,7 @@ export async function GET(req: Request): Promise<Response> {
     profileId: status.profileId,
     connectedBroker: status.profileId ? "binance" : "",
     profile: status,
+    fastExecution: cfg.fastExecution === true,
     sessionExpiresAt: session.expiresAt,
   });
 }

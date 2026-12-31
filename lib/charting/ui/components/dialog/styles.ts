@@ -77,7 +77,7 @@ export const DIALOG_CSS = `
 /* Width is set in px to the full pill strip when the dialog opens (kept fixed while
    searching); this is the fallback before that measurement and for narrow screens. */
 .vela-dialog--settings {
-    width: 880px;
+    width: 680px;
     min-width: 0;
     max-width: calc(100% - 16px);
     height: 620px;

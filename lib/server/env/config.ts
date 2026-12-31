@@ -92,6 +92,8 @@ export interface SafeProfileMetadata {
 export interface EnvConfig {
   env: MawsEnv;
   brokerType: BrokerType;
+  /** Stage 1-4 fast execution path. Default OFF; old path runs when false. */
+  fastExecution?: boolean;
   /** Future profile default; it does not attach anything at startup. */
   defaultProfile: ProfileId;
   /** Null while Disconnected: only an explicit attach sets this. */
@@ -425,6 +427,8 @@ export function loadEnvConfig(source: NodeJS.ProcessEnv = process.env): EnvConfi
   const cfg: EnvConfig = {
     env,
     brokerType,
+    // Explicit env wins; otherwise testnet profiles default ON and live OFF.
+    fastExecution: source.MAWS_FAST_EXECUTION === "true" ? true : source.MAWS_FAST_EXECUTION === "false" ? false : env === "testnet",
     defaultProfile,
     activeProfileId,
     profiles,

@@ -13,6 +13,7 @@ import { getChart, setLastCrosshair } from "@/lib/chart-registry";
 import { useLiveStore } from "@/lib/live/store";
 import { useAppStore } from "@/lib/store";
 import { newClientOrderId, submitOrderFromUi } from "@/lib/trading/ui-orders";
+import { useCanTrade } from "@/lib/trading/can-trade";
 import { resolveOrderQty, resolveSymbolTrading } from "@/lib/trading/symbol-settings";
 import type { ChartPaneState } from "@/types";
 import { AlarmClock, ChevronsDown, ChevronsUp, Plus } from "lucide-react";
@@ -64,6 +65,10 @@ export function CrosshairPlus({ pane, suppress }: { pane: ChartPaneState; suppre
   const wrapRef = useRef<HTMLDivElement>(null);
   const [plus, setPlus] = useState<PlusAnchor | null>(null);
   const orderSubmitting = useLiveStore((s) => s.orderSubmitting);
+  const gate = useCanTrade();
+  const syncBlocked = gate.fast && !gate.canTrade;
+  const orderBlocked = orderSubmitting || syncBlocked;
+  const blockedTitle = syncBlocked ? `Syncing... ${gate.reason ?? "connecting"}` : undefined;
   const [open, setOpen] = useState(false);
   const openRef = useRef(false);
   const overPlusRef = useRef(false);
@@ -281,9 +286,10 @@ export function CrosshairPlus({ pane, suppress }: { pane: ChartPaneState; suppre
           <button
             type="button"
             className="plus-row"
-            disabled={orderSubmitting}
+            disabled={orderBlocked}
+            title={blockedTitle}
             onClick={() => {
-              if (orderSubmitting) return;
+              if (orderBlocked) return;
               const qty = resolveOrderQty(pane.symbol, plus.price);
               if (qty > 0) {
                 submitOrderFromUi({
@@ -299,14 +305,15 @@ export function CrosshairPlus({ pane, suppress }: { pane: ChartPaneState; suppre
             }}
           >
             <ChevronsUp size={14} className="text-[var(--app-up)]" />
-            <span className="plus-row-label">Buy {price}</span>
+            <span className="plus-row-label">{syncBlocked ? "Syncing..." : `Buy ${price}`}</span>
           </button>
           <button
             type="button"
             className="plus-row"
-            disabled={orderSubmitting}
+            disabled={orderBlocked}
+            title={blockedTitle}
             onClick={() => {
-              if (orderSubmitting) return;
+              if (orderBlocked) return;
               const qty = resolveOrderQty(pane.symbol, plus.price);
               if (qty > 0) {
                 submitOrderFromUi({
@@ -322,7 +329,7 @@ export function CrosshairPlus({ pane, suppress }: { pane: ChartPaneState; suppre
             }}
           >
             <ChevronsDown size={14} className="text-[var(--app-down)]" />
-            <span className="plus-row-label">Sell {price}</span>
+            <span className="plus-row-label">{syncBlocked ? "Syncing..." : `Sell ${price}`}</span>
           </button>
           <button
             type="button"

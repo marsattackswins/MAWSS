@@ -3,6 +3,7 @@ import type { VolumeLayerData } from '../../model/volume-layers';
 import type { NativeIndicator, NativeIndicatorContext, NativeIndicatorDescriptor } from '../NativeIndicator';
 import { registerNativeIndicator } from '../NativeIndicator';
 import { legendSettingsInput, legendTitle, legendValuesInput } from '../legend-settings';
+import { scaleLabelsInput, scaleLabelsOn } from '../scale-labels';
 import { BEARISH, BULLISH } from '../../palette';
 
 const DEFAULT_UP = BULLISH;     // volume-up: Vela Muted palette
@@ -23,6 +24,7 @@ export function volumeLayerData(inputs: Record<string, InputValue>): VolumeLayer
         upColor: str(inputs.upColor, DEFAULT_UP),
         downColor: str(inputs.downColor, DEFAULT_DOWN),
         heightFrac: Math.min(0.5, Math.max(0.05, num(inputs.heightPct, DEFAULT_HEIGHT_PCT) / 100)),
+        scaleLabels: scaleLabelsOn(inputs),
     };
 }
 
@@ -84,6 +86,7 @@ const VOLUME_INPUTS: InputSchema[] = [
     { key: 'heightPct', title: 'Height %', type: 'int', defval: DEFAULT_HEIGHT_PCT, min: 5, max: 50, step: 1, legend: true, tooltip: 'Pane height the tallest visible bar occupies' },
     legendSettingsInput(),
     legendValuesInput(),
+    scaleLabelsInput(),
 ];
 
 export const volumeDescriptor: NativeIndicatorDescriptor = {

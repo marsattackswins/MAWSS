@@ -5,6 +5,7 @@ import { serverConfig } from "@/lib/server/env/config";
 import { buildHealthStatus } from "@/lib/server/health/status";
 import { activeProfileConfig, profileRuntimeStatus } from "@/lib/server/profile/coordinator";
 import { authenticate, isAuthFailure } from "@/lib/server/http/guards";
+import { currentTradeGate, tradeStatePayload } from "@/lib/server/binance/fast/state-push";
 
 export const dynamic = "force-dynamic";
 
@@ -93,6 +94,7 @@ export async function GET(req: Request): Promise<Response> {
           positions: positionsDto(),
           orders: ordersDto(),
           fills: fillsDto(50),
+          ...tradeStatePayload(currentTradeGate()),
         });
         send("health", buildHealthStatus(activeProfileConfig()));
 

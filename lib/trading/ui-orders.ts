@@ -20,7 +20,8 @@ export type UiOrderInput = {
 };
 
 export function newClientOrderId(): string {
-  return crypto.randomUUID();
+  // Prefix required by the Binance connector for custom order ids.
+  return `x-AmC1cKnh${crypto.randomUUID().slice(0, 24)}`;
 }
 
 let submitInFlight = false;
@@ -33,9 +34,26 @@ let submitInFlight = false;
  * can be disabled until the first request resolves.
  */
 export function submitOrderFromUi(input: UiOrderInput): boolean {
-  if (submitInFlight || useLiveStore.getState().orderSubmitting) return false;
+  const live = useLiveStore.getState();
+  if (submitInFlight || live.orderSubmitting) return false;
+  if (live.fastExecution) {
+    if (!live.canTrade) {
+      live.notify("error", `Trading blocked: Syncing... ${live.canTradeReason ?? "connecting"}`);
+      return false;
+    }
+    // Optimistic pending row within the same click frame.
+    live.addPendingOrder({
+      clientOrderId: input.clientOrderId,
+      symbol: input.symbol,
+      side: input.side,
+      type: input.type,
+      price: input.price,
+      qty: input.qty,
+      at: Date.now(),
+    });
+  }
   submitInFlight = true;
-  useLiveStore.getState().setOrderSubmitting(true);
+  live.setOrderSubmitting(true);
   void dispatchSubmitOrder(input).finally(() => {
     submitInFlight = false;
     useLiveStore.getState().setOrderSubmitting(false);

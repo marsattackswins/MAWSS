@@ -6,6 +6,7 @@ import { useLiveStore } from "@/lib/live/store";
 import { useAppStore } from "@/lib/store";
 import { getTemplates, applyTemplate, saveTemplate } from "@/lib/vela-templates";
 import { newClientOrderId, submitOrderFromUi } from "@/lib/trading/ui-orders";
+import { useCanTrade } from "@/lib/trading/can-trade";
 import { resolveOrderQty, formatMarginLabel } from "@/lib/trading/symbol-settings";
 import { TV } from "@/lib/theme";
 import {
@@ -28,6 +29,7 @@ function Item({
   onClick,
   trailing,
   disabled,
+  title,
 }: {
   label: string;
   shortcut?: string;
@@ -35,9 +37,10 @@ function Item({
   onClick?: () => void;
   trailing?: ReactNode;
   disabled?: boolean;
+  title?: string;
 }) {
   return (
-    <button type="button" className="ctx-item" disabled={disabled} onClick={onClick}>
+    <button type="button" className="ctx-item" disabled={disabled} onClick={onClick} title={title}>
       <span className="ctx-ico">{icon ?? null}</span>
       <span className="ctx-body">
         <span className="ctx-label">{label}</span>
@@ -67,6 +70,10 @@ function BuyIcon() {
 export function ChartContextMenu() {
   const menu = useAppStore((s) => s.contextMenu);
   const orderSubmitting = useLiveStore((s) => s.orderSubmitting);
+  const gate = useCanTrade();
+  const syncBlocked = gate.fast && !gate.canTrade;
+  const orderBlocked = orderSubmitting || syncBlocked;
+  const blockedTitle = syncBlocked ? `Syncing... ${gate.reason ?? "connecting"}` : undefined;
   const setContextMenu = useAppStore((s) => s.setContextMenu);
   const setRightDock = useAppStore((s) => s.setRightDock);
   const addAlert = useAppStore((s) => s.addAlert);
@@ -148,7 +155,7 @@ export function ChartContextMenu() {
 
   const marginLabel = formatMarginLabel(pane.symbol);
   const place = (side: "buy" | "sell", type: "limit" | "stop") => {
-    if (orderSubmitting) return;
+    if (orderBlocked) return;
     submitOrderFromUi({
       symbol: pane.symbol,
       side,
@@ -210,9 +217,10 @@ export function ChartContextMenu() {
       />
       <Item
         icon={<SellIcon />}
-        label={`Sell ${marginLabel} ${pane.symbol} @ ${priceLabel} stop`}
+        label={syncBlocked ? `Syncing... (${blockedTitle})` : `Sell ${marginLabel} ${pane.symbol} @ ${priceLabel} stop`}
         shortcut="Alt + Shift + S"
-        disabled={orderSubmitting}
+        disabled={orderBlocked}
+        title={blockedTitle}
         onClick={() => {
           place("sell", "stop");
           close();
@@ -220,8 +228,9 @@ export function ChartContextMenu() {
       />
       <Item
         icon={<BuyIcon />}
-        label={`Buy ${marginLabel} ${pane.symbol} @ ${priceLabel} limit`}
-        disabled={orderSubmitting}
+        label={syncBlocked ? `Syncing... (${blockedTitle})` : `Buy ${marginLabel} ${pane.symbol} @ ${priceLabel} limit`}
+        disabled={orderBlocked}
+        title={blockedTitle}
         onClick={() => {
           place("buy", "limit");
           close();
@@ -229,9 +238,10 @@ export function ChartContextMenu() {
       />
       <Item
         icon={<AlarmClock size={15} />}
-        label={`Add order on ${pane.symbol} at ${priceLabel}…`}
+        label={syncBlocked ? `Syncing... (${blockedTitle})` : `Add order on ${pane.symbol} at ${priceLabel}…`}
         shortcut="Shift + T"
-        disabled={orderSubmitting}
+        disabled={orderBlocked}
+        title={blockedTitle}
         onClick={() => {
           place("buy", "limit");
           close();

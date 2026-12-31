@@ -11,7 +11,7 @@ export { percentScaleFor } from '../core/SceneGraph';
 import { DrawingSceneRenderer, modelDrawingSet, type DrawingSet } from '../../shared/DrawingSceneRenderer';
 import { renderTradeMarkers } from '../../shared/trade-markers';
 import type { TradeExecution } from '../../../core/model/trades';
-import { paneAxisTicks, formatAxisValue, timeTicks } from './ticks';
+import { paneAxisTicks, formatAxisValue, formatCompactValue, timeTicks } from './ticks';
 import { axisColumnX, PANE_SEPARATOR_PX } from './axisLayout';
 import { DARK_THEME } from '../../../core/theme';
 import { tzOffsetMs } from './tz';
@@ -381,6 +381,52 @@ export class ChromeRenderer {
             }
         }
         ctx.textAlign = 'start';
+
+        // Volume price-scale chip — the "Labels on price scale" toggle on the volume
+        // indicator. The volume layer draws via its own canvas (not a model series), so
+        // the series loop above cannot reach it. When the toggle is on, draw one chip at
+        // the latest bar's volume value, colored by bar direction, using the compact
+        // K/M/B formatter already used by the volume-pane axis.
+        if (scene.volumeLayer?.scaleLabels && scene.bars.length > 0) {
+            const lastBar = scene.bars[scene.bars.length - 1];
+            const vol = lastBar?.volume;
+            if (vol != null && vol > 0) {
+                const pricePane = scene.orderedPanes().find((p) => p.order === 0);
+                if (pricePane && !pricePane.collapsed && pricePane.bounds.height > 0 && pricePane.scale) {
+                    const isBull = lastBar.close >= lastBar.open;
+                    const color = isBull ? scene.volumeLayer.upColor : scene.volumeLayer.downColor;
+                    const maxH = pricePane.bounds.height * scene.volumeLayer.heightFrac;
+                    // Mirror the VolumeRenderer scale: tallest visible bar → maxH of pane.
+                    // Find the max volume in the visible range to position the chip correctly.
+                    const r = coords.visibleLogicalRange();
+                    const i0 = Math.max(0, Math.floor(r.from));
+                    const i1 = Math.min(scene.bars.length - 1, Math.ceil(r.to));
+                    let maxVol = 0;
+                    for (let i = i0; i <= i1; i++) {
+                        const v = scene.bars[i]?.volume;
+                        if (v != null && v > maxVol) maxVol = v;
+                    }
+                    if (maxVol > 0) {
+                        const PAD = 8;
+                        const frac = Math.min(vol / maxVol, 1);
+                        const bottomY = pricePane.bounds.top + pricePane.bounds.height;
+                        const y = bottomY - frac * maxH;
+                        // Keep chip within the pane bounds with 8 px clearance.
+                        if (y >= pricePane.bounds.top + 8 && y <= bottomY - 8) {
+                            const text = formatCompactValue(vol);
+                            const w = ctx.measureText(text).width + PAD;
+                            ctx.fillStyle = color;
+                            ctx.fillRect(1, y - 8, w, 16);
+                            ctx.fillStyle = tagTextColor(color, theme.background);
+                            ctx.textAlign = 'left';
+                            ctx.fillText(text, 1 + PAD / 2, y);
+                            ctx.textAlign = 'start';
+                            this.pending.push([0, y - 9, w + 2, 18]);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
