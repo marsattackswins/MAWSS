@@ -50,6 +50,23 @@ export function clampCloseFraction(fraction: number): number {
   return Math.min(1, Math.max(0, fraction));
 }
 
+/**
+ * True when an open order row is the exchange bracket leg of a position's
+ * TP or SL. The chart already draws that leg as its own draggable TP/SL line;
+ * drawing a second, non-draggable order line at the same price makes Vela's
+ * hit-test grab the order line instead of the TP/SL line, so a drag silently
+ * does nothing.
+ */
+export function isProtectiveLegOrder(
+  order: { symbol: string; price: number; closePosition?: boolean; kind?: "order" | "algo" },
+  positions: Array<{ symbol: string; tp: number | null; sl: number | null }>,
+): boolean {
+  if (order.closePosition !== true && order.kind !== "algo") return false;
+  return positions.some(
+    (p) => p.symbol === order.symbol && (p.tp === order.price || p.sl === order.price),
+  );
+}
+
 export function findProtectiveOrderId(
   orders: Array<{ id: string; symbol: string; closePosition: boolean; price: number }>,
   symbol: string,

@@ -208,5 +208,19 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  return new Response("Logo not found", { status: 404 });
+  // Unknown symbol: return a neutral initial badge as a real image so the
+  // browser console does not log a failed 404 request for every lookup.
+  const letter = (base.slice(0, 1) || "?").replace(/[^A-Z0-9]/g, "?");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="#2a2e39"/><text x="32" y="42" text-anchor="middle" font-family="Arial,sans-serif" font-size="30" font-weight="700" fill="#ffffff">${letter}</text></svg>`;
+  const bytes = new TextEncoder().encode(svg);
+  const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  logoCache.set(cacheKey, { body, type: "image/svg+xml", source: "fallback" });
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "image/svg+xml",
+      "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
+      "X-MAWS-Logo-Source": "fallback",
+    },
+  });
 }

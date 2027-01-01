@@ -5,6 +5,7 @@ import { tickerAggregator } from "@/lib/server/log/market-logger";
 import { serverConfig } from "@/lib/server/env/config";
 import { resolveOperatorSession } from "@/lib/server/auth/session-guard";
 import { canReadPublicDataWithoutSession } from "@/lib/server/auth/local-dev";
+import { profileCoordinator } from "@/lib/server/profile/coordinator";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +50,16 @@ export async function GET(req: NextRequest) {
     }
     const body = await res.text();
     tickerAggregator.record(symbol || "ALL", Date.now() - start, true);
+    if (symbol) {
+      try {
+        const quote = JSON.parse(body) as { lastPrice?: string };
+        if (quote?.lastPrice) {
+          profileCoordinator().getActiveManager()?.noteReferencePrice(symbol, quote.lastPrice);
+        }
+      } catch {
+        // Non-JSON upstream body is passed through unchanged.
+      }
+    }
     return new Response(body, {
       status: res.status,
       headers: {

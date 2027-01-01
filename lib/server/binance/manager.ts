@@ -259,6 +259,10 @@ export class BinanceLiveManager {
   private fastRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   private fastRefreshRunning = false;
   private fastRefreshPending = false;
+  private fastRefreshWaiters: Array<() => void> = [];
+  private priceWarmTimer: ReturnType<typeof setInterval> | null = null;
+  private priceWarmBusy = false;
+  private readonly priceWarmSymbols = new Set<string>();
   private readonly fastRefreshSymbols = new Set<string>();
   /** Symbols for which the >3 s mismatch warning already forced a refresh. */
   private readonly mismatchRefreshDone = new Set<string>();
@@ -399,6 +403,19 @@ export class BinanceLiveManager {
         const readSeq = beginAuthoritativeRead();
         const wanted = new Set(this.fastRefreshSymbols);
         this.fastRefreshSymbols.clear();
+        // Start the per-symbol algo read alongside positions/orders for symbols
+        // already known from the ack; otherwise it runs serially after them.
+        const algoPrefetch = new Map<string, Promise<{ rows?: BinanceAlgoOrder[]; err?: unknown }>>();
+        for (const symbol of wanted) {
+          if (!symbol) continue;
+          algoPrefetch.set(
+            symbol,
+            this.rest.getOpenAlgoOrders(symbol).then(
+              (rows) => ({ rows }),
+              (err) => ({ err }),
+            ),
+          );
+        }
         const positionsBefore = new Map(
           [...liveState().positions.entries()].map(([s, p]) => [s, `${p.side}:${p.qty}`] as const),
         );
@@ -429,7 +446,15 @@ export class BinanceLiveManager {
         for (const intent of listProtectionIntents(this.persistenceProfile)) wanted.add(intent.symbol);
         await Promise.all([...wanted].filter(Boolean).map(async (symbol) => {
           try {
-            const algoRows = await this.rest.getOpenAlgoOrders(symbol);
+            const prefetched = algoPrefetch.get(symbol);
+            let algoRows: BinanceAlgoOrder[];
+            if (prefetched) {
+              const result = await prefetched;
+              if (result.err) throw result.err;
+              algoRows = result.rows ?? [];
+            } else {
+              algoRows = await this.rest.getOpenAlgoOrders(symbol);
+            }
             if (!this.isGenerationCurrent(generation)) return;
             const legsBefore = [...liveState().openOrders.values()].filter(
               (o) => o.symbol === symbol && o.kind === "algo",
@@ -471,7 +496,17 @@ export class BinanceLiveManager {
       } while (this.fastRefreshPending && this.isGenerationCurrent(generation));
     } finally {
       this.fastRefreshRunning = false;
+      const waiters = this.fastRefreshWaiters;
+      this.fastRefreshWaiters = [];
+      for (const resolve of waiters) resolve();
     }
+  }
+
+  /** Resolves after the next coalesced authoritiative refresh finishes. */
+  private waitForFastRefresh(): Promise<void> {
+    return new Promise((resolve) => {
+      this.fastRefreshWaiters.push(resolve);
+    });
   }
 
   /**
@@ -480,14 +515,12 @@ export class BinanceLiveManager {
    * forces one authoritative refresh per mismatch episode.
    */
   private async checkFastStateConsistency(generation: number, checkOrders: boolean): Promise<void> {
-    const client = this.fastOrderChannel?.client as unknown as {
-      getPositionsV3?: () => Promise<Array<{ symbol: string; positionAmt: string }>>;
-      getAllOpenOrders?: () => Promise<Array<{ clientOrderId?: string; symbol?: string }>>;
-    } | null;
-    if (!client?.getPositionsV3) return;
+    // Use the REST client, not the fast order channel: a background consistency
+    // read that lands on the single warm order socket opens a second TLS
+    // connection, and the order behind it waits ~500 ms for that handshake.
     let rows: Array<{ symbol: string; positionAmt: string }>;
     try {
-      rows = await client.getPositionsV3();
+      rows = await this.rest.getPositionRisk();
     } catch {
       return;
     }
@@ -496,7 +529,11 @@ export class BinanceLiveManager {
     const exchange = new Map(
       rows.filter((r) => Number(r.positionAmt) !== 0).map((r) => [r.symbol, Number(r.positionAmt)] as const),
     );
-    const symbols = new Set([...liveState().positions.keys(), ...exchange.keys()]);
+    const symbols = new Set([
+      ...liveState().positions.keys(),
+      ...exchange.keys(),
+      ...stateMismatchEntries().map((e) => e.symbol),
+    ]);
     for (const symbol of symbols) {
       const p = liveState().positions.get(symbol);
       const local = p ? (p.side === "long" ? 1 : -1) * Number(p.qty) : 0;
@@ -507,9 +544,9 @@ export class BinanceLiveManager {
         this.mismatchRefreshDone.delete(symbol);
       }
     }
-    if (checkOrders && client.getAllOpenOrders) {
+    if (checkOrders) {
       try {
-        const exchangeOrders = await client.getAllOpenOrders();
+        const exchangeOrders = await this.rest.getOpenOrders();
         if (!this.isGenerationCurrent(generation)) return;
         if (Array.isArray(exchangeOrders)) {
           const exBySymbol = new Map<string, Set<string>>();
@@ -528,7 +565,11 @@ export class BinanceLiveManager {
             set.add(o.clientOrderId);
             localBySymbol.set(o.symbol, set);
           }
-          const orderSymbols = new Set([...exBySymbol.keys(), ...localBySymbol.keys()]);
+          const orderSymbols = new Set([
+            ...exBySymbol.keys(),
+            ...localBySymbol.keys(),
+            ...stateMismatchEntries().map((e) => e.symbol),
+          ]);
           for (const sym of orderSymbols) {
             const ex = exBySymbol.get(sym) ?? new Set<string>();
             const lo = localBySymbol.get(sym) ?? new Set<string>();
@@ -607,6 +648,34 @@ export class BinanceLiveManager {
     return true;
   }
 
+  /**
+   * Seeds the reference price cache from a live public quote (for example the
+   * browser's chart ticker poll) so the hot order path does not need a fresh
+   * REST ticker before submitting. The background refresher keeps used symbols
+   * warm while the operator trades.
+   */
+  noteReferencePrice(symbol: string, price: number | string): void {
+    const n = Number(price);
+    if (!symbol || !Number.isFinite(n) || n <= 0) return;
+    this.priceCache.set(symbol, { price: String(n), ts: Date.now() });
+    if (this.priceWarmSymbols.size >= 24 && !this.priceWarmSymbols.has(symbol)) return;
+    this.priceWarmSymbols.add(symbol);
+    if (this.priceWarmTimer) return;
+    this.priceWarmTimer = setInterval(() => {
+      if (this.priceWarmBusy) return;
+      this.priceWarmBusy = true;
+      void Promise.allSettled(
+        [...this.priceWarmSymbols].map(async (sym) => {
+          const ticker = await this.rest.getTickerPrice(sym);
+          const p = Number(ticker.price);
+          if (Number.isFinite(p) && p > 0) this.priceCache.set(sym, { price: String(p), ts: Date.now() });
+        }),
+      ).finally(() => {
+        this.priceWarmBusy = false;
+      });
+    }, 5_000);
+  }
+
   /** Cached-only reference price: never fetches on the hot path. */
   cachedPriceOnly(symbol: string): string | null {
     const pos = liveState().positions.get(symbol);
@@ -653,7 +722,14 @@ export class BinanceLiveManager {
         // Fall through: the order service rejects with RISK_REFERENCE_PRICE_UNAVAILABLE.
       }
     }
-    return this.fastOrders.place(input);
+    const placed = await this.fastOrders.place(input);
+    // Return the confirmed position in the same response: the ack scheduled a
+    // fresh exchange read; wait for it instead of returning a stale empty book
+    // that the browser would apply over a newer pushed state.
+    if (placed.ok && input.type === "MARKET" && (this.fastRefreshTimer !== null || this.fastRefreshRunning)) {
+      await this.waitForFastRefresh();
+    }
+    return placed;
   }
 
   async fastCancelOrder(clientOrderId: string, symbol: string): Promise<FastOrderOutcome> {
@@ -730,6 +806,10 @@ export class BinanceLiveManager {
     if (this.fastTradeTimer) {
       clearInterval(this.fastTradeTimer);
       this.fastTradeTimer = null;
+    }
+    if (this.priceWarmTimer) {
+      clearInterval(this.priceWarmTimer);
+      this.priceWarmTimer = null;
     }
     if (this.fastOrphanTimer) {
       clearInterval(this.fastOrphanTimer);

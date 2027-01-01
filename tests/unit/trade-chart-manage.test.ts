@@ -16,6 +16,7 @@ import { describe, test, expect, beforeEach, afterEach, jest } from "@jest/globa
 import {
   CLOSE_FRACTIONS,
   clampCloseFraction,
+  isProtectiveLegOrder,
   validExitPrice,
 } from "@/lib/trade-marks";
 import {
@@ -66,6 +67,20 @@ describe("validExitPrice", () => {
     expect(validExitPrice("short", 100, "sl", 100)).toBe(false);
     expect(validExitPrice("long", 100, "tp", Number.NaN)).toBe(false);
     expect(validExitPrice("long", 100, "sl", 0)).toBe(false);
+  });
+});
+
+describe("isProtectiveLegOrder (exact cause of the failed SL drag)", () => {
+  const pos = { symbol: "BTCUSDT", tp: 50000, sl: 40000 };
+  test("the exchange bracket rows at TP/SL are skipped so they cannot steal the drag", () => {
+    expect(isProtectiveLegOrder({ symbol: "BTCUSDT", price: 40000, closePosition: true }, [pos])).toBe(true);
+    expect(isProtectiveLegOrder({ symbol: "BTCUSDT", price: 50000, closePosition: true }, [pos])).toBe(true);
+  });
+
+  test("a user order or another symbol's bracket is still drawn as an order line", () => {
+    expect(isProtectiveLegOrder({ symbol: "BTCUSDT", price: 40000, closePosition: false }, [pos])).toBe(false);
+    expect(isProtectiveLegOrder({ symbol: "ETHUSDT", price: 40000, closePosition: true }, [pos])).toBe(false);
+    expect(isProtectiveLegOrder({ symbol: "BTCUSDT", price: 41000, closePosition: true }, [pos])).toBe(false);
   });
 });
 

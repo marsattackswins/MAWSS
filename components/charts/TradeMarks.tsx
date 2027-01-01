@@ -20,7 +20,7 @@ import { useBrokerBook } from "@/lib/selectors/broker";
 import { useLiveStore } from "@/lib/live/store";
 import { useAppStore } from "@/lib/store";
 import { dispatchProtect, dispatchCancelOrder, tradingHaltReason } from "@/lib/trading/dispatch";
-import { findProtectiveOrderId, validExitPrice } from "@/lib/trade-marks";
+import { findProtectiveOrderId, isProtectiveLegOrder, validExitPrice } from "@/lib/trade-marks";
 import type { TradeZonesData } from "@/lib/vela-layers";
 import type { DrawingStyle } from "@/lib/charting";
 import type { ChartPaneState } from "@/types";
@@ -131,6 +131,9 @@ export function TradeMarks({ pane }: { pane: ChartPaneState }) {
     if (settings.showOrderLines) {
       for (const o of orders) {
         if (o.symbol !== pane.symbol) continue;
+        // The exchange bracket leg is already drawn as the position's draggable
+        // TP/SL line; a duplicate order line at the same Y steals the drag hit-test.
+        if (isProtectiveLegOrder(o as { symbol: string; price: number; closePosition?: boolean; kind?: "order" | "algo" }, positions)) continue;
         const buy = o.side === "buy";
         list.push({
           key: `order-${o.id}`,

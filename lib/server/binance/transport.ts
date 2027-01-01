@@ -1,5 +1,8 @@
 import "server-only";
 
+import * as http from "node:http";
+import * as https from "node:https";
+
 import { serverConfig } from "../env/config";
 import { log } from "../log/logger";
 
@@ -47,28 +50,68 @@ export class TransportNetworkError extends Error {
   }
 }
 
+// Binance Demo/Live hosts close idle undici/fetch sockets after ~4 s; a fresh
+// TLS handshake adds ~500 ms to every order/read. One pooled keep-alive agent
+// per protocol keeps the connection warm between operator actions.
+const httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 10_000, maxSockets: 64 });
+const httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 10_000, maxSockets: 64 });
+
 class FetchTransport implements HttpTransport {
-  async request(opts: HttpRequestOptions): Promise<HttpResponse> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
-    try {
-      const res = await fetch(opts.url, {
-        method: opts.method,
-        headers: opts.headers,
-        body: opts.body,
-        signal: controller.signal,
+  request(opts: HttpRequestOptions): Promise<HttpResponse> {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+      let url: URL;
+      try {
+        url = new URL(opts.url);
+      } catch (err) {
+        fail(new TransportNetworkError(opts.url, err));
+        return;
+      }
+      const client = url.protocol === "http:" ? http : https;
+      const req = client.request(
+        url,
+        {
+          method: opts.method,
+          headers: opts.headers,
+          agent: url.protocol === "http:" ? httpAgent : httpsAgent,
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer | string) => {
+            chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+          });
+          res.on("error", (err) => fail(new TransportNetworkError(opts.url, err)));
+          res.on("end", () => {
+            if (settled) return;
+            const headers: Record<string, string> = {};
+            for (const [k, v] of Object.entries(res.headers)) {
+              if (v == null) continue;
+              headers[k.toLowerCase()] = Array.isArray(v) ? v.join(", ") : String(v);
+            }
+            settled = true;
+            resolve({
+              status: res.statusCode ?? 0,
+              headers,
+              body: Buffer.concat(chunks).toString("utf8"),
+            });
+          });
+        },
+      );
+      req.setTimeout(opts.timeoutMs, () => {
+        req.destroy();
+        fail(new TransportTimeoutError(opts.url));
       });
-      const headers: Record<string, string> = {};
-      res.headers.forEach((v, k) => {
-        headers[k.toLowerCase()] = v;
+      req.on("error", (err) => {
+        fail(err instanceof TransportTimeoutError ? err : new TransportNetworkError(opts.url, err));
       });
-      return { status: res.status, headers, body: await res.text() };
-    } catch (err) {
-      if (controller.signal.aborted) throw new TransportTimeoutError(opts.url);
-      throw new TransportNetworkError(opts.url, err);
-    } finally {
-      clearTimeout(timer);
-    }
+      if (opts.body != null) req.write(opts.body);
+      req.end();
+    });
   }
 }
 
